@@ -1,0 +1,42 @@
+# Keep rules for the minified release build (R8).
+# AGP 9 picks up every *.keep file from app/src/main/keepRules/.
+
+# Сохраняем номера строк и имена файлов в стектрейсах крашей.
+-keepattributes SourceFile,LineNumberTable
+-keepattributes *Annotation*,Signature,InnerClasses,EnclosingMethod
+
+# --- Jetpack Security / Tink (EncryptedSharedPreferences) ---
+-keep class com.google.crypto.tink.** { *; }
+-keep class androidx.security.crypto.** { *; }
+-dontwarn com.google.crypto.tink.**
+
+# --- Room ---
+-keep class * extends androidx.room.RoomDatabase { <init>(); }
+-keep @androidx.room.Entity class * { *; }
+-keep @androidx.room.Dao interface * { *; }
+-keep class androidx.room.RoomDatabase { *; }
+-keep class androidx.sqlite.** { *; }
+-dontwarn androidx.room.paging.**
+
+# --- JGit (reflection, transport registry, service loaders) ---
+-keep class org.eclipse.jgit.** { *; }
+-keepclassmembers class org.eclipse.jgit.** { *; }
+-dontwarn org.eclipse.jgit.**
+-dontwarn org.jboss.marshalling.**
+-dontwarn org.slf4j.**
+
+# --- OkHttp / Okio ---
+-keep class okhttp3.internal.platform.** { *; }
+-dontwarn okhttp3.**
+-dontwarn okio.**
+-dontwarn org.conscrypt.**
+-dontwarn org.bouncycastle.**
+
+# --- ML Kit ---
+-keep class com.google.mlkit.** { *; }
+-dontwarn com.google.mlkit.**
+
+# --- Kotlin metadata (Compose / coroutines reflection) ---
+-keep class kotlin.Metadata { *; }
+-keep class kotlinx.coroutines.** { *; }
+-dontwarn kotlinx.coroutines.**

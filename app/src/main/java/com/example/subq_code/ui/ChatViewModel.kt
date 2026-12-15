@@ -13,6 +13,7 @@ import android.os.Environment
 import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import android.util.Base64
+import android.util.Log
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.lifecycle.AndroidViewModel
@@ -204,12 +205,12 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     private val chatApprovals = mutableSetOf<String>()
 
     init {
-        viewModelScope.launch {
+        launchSafe {
             db.chatDao().observeChats().collect { chats ->
                 _state.update { it.copy(chats = chats) }
             }
         }
-        viewModelScope.launch {
+        launchSafe {
             activeChatId.flatMapLatest { id ->
                 if (id == null) flowOf(emptyList()) else db.messageDao().observeMessages(id)
             }.collect { messages ->
@@ -223,7 +224,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                 }
             }
         }
-        viewModelScope.launch {
+        launchSafe {
             val existing = projects.listProjects()
             val saved = settings.activeProject
             val projectName = existing.firstOrNull { it == saved }
@@ -238,10 +239,24 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                 )
             }
         }
-        loadSettings()
-        viewModelScope.launch {
+        runCatching { loadSettings() }
+            .onFailure { Log.e("SubQChat", "Не удалось загрузить настройки", it) }
+        launchSafe {
             val existing = db.chatDao().observeChats().first()
             if (existing.isEmpty()) createChat() else selectChat(existing.first().id)
+        }
+    }
+
+    /** Стартовая инициализация не должна ронять приложение: ошибку логируем, отмену пробрасываем. */
+    private fun launchSafe(block: suspend () -> Unit) {
+        viewModelScope.launch {
+            try {
+                block()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (t: Throwable) {
+                Log.e("SubQChat", "Ошибка инициализации", t)
+            }
         }
     }
 

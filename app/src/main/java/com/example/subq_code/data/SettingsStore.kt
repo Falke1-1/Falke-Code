@@ -2,8 +2,11 @@ package com.example.subq_code.data
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.util.Log
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
+import java.io.File
+import java.security.KeyStore
 
 enum class ProviderProfile(
     val id: String,
@@ -61,20 +64,43 @@ class SettingsStore(context: Context) {
 
     private val secure: SharedPreferences by lazy { createSecurePrefs() }
 
-    private fun createSecurePrefs(): SharedPreferences = try {
+    private fun createSecurePrefs(): SharedPreferences =
+        runCatching { openSecurePrefs() }
+            .recoverCatching {
+                // Повреждённый keyset/Keystore на конкретной прошивке: чистим и пробуем ещё раз.
+                resetSecurePrefs()
+                openSecurePrefs()
+            }
+            .getOrElse {
+                // Keystore недоступен на редких прошивках/эмуляторах — не теряем ввод ключа.
+                Log.w(TAG, "EncryptedSharedPreferences недоступен, временно обычные prefs", it)
+                plain
+            }
+
+    private fun openSecurePrefs(): SharedPreferences {
         val masterKey = MasterKey.Builder(appContext)
             .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
             .build()
-        EncryptedSharedPreferences.create(
+        return EncryptedSharedPreferences.create(
             appContext,
             "subq_secure_prefs",
             masterKey,
             EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
             EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
         )
-    } catch (t: Throwable) {
-        // Keystore может быть недоступен на редких прошивках/эмуляторах — не теряем ввод ключа.
-        plain
+    }
+
+    /** Удаляет повреждённые файлы зашифрованных prefs и мастер-ключ из Keystore. */
+    private fun resetSecurePrefs() {
+        runCatching {
+            File(appContext.dataDir, "shared_prefs").listFiles()
+                ?.filter { it.name.startsWith("subq_secure_prefs") }
+                ?.forEach { it.delete() }
+        }
+        runCatching {
+            KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+                .deleteEntry("_androidx_security_master_key_")
+        }
     }
 
     fun apiKey(provider: ProviderProfile): String =
@@ -195,4 +221,8 @@ class SettingsStore(context: Context) {
     }
 
     fun hasGitToken(): Boolean = gitToken().isNotEmpty()
+
+    private companion object {
+        const val TAG = "SubQSettings"
+    }
 }

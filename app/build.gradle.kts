@@ -14,8 +14,8 @@ android {
         applicationId = "com.example.subq_code"
         minSdk = 24
         targetSdk = 37
-        versionCode = 42
-        versionName = "3.7.7-release"
+        versionCode = 43
+        versionName = "3.7.8"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -26,6 +26,13 @@ android {
                 enable = true
                 packageScope = setOf("androidx.**", "kotlin.**", "kotlinx.**")
             }
+        }
+    }
+    // libs извлекаются при установке: так нативные библиотеки корректно работают
+    // и на 4 KB, и на 16 KB page size (Android 15/16).
+    packaging {
+        jniLibs {
+            useLegacyPackaging = true
         }
     }
     compileOptions {

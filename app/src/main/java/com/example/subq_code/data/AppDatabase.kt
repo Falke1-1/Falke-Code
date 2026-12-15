@@ -1,6 +1,7 @@
 package com.example.subq_code.data
 
 import android.content.Context
+import android.util.Log
 import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
@@ -29,11 +30,17 @@ abstract class AppDatabase : RoomDatabase() {
         }
 
         fun get(context: Context): AppDatabase = instance ?: synchronized(this) {
-            instance ?: Room.databaseBuilder(
-                context.applicationContext,
-                AppDatabase::class.java,
-                "subq_code.db"
-            ).addMigrations(MIGRATION_1_2).build().also { instance = it }
+            instance ?: build(context.applicationContext).also { instance = it }
+        }
+
+        /** Если файловая база не открылась (повреждение/права), работаем на in-memory базе. */
+        private fun build(context: Context): AppDatabase = runCatching {
+            Room.databaseBuilder(context, AppDatabase::class.java, "subq_code.db")
+                .addMigrations(MIGRATION_1_2)
+                .build()
+        }.getOrElse { error ->
+            Log.e("SubQDatabase", "Не удалось открыть базу, использую in-memory", error)
+            Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).build()
         }
     }
 }

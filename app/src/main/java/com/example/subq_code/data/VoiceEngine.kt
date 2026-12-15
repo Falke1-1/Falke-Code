@@ -206,14 +206,19 @@ class VoiceSpeaker(
 
     init {
         cleanupTempAudio()
-        systemTts = TextToSpeech(appContext) { status ->
-            if (status == TextToSpeech.SUCCESS) {
-                systemTtsReady = true
-            } else {
-                systemTtsFailed = true
-                Log.w("SubQVoice", "Системный TTS недоступен: status=$status")
+        systemTts = runCatching {
+            TextToSpeech(appContext) { status ->
+                if (status == TextToSpeech.SUCCESS) {
+                    systemTtsReady = true
+                } else {
+                    systemTtsFailed = true
+                    Log.w("SubQVoice", "Системный TTS недоступен: status=$status")
+                }
             }
-        }
+        }.onFailure {
+            systemTtsFailed = true
+            Log.w("SubQVoice", "Не удалось создать TextToSpeech", it)
+        }.getOrNull()
     }
 
     /** После аварийного завершения процесса в cache остаются mp3: удаляем старые при старте. */
