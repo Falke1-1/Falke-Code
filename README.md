@@ -198,9 +198,9 @@ The latest APK is published in [GitHub Releases](https://github.com/Falke1-1/Sub
 
 ## Team & QA Beta Testers
 
-- **Arseniy Semenov (`@FALKE1_1`)** <img src="assets/team/SubQ_Bug_Coding.png" width="28" height="28" align="absmiddle" /> — CEO & Lead Developer (Android 14 / HyperOS 1)
-- **Vladimir Anokhin (`@Voloda339`)** <img src="assets/team/voloda339_bug_static.png" width="28" height="28" align="absmiddle" /> — QA & Beta Tester (Android 16 / OriginOS 6)
-- **Ilya Volodkin (`@Vetnametc`)** <img src="assets/team/vetnametc_bug_static.png" width="28" height="28" align="absmiddle" /> — QA & Beta Tester (Android 10 / EMUI 11)
+- **Arseniy Semenov (`@FALKE1_1`)** <img src="assets/team/SubQ_Bug_Coding.png" width="46" height="46" align="absmiddle" /> — CEO & Lead Developer (Android 14 / HyperOS 1)
+- **Vladimir Anokhin (`@Voloda339`)** <img src="assets/team/voloda339_bug_static.png" width="46" height="46" align="absmiddle" /> — QA & Beta Tester (Android 16 / OriginOS 6)
+- **Ilya Volodkin (`@Vetnametc`)** <img src="assets/team/vetnametc_bug_static.png" width="46" height="46" align="absmiddle" /> — QA & Beta Tester (Android 10 / EMUI 11)
 
 ## Copyright
 
