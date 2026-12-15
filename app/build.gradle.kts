@@ -13,19 +13,18 @@ android {
     defaultConfig {
         applicationId = "com.example.subq_code"
         minSdk = 24
-        targetSdk = 37
-        versionCode = 43
-        versionName = "3.7.8"
+        targetSdk = 35
+        versionCode = 44
+        versionName = "3.7.9"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
     buildTypes {
         release {
-            optimization {
-                enable = true
-                packageScope = setOf("androidx.**", "kotlin.**", "kotlinx.**")
-            }
+            // R8 выключен: на холодном старте Android 16 минификация ломала загрузку классов.
+            isMinifyEnabled = false
+            isShrinkResources = false
         }
     }
     // libs извлекаются при установке: так нативные библиотеки корректно работают

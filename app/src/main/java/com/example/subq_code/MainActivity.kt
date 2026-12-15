@@ -3,18 +3,24 @@ package com.example.subq_code
 import android.os.Bundle
 import android.util.Log
 import android.view.Gravity
+import android.widget.Button
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import com.example.subq_code.ui.SubQApp
 import com.example.subq_code.ui.theme.SubQCodeTheme
+import java.io.File
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
+        // Если прошлый запуск упал, показываем сохранённый стектрейс вместо очередного краша.
+        if (showPreviousCrashIfAny()) return
+        runCatching { enableEdgeToEdge() }
+            .onFailure { Log.w(TAG, "enableEdgeToEdge недоступен", it) }
         try {
             setContent {
                 SubQCodeTheme {
@@ -26,6 +32,43 @@ class MainActivity : ComponentActivity() {
             showStartupFallback(t)
         }
     }
+
+    /** Последний subq_crash_*.txt из SubQApplication: текст ошибки + кнопка продолжить. */
+    private fun showPreviousCrashIfAny(): Boolean {
+        val dir = getExternalFilesDir(null) ?: filesDir
+        val crash: File = dir.listFiles { file ->
+            file.name.startsWith("subq_crash_") && file.name.endsWith(".txt")
+        }?.maxByOrNull { it.lastModified() } ?: return false
+        val text = runCatching { crash.readText() }.getOrNull() ?: return false
+
+        val logView = TextView(this).apply {
+            this.text = text
+            textSize = 12f
+            setTextIsSelectable(true)
+            setPadding(32, 32, 32, 32)
+        }
+        val continueButton = Button(this).apply {
+            this.text = "Продолжить"
+            setOnClickListener {
+                runCatching { crash.delete() }
+                recreate()
+            }
+        }
+        setContentView(
+            LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                addView(ScrollView(this@MainActivity).apply { addView(logView) }, weightParams())
+                addView(continueButton)
+            }
+        )
+        return true
+    }
+
+    private fun weightParams() = LinearLayout.LayoutParams(
+        LinearLayout.LayoutParams.MATCH_PARENT,
+        0,
+        1f
+    )
 
     /** Минимальный экран вместо краша, если Compose не смог стартовать на прошивке. */
     private fun showStartupFallback(error: Throwable) {
