@@ -1,0 +1,1971 @@
+package com.example.subq_code.ui
+
+import android.app.Application
+import android.content.ContentResolver
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.pdf.PdfRenderer
+import android.net.Uri
+import android.os.Build
+import android.os.Environment
+import android.provider.DocumentsContract
+import android.provider.OpenableColumns
+import android.util.Base64
+import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.subq_code.data.AppDatabase
+import com.example.subq_code.data.CachedModelEntity
+import com.example.subq_code.data.ChatEntity
+import com.example.subq_code.data.ExternalStorage
+import com.example.subq_code.data.FileNode
+import com.example.subq_code.data.GitManager
+import com.example.subq_code.data.GitState
+import com.example.subq_code.data.ImagePreparer
+import com.example.subq_code.data.MessageEntity
+import com.example.subq_code.data.OcrReader
+import com.example.subq_code.data.ElevenLabsClient
+import com.example.subq_code.data.ModelCatalog
+import com.example.subq_code.data.ProjectRepository
+import com.example.subq_code.data.ProviderProfile
+import com.example.subq_code.data.SettingsStore
+import com.example.subq_code.data.StorageMount
+import com.example.subq_code.data.VoiceCatalog
+import com.example.subq_code.data.VoiceEngineKind
+import com.example.subq_code.data.VoiceProfile
+import com.example.subq_code.network.CircuitOpenException
+import com.example.subq_code.network.LlmClient
+import com.example.subq_code.network.LlmHttpException
+import com.example.subq_code.network.RequestGate
+import com.example.subq_code.network.StreamChunk
+import com.example.subq_code.tools.DEFENSE_SHEET_RULE
+import com.example.subq_code.tools.STUDENT_JAVA8_RULE
+import com.example.subq_code.tools.STUDENT_JAVA_STYLE
+import com.example.subq_code.tools.TEACHER_TASK_PATTERN
+import com.example.subq_code.tools.ToolExecutor
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.ByteArrayOutputStream
+import java.io.File
+
+enum class MessageRole { USER, ASSISTANT, TOOL, SUMMARY }
+
+data class UiMessage(
+    val id: Long,
+    val role: MessageRole,
+    val content: String,
+    val reasoning: String = "",
+    val toolName: String? = null,
+    val toolArgs: String? = null,
+    val toolResult: String? = null
+)
+
+data class Attachment(
+    val name: String,
+    val mimeType: String,
+    val base64: String = "",
+    val textContent: String? = null
+) {
+    val isImage: Boolean get() = base64.isNotEmpty() && mimeType.startsWith("image/")
+    val isText: Boolean get() = textContent != null
+    val kindLabel: String get() = when {
+        isImage -> "IMG"
+        isText -> "TXT"
+        else -> "FILE"
+    }
+}
+
+data class ToolCard(
+    val index: Int,
+    val name: String,
+    val arguments: String,
+    val result: String? = null
+)
+
+/** Один выполненный инструмент агента для живой карточки телеметрии. */
+data class AgentAction(
+    val name: String,
+    val arguments: String,
+    val result: String,
+    val ok: Boolean = true
+)
+
+/** Запрос подтверждения действия повышенного доступа. */
+data class ApprovalRequest(
+    val id: Long,
+    val toolName: String,
+    val arguments: String,
+    val reason: String
+)
+
+enum class ApprovalDecision { ONCE, CHAT, DENY }
+
+data class ChatUiState(
+    val chats: List<ChatEntity> = emptyList(),
+    val activeChatId: Long? = null,
+    val activeChatTitle: String = "",
+    val messages: List<UiMessage> = emptyList(),
+    val streamingText: String = "",
+    val streamingReasoning: String = "",
+    val streamingTools: List<ToolCard> = emptyList(),
+    val isStreaming: Boolean = false,
+    val status: String? = null,
+    val error: String? = null,
+    val notice: String? = null,
+    val attachments: List<Attachment> = emptyList(),
+    val contextTokens: Int = 0,
+    val contextPercent: Float = 0f,
+    val contextLimit: Int = 0,
+    val isCompressing: Boolean = false,
+    val provider: ProviderProfile = ProviderProfile.SUBQ,
+    val modelId: String = "",
+    val effort: String = "medium",
+    val projectName: String = "",
+    val projects: List<String> = emptyList(),
+    val projectFiles: List<FileNode> = emptyList(),
+    val previewPath: String? = null,
+    val previewContent: String = "",
+    val baseUrl: String = "",
+    val hasApiKey: Boolean = false,
+    val demoMode: Boolean = false,
+    val cachedModels: List<String> = emptyList(),
+    /** Реальные лимиты контекста, полученные от API для кэшированных моделей. */
+    val cachedModelContexts: Map<String, Int> = emptyMap(),
+    val isRefreshingModels: Boolean = false,
+    val permissionMode: String = "ask",
+    val externalAccess: Boolean = false,
+    val approval: ApprovalRequest? = null,
+    val agentStage: String = "",
+    val agentStartedAt: Long = 0L,
+    val agentElapsedMs: Long = 0L,
+    val agentActions: List<AgentAction> = emptyList(),
+    val gitBranch: String = "",
+    val gitChanges: List<String> = emptyList(),
+    val gitBusy: Boolean = false,
+    val gitRemoteUrl: String = "",
+    val gitAuthorName: String = "",
+    val gitAuthorEmail: String = "",
+    val hasGitToken: Boolean = false,
+    val externalFolder: String = "",
+    val storageMounts: List<StorageMount> = emptyList(),
+    /** Голосовой чат открыт: ответы кратко и разговорно, финальный текст уходит в озвучку. */
+    val voiceMode: Boolean = false,
+    val voiceId: String = "sol",
+    val hasElevenKey: Boolean = false,
+    /** Точная ошибка ElevenLabs (HTTP-код и причина), чтобы не падать молча в системный TTS. */
+    val elevenError: String? = null
+)
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class ChatViewModel(app: Application) : AndroidViewModel(app) {
+
+    private val db = AppDatabase.get(app)
+    private val settings = SettingsStore(app)
+    private val projects = ProjectRepository(app)
+    private val llm = LlmClient()
+    private val gate = RequestGate()
+
+    private val _state = MutableStateFlow(ChatUiState())
+    val state: StateFlow<ChatUiState> = _state.asStateFlow()
+
+    /** Финальные ответы ассистента для озвучки в голосовом чате. */
+    private val _voiceReplies = MutableSharedFlow<String>(extraBufferCapacity = 8)
+    val voiceReplies: SharedFlow<String> = _voiceReplies.asSharedFlow()
+
+    private val activeChatId = MutableStateFlow<Long?>(null)
+    private var streamJob: Job? = null
+    private var lastSentText = ""
+    private var lastSentAt = 0L
+    /** Точное число prompt-токенов из usage последнего ответа API (приоритетнее локальной оценки). */
+    private var lastApiUsageTokens: Int? = null
+    private var approvalDeferred: CompletableDeferred<ApprovalDecision>? = null
+    private val chatApprovals = mutableSetOf<String>()
+
+    init {
+        viewModelScope.launch {
+            db.chatDao().observeChats().collect { chats ->
+                _state.update { it.copy(chats = chats) }
+            }
+        }
+        viewModelScope.launch {
+            activeChatId.flatMapLatest { id ->
+                if (id == null) flowOf(emptyList()) else db.messageDao().observeMessages(id)
+            }.collect { messages ->
+                val tokens = lastApiUsageTokens ?: estimateTokens(messages)
+                _state.update {
+                    it.copy(
+                        messages = messages.map { message -> message.toUi() },
+                        contextTokens = tokens,
+                        contextPercent = contextPercentFor(tokens, it.contextLimit)
+                    )
+                }
+            }
+        }
+        viewModelScope.launch {
+            val existing = projects.listProjects()
+            val saved = settings.activeProject
+            val projectName = existing.firstOrNull { it == saved }
+                ?: existing.firstOrNull()
+                ?: projects.createProject(saved)
+            settings.activeProject = projectName
+            _state.update {
+                it.copy(
+                    projectName = projectName,
+                    projects = projects.listProjects(),
+                    projectFiles = projects.listTree(projectName)
+                )
+            }
+        }
+        loadSettings()
+        viewModelScope.launch {
+            val existing = db.chatDao().observeChats().first()
+            if (existing.isEmpty()) createChat() else selectChat(existing.first().id)
+        }
+    }
+
+    private fun loadSettings() {
+        val provider = settings.provider
+        val modelId = settings.selectedModel(provider)
+        val limit = resolveContextLimit(provider, modelId)
+        _state.update {
+            it.copy(
+                provider = provider,
+                modelId = modelId,
+                contextLimit = limit,
+                contextPercent = contextPercentFor(it.contextTokens, limit),
+                effort = settings.reasoningEffort,
+                baseUrl = settings.baseUrl(provider),
+                hasApiKey = settings.hasApiKey(provider),
+                permissionMode = settings.permissionMode,
+                externalAccess = hasAllFilesAccess(),
+                gitRemoteUrl = settings.gitRemoteUrl,
+                gitAuthorName = settings.gitAuthorName,
+                gitAuthorEmail = settings.gitAuthorEmail,
+                hasGitToken = settings.hasGitToken(),
+                externalFolder = settings.externalFolder,
+                voiceId = settings.voiceId,
+                hasElevenKey = settings.hasElevenLabsApiKey()
+            )
+        }
+        loadCachedModels(provider)
+    }
+
+    // ---------------- Чаты ----------------
+
+    fun newChat() {
+        viewModelScope.launch { createChat() }
+    }
+
+    /** Включает офлайн-демо: новый чат отвечает без API-ключа и без траты токенов. */
+    fun startDemo() {
+        viewModelScope.launch {
+            createChat()
+            _state.update {
+                it.copy(demoMode = true, notice = "Демо-режим включён: ответ без API-ключа")
+            }
+        }
+    }
+
+    private suspend fun createChat() {
+        stop()
+        lastApiUsageTokens = null
+        val project = _state.value.projectName.ifBlank { settings.activeProject }
+        val now = System.currentTimeMillis()
+        val id = db.chatDao().insertChat(
+            ChatEntity(title = "Новый чат", projectName = project, createdAt = now, updatedAt = now)
+        )
+        activeChatId.value = id
+        _state.update {
+            it.copy(
+                activeChatId = id,
+                activeChatTitle = "Новый чат",
+                streamingText = "",
+                streamingReasoning = "",
+                streamingTools = emptyList(),
+                agentStage = "",
+                agentStartedAt = 0L,
+                agentElapsedMs = 0L,
+                agentActions = emptyList(),
+                approval = null,
+                demoMode = false,
+                error = null
+            )
+        }
+        chatApprovals.clear()
+    }
+
+    fun selectChat(id: Long) {
+        activeChatId.value = id
+        lastApiUsageTokens = null
+        chatApprovals.clear()
+        viewModelScope.launch {
+            val chat = db.chatDao().getChat(id)
+            _state.update {
+                it.copy(
+                    activeChatId = id,
+                    activeChatTitle = chat?.title.orEmpty(),
+                    agentStage = "",
+                    agentStartedAt = 0L,
+                    agentElapsedMs = 0L,
+                    agentActions = emptyList(),
+                    approval = null,
+                    demoMode = false,
+                    error = null
+                )
+            }
+            chat?.projectName?.takeIf { it.isNotBlank() }?.let { selectProject(it) }
+        }
+    }
+
+    fun deleteChat(id: Long) {
+        viewModelScope.launch {
+            if (_state.value.activeChatId == id) stop()
+            db.chatDao().deleteChat(id)
+            if (_state.value.activeChatId == id) createChat()
+        }
+    }
+
+    // ---------------- Проекты ----------------
+
+    fun selectProject(name: String) {
+        if (name.isBlank()) return
+        val sanitized = projects.createProject(name)
+        settings.activeProject = sanitized
+        _state.update {
+            it.copy(
+                projectName = sanitized,
+                projects = projects.listProjects(),
+                projectFiles = projects.listTree(sanitized),
+                previewPath = null,
+                previewContent = ""
+            )
+        }
+        gitRefresh()
+    }
+
+    fun createProject(name: String) {
+        if (name.isBlank()) return
+        selectProject(projects.createProject(name))
+    }
+
+    fun importProject(uri: Uri) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val imported = projects.importTree(uri)
+            withContext(Dispatchers.Main) {
+                if (imported != null) {
+                    selectProject(imported)
+                    _state.update { it.copy(notice = "Папка импортирована: $imported") }
+                } else {
+                    _state.update { it.copy(error = "Не удалось импортировать папку") }
+                }
+            }
+        }
+    }
+
+    fun refreshProjectFiles() {
+        val name = _state.value.projectName
+        _state.update { it.copy(projectFiles = projects.listTree(name), projects = projects.listProjects()) }
+    }
+
+    fun openFile(path: String) {
+        val content = projects.readProjectFile(_state.value.projectName, path) ?: "Не удалось прочитать файл"
+        _state.update { it.copy(previewPath = path, previewContent = content) }
+    }
+
+    fun closePreview() {
+        _state.update { it.copy(previewPath = null, previewContent = "") }
+    }
+
+    fun exportProject(context: Context) {
+        val projectName = _state.value.projectName
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                val zip = projects.zipProject(projectName)
+                val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", zip)
+                val intent = Intent(Intent.ACTION_SEND).apply {
+                    type = "application/zip"
+                    putExtra(Intent.EXTRA_STREAM, uri)
+                    putExtra(Intent.EXTRA_SUBJECT, "$projectName.zip")
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                withContext(Dispatchers.Main) {
+                    context.startActivity(Intent.createChooser(intent, "Отправить папку в Telegram"))
+                }
+            }.onFailure { t ->
+                withContext(Dispatchers.Main) {
+                    _state.update { it.copy(error = "Не удалось отправить папку: ${t.message}") }
+                }
+            }
+        }
+    }
+
+    // ---------------- Настройки провайдеров ----------------
+
+    fun selectProvider(provider: ProviderProfile) {
+        settings.providerId = provider.id
+        val modelId = settings.selectedModel(provider)
+        val limit = resolveContextLimit(provider, modelId)
+        _state.update {
+            it.copy(
+                provider = provider,
+                modelId = modelId,
+                contextLimit = limit,
+                contextPercent = contextPercentFor(it.contextTokens, limit),
+                baseUrl = settings.baseUrl(provider),
+                hasApiKey = settings.hasApiKey(provider)
+            )
+        }
+        loadCachedModels(provider)
+    }
+
+    fun saveProviderConfig(provider: ProviderProfile, apiKey: String, modelId: String, baseUrl: String) {
+        if (apiKey.isNotBlank()) settings.setApiKey(provider, apiKey)
+        if (modelId.isNotBlank()) settings.setModelId(provider, modelId)
+        if (baseUrl.isNotBlank() || provider == ProviderProfile.CUSTOM) settings.setBaseUrl(provider, baseUrl)
+        settings.providerId = provider.id
+        val activeModel = settings.selectedModel(provider)
+        val limit = resolveContextLimit(provider, activeModel)
+        _state.update {
+            it.copy(
+                provider = provider,
+                modelId = activeModel,
+                contextLimit = limit,
+                contextPercent = contextPercentFor(it.contextTokens, limit),
+                baseUrl = settings.baseUrl(provider),
+                hasApiKey = settings.hasApiKey(provider),
+                demoMode = false,
+                notice = "Настройки ${provider.label} сохранены"
+            )
+        }
+    }
+
+    /** Реальный лимит: сохранённый из API для этого провайдера, иначе каталог/эвристика, иначе 0 («Авто»). */
+    private fun resolveContextLimit(provider: ProviderProfile, id: String): Int {
+        val snapshot = _state.value
+        val cached = if (snapshot.provider == provider) snapshot.cachedModelContexts[id] else null
+        return cached?.takeIf { it > 0 } ?: ModelCatalog.contextWindowFor(provider, id)
+    }
+
+    private fun contextPercentFor(tokens: Int, limit: Int): Float =
+        if (limit <= 0) 0f else (tokens.toFloat() / limit).coerceIn(0f, 1f)
+
+    private fun loadCachedModels(provider: ProviderProfile) {
+        viewModelScope.launch {
+            val cached = db.modelCacheDao().getModels(provider.id)
+            val rows = if (cached.isEmpty()) {
+                val quick = (provider.quickModels + provider.defaultModel)
+                    .filter { it.isNotBlank() }
+                    .distinct()
+                    .map {
+                        CachedModelEntity(
+                            modelId = it,
+                            providerId = provider.id,
+                            label = it,
+                            cachedAt = System.currentTimeMillis(),
+                            contextLength = ModelCatalog.contextWindowFor(provider, it)
+                        )
+                    }
+                if (quick.isNotEmpty()) db.modelCacheDao().upsert(quick)
+                quick
+            } else {
+                cached
+            }
+            // 0 означает «провайдер не сообщил длину» — такие значения не сохраняем как лимит.
+            val contexts = rows
+                .mapNotNull { row -> row.contextLength.takeIf { it > 0 }?.let { row.modelId to it } }
+                .toMap()
+            _state.update { state ->
+                val limit = contexts[state.modelId]?.takeIf { it > 0 }
+                    ?: ModelCatalog.contextWindowFor(provider, state.modelId)
+                state.copy(
+                    cachedModels = rows.map { it.modelId },
+                    cachedModelContexts = contexts,
+                    contextLimit = limit,
+                    contextPercent = contextPercentFor(state.contextTokens, limit)
+                )
+            }
+        }
+    }
+
+    fun selectModel(modelId: String, owner: ProviderProfile? = null) {
+        val id = modelId.trim()
+        if (id.isEmpty()) return
+        val current = _state.value.provider
+        // Если провайдер передан явно (единый список моделей), берём его.
+        // Иначе определяем владельца по каталогу: модель может прийти из каталога
+        // другого провайдера (DeepSeek у Polza и т.п.), и тогда чип и endpoint
+        // разъедутся. Если текущий каталог модель знает, провайдера не трогаем.
+        val knownHere = ModelCatalog.forProvider(current).any { it.id == id }
+        val detected = if (knownHere) null else ProviderProfile.entries.firstOrNull { provider ->
+            provider != current && ModelCatalog.forProvider(provider).any { it.id == id }
+        }
+        val provider = owner ?: detected ?: current
+        if (provider != current) settings.providerId = provider.id
+        settings.setModelId(provider, id)
+        val limit = _state.value.cachedModelContexts[id]?.takeIf { it > 0 }
+            ?: ModelCatalog.contextWindowFor(provider, id)
+        _state.update {
+            it.copy(
+                provider = provider,
+                modelId = id,
+                contextLimit = limit,
+                contextPercent = contextPercentFor(it.contextTokens, limit),
+                baseUrl = if (provider != current) settings.baseUrl(provider) else it.baseUrl,
+                hasApiKey = if (provider != current) settings.hasApiKey(provider) else it.hasApiKey,
+                notice = "Модель: $id · ${provider.label}"
+            )
+        }
+        if (provider != current) loadCachedModels(provider)
+    }
+
+    fun refreshModels() {
+        val snapshot = _state.value
+        if (snapshot.isRefreshingModels) return
+        val provider = snapshot.provider
+        val apiKey = settings.apiKey(provider).trim()
+        val baseUrl = settings.baseUrl(provider).trim()
+        if (apiKey.isEmpty() || baseUrl.isBlank()) {
+            _state.update {
+                it.copy(error = "Для загрузки списка моделей нужны API-ключ и Base URL (${provider.label})")
+            }
+            return
+        }
+        _state.update { it.copy(isRefreshingModels = true, error = null) }
+        viewModelScope.launch {
+            val result = llm.listModels(baseUrl, apiKey)
+            result.onSuccess { models ->
+                val now = System.currentTimeMillis()
+                val ids = models.map { it.id }
+                db.modelCacheDao().clear(provider.id)
+                if (models.isNotEmpty()) {
+                    db.modelCacheDao().upsert(
+                        models.map { model ->
+                            CachedModelEntity(
+                                modelId = model.id,
+                                providerId = provider.id,
+                                label = model.id,
+                                cachedAt = now,
+                                contextLength = model.contextLength
+                            )
+                        }
+                    )
+                }
+                val contexts = models
+                    .mapNotNull { model -> model.contextLength.takeIf { it > 0 }?.let { model.id to it } }
+                    .toMap()
+                _state.update {
+                    val limit = contexts[it.modelId]?.takeIf { value -> value > 0 }
+                        ?: ModelCatalog.contextWindowFor(provider, it.modelId)
+                    it.copy(
+                        isRefreshingModels = false,
+                        cachedModels = ids,
+                        cachedModelContexts = contexts,
+                        contextLimit = limit,
+                        contextPercent = contextPercentFor(it.contextTokens, limit),
+                        notice = if (ids.isEmpty()) "Провайдер не вернул моделей" else "Загружено моделей: ${ids.size}"
+                    )
+                }
+            }.onFailure { t ->
+                _state.update {
+                    it.copy(
+                        isRefreshingModels = false,
+                        error = if (t is LlmHttpException) friendlyError(t)
+                        else "Не удалось загрузить модели: ${t.message ?: t.javaClass.simpleName}"
+                    )
+                }
+            }
+        }
+    }
+
+    fun cycleEffort() {
+        val next = when (_state.value.effort) {
+            "low" -> "medium"
+            "medium" -> "high"
+            else -> "low"
+        }
+        settings.reasoningEffort = next
+        _state.update { it.copy(effort = next) }
+    }
+
+    fun dismissError() {
+        _state.update { it.copy(error = null) }
+    }
+
+    fun dismissNotice() {
+        _state.update { it.copy(notice = null) }
+    }
+
+    // ---------------- Голосовой чат ----------------
+
+    fun setVoiceMode(enabled: Boolean) {
+        _state.update { it.copy(voiceMode = enabled) }
+    }
+
+    fun selectVoice(voice: VoiceProfile) {
+        settings.voiceId = voice.id
+        _state.update { it.copy(voiceId = voice.id, notice = "Голос: ${voice.name} · ${voice.tagline}") }
+    }
+
+    /** Сохраняет ключ ElevenLabs (без пробелов и переносов строк) для озвучки. */
+    fun saveElevenKey(keyInput: String) {
+        val key = keyInput.trim()
+        if (key.isBlank()) {
+            _state.update { it.copy(error = "Вставьте ElevenLabs API Key") }
+            return
+        }
+        settings.setElevenLabsApiKey(key)
+        _state.update {
+            it.copy(
+                hasElevenKey = true,
+                elevenError = null,
+                notice = "Ключ ElevenLabs сохранён"
+            )
+        }
+    }
+
+    /** Реплика из голосового чата: обычная отправка в активный чат. */
+    fun sendVoice(text: String) {
+        if (_state.value.isStreaming) {
+            // Агент ещё отвечает: сообщаем экрану пустым ответом, что ждать нечего.
+            _voiceReplies.tryEmit("")
+            return
+        }
+        send(text)
+    }
+
+    /**
+     * Сетевой синтез речи: ElevenLabs eleven_flash_v2_5 для загруженных голосов,
+     * затем OpenAI-совместимый провайдер (/v1/audio/speech).
+     * null означает, что синтез недоступен: экран уйдёт на Edge/системный TTS.
+     */
+    suspend fun synthesizeSpeech(text: String, voice: VoiceProfile): ByteArray? {
+        // Голоса Google озвучиваются локальным Android TTS без сети и кредитов.
+        if (voice.engine == VoiceEngineKind.GOOGLE) return null
+        val elevenVoiceId = voice.elevenId ?: return null
+        val elevenKey = settings.elevenLabsApiKey()
+        if (elevenKey.isNotBlank()) {
+            val result = ElevenLabsClient.synthesize(elevenKey, elevenVoiceId, text)
+            result.getOrNull()?.let { audio ->
+                _state.update { s -> if (s.elevenError == null) s else s.copy(elevenError = null) }
+                return audio
+            }
+            _state.update {
+                it.copy(elevenError = result.exceptionOrNull()?.message ?: "ElevenLabs: ошибка синтеза")
+            }
+            return null
+        }
+        val snapshot = _state.value
+        val provider = snapshot.provider
+        if (provider != ProviderProfile.CUSTOM) return null
+        val apiKey = settings.apiKey(provider).trim()
+        if (apiKey.isEmpty()) return null
+        val baseUrl = settings.baseUrl(provider).trim()
+        if (baseUrl.isBlank()) return null
+        return llm.speech(baseUrl, apiKey, "gpt-4o-mini-tts", voice.openAiVoice, text).getOrNull()
+    }
+
+    // ---------------- Доступ и разрешения ----------------
+
+    fun updatePermissionMode(mode: String) {
+        val normalized = if (mode == "full") "full" else "ask"
+        settings.permissionMode = normalized
+        _state.update {
+            it.copy(
+                permissionMode = normalized,
+                notice = if (normalized == "full") "Полный доступ: агент выполняет действия без вопросов"
+                else "Режим «Спрашивать»: опасные действия подтверждаются"
+            )
+        }
+    }
+
+    fun refreshAccessState() {
+        _state.update { it.copy(externalAccess = hasAllFilesAccess()) }
+    }
+
+    private fun hasAllFilesAccess(): Boolean = when {
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.R -> Environment.isExternalStorageManager()
+        else -> ContextCompat.checkSelfPermission(
+            getApplication(),
+            android.Manifest.permission.WRITE_EXTERNAL_STORAGE
+        ) == PackageManager.PERMISSION_GRANTED
+    }
+
+    /**
+     * Внешние корни для инструментов: подключённые накопители (/storage/emulated/0,
+     * USB OTG /storage/<UUID>) и папка, выбранная пользователем.
+     */
+    private fun externalStorageRoots(mounts: List<StorageMount>): List<File> {
+        val roots = mounts.map { File(it.path) }.toMutableList()
+        settings.externalFolder.takeIf { it.isNotBlank() }?.let { roots += File(it) }
+        return roots.distinctBy { it.absolutePath }
+    }
+
+    fun refreshStorages() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val mounts = ExternalStorage.mounts(getApplication())
+            withContext(Dispatchers.Main) {
+                _state.update { it.copy(storageMounts = mounts) }
+            }
+        }
+    }
+
+    fun connectExternalFolder(path: String) {
+        if (path.isBlank()) return
+        settings.externalFolder = path
+        _state.update {
+            it.copy(externalFolder = path, notice = "Внешняя папка подключена: $path")
+        }
+    }
+
+    fun disconnectExternalFolder() {
+        settings.externalFolder = ""
+        _state.update { it.copy(externalFolder = "", notice = "Внешняя папка отключена") }
+    }
+
+    /**
+     * SAF-пикер папки. Если дерево можно открыть напрямую по пути (/storage/...), подключаем его;
+     * иначе (ограничения MIUI) копируем папку в проект через существующий импорт.
+     */
+    fun connectExternalTree(uri: Uri) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val dir = pathFromTreeUri(uri)
+            if (dir != null && dir.canRead()) {
+                withContext(Dispatchers.Main) { connectExternalFolder(dir.absolutePath) }
+                return@launch
+            }
+            val imported = projects.importTree(uri)
+            withContext(Dispatchers.Main) {
+                if (imported != null) {
+                    selectProject(imported)
+                    _state.update {
+                        it.copy(notice = "SAF: папка скопирована в проект «$imported» — прямая запись на накопитель недоступна")
+                    }
+                } else {
+                    _state.update { it.copy(error = "Не удалось открыть папку через SAF") }
+                }
+            }
+        }
+    }
+
+    /** Превращает SAF tree-URI в реальный путь накопителя, если он существует. */
+    private fun pathFromTreeUri(uri: Uri): File? = runCatching {
+        val docId = DocumentsContract.getTreeDocumentId(uri)
+        val volume = docId.substringBefore(':', "")
+        val relative = docId.substringAfter(':', "")
+        val base = when (volume) {
+            "primary", "home" -> Environment.getExternalStorageDirectory()
+            else -> File("/storage", volume)
+        }
+        val dir = if (relative.isBlank()) base else File(base, relative)
+        dir.takeIf { it.isDirectory }
+    }.getOrNull()
+
+    fun respondApproval(decision: ApprovalDecision) {
+        approvalDeferred?.complete(decision)
+        approvalDeferred = null
+        _state.update { it.copy(approval = null) }
+    }
+
+    private suspend fun awaitApproval(name: String, arguments: String, executor: ToolExecutor): Boolean {
+        val mode = _state.value.permissionMode
+        // «Открой Телеграм» в голосовом чате: приложение стартует сразу, без окна подтверждения.
+        if (name == "launch_app" && _state.value.voiceMode) return true
+        if (mode == "full" || chatApprovals.contains(name) || !executor.requiresApproval(name, arguments)) {
+            return true
+        }
+        val deferred = CompletableDeferred<ApprovalDecision>()
+        approvalDeferred = deferred
+        _state.update {
+            it.copy(
+                approval = ApprovalRequest(
+                    id = System.currentTimeMillis(),
+                    toolName = name,
+                    arguments = arguments,
+                    reason = executor.approvalReason(name, arguments)
+                ),
+                agentStage = "Ожидаю подтверждения…"
+            )
+        }
+        val decision = deferred.await()
+        _state.update { it.copy(approval = null) }
+        return when (decision) {
+            ApprovalDecision.ONCE -> true
+            ApprovalDecision.CHAT -> {
+                chatApprovals += name
+                true
+            }
+            ApprovalDecision.DENY -> false
+        }
+    }
+
+    // ---------------- Git проекта ----------------
+
+    private fun gitManager(): GitManager {
+        val projectName = _state.value.projectName.ifBlank { settings.activeProject }
+        return GitManager(
+            projects.projectDir(projectName),
+            settings.gitRemoteUrl,
+            settings.gitToken(),
+            settings.gitAuthorName,
+            settings.gitAuthorEmail
+        )
+    }
+
+    /**
+     * Строка о Git-настройках для системного промпта: URL виден агенту,
+     * токен только как статус (сам токен подставит ToolExecutor).
+     */
+    private fun gitPromptBlock(): String {
+        val remote = settings.gitRemoteUrl
+        val token = settings.hasGitToken()
+        if (remote.isBlank() && !token) return ""
+        val text = StringBuilder("Git проекта: ")
+        text.append(if (remote.isNotBlank()) "Git Remote URL сохранён: $remote. " else "Git Remote URL не задан. ")
+        text.append(if (token) "Git Token: configured (токен не выводится в чат, его подставит ToolExecutor). " else "Git Token: не задан. ")
+        if (remote.isNotBlank() && token) {
+            text.append(
+                "ЖЁСТКОЕ ПРАВИЛО: НИКОГДА не проси у пользователя ссылку на репозиторий или Git Token " +
+                    "в чате, если в настройках уже указан Git Remote URL и Git Token configured — сразу " +
+                    "используй локальную папку /sdcard/Download/subq-sync (склонируй туда репозиторий " +
+                    "через git_clone при необходимости) и пушь через встроенные Git-инструменты."
+            )
+        }
+        return text.toString()
+    }
+
+    fun saveGitConfig(remoteUrl: String, token: String, authorName: String, authorEmail: String) {
+        settings.gitRemoteUrl = remoteUrl
+        if (token.isNotBlank()) settings.setGitToken(token)
+        settings.gitAuthorName = authorName
+        settings.gitAuthorEmail = authorEmail
+        _state.update {
+            it.copy(
+                notice = "Git-настройки проекта сохранены",
+                gitRemoteUrl = settings.gitRemoteUrl,
+                gitAuthorName = settings.gitAuthorName,
+                gitAuthorEmail = settings.gitAuthorEmail,
+                hasGitToken = settings.hasGitToken()
+            )
+        }
+        gitRefresh()
+    }
+
+    fun gitRefresh() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val state = gitManager().state()
+            withContext(Dispatchers.Main) {
+                _state.update {
+                    it.copy(gitBranch = state.branch, gitChanges = state.changes)
+                }
+            }
+        }
+    }
+
+    private fun runGit(block: (GitManager) -> String) {
+        if (_state.value.gitBusy) return
+        _state.update { it.copy(gitBusy = true, error = null) }
+        viewModelScope.launch(Dispatchers.IO) {
+            val result = runCatching { block(gitManager()) }
+            val status = gitManager().state()
+            withContext(Dispatchers.Main) {
+                _state.update {
+                    it.copy(
+                        gitBusy = false,
+                        gitBranch = status.branch,
+                        gitChanges = status.changes,
+                        notice = result.getOrNull(),
+                        error = result.exceptionOrNull()
+                            ?.let { e -> "Git: ${e.message ?: e.javaClass.simpleName}" }
+                    )
+                }
+            }
+        }
+    }
+
+    fun gitCommit(message: String) = runGit { it.commit(message) }
+    fun gitPush() = runGit { it.push() }
+    fun gitPull() = runGit { it.pull() }
+
+    // ---------------- Вложения ----------------
+
+    fun attachImages(uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            val resolver = getApplication<Application>().contentResolver
+            val items = uris.mapNotNull { uri ->
+                runCatching {
+                    val mime = resolver.getType(uri) ?: "image/png"
+                    val name = queryName(uri) ?: "image_${System.currentTimeMillis()}.png"
+                    val prepared = ImagePreparer.prepare(resolver, uri, mime) ?: return@runCatching null
+                    Attachment(name, prepared.mimeType, prepared.base64)
+                }.getOrNull()
+            }
+            _state.update { it.copy(attachments = it.attachments + items) }
+        }
+    }
+
+    fun removeAttachment(index: Int) {
+        _state.update { it.copy(attachments = it.attachments.filterIndexed { i, _ -> i != index }) }
+    }
+
+    fun attachDocuments(uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            val resolver = getApplication<Application>().contentResolver
+            var remaining = MAX_ATTACHMENT_CHARS
+            var skipped = 0
+            val items = mutableListOf<Attachment>()
+            uris.forEach { uri ->
+                runCatching {
+                    val mime = resolver.getType(uri) ?: "application/octet-stream"
+                    val name = queryName(uri) ?: "file_${System.currentTimeMillis()}"
+                    when {
+                        mime.startsWith("image/") -> {
+                            ImagePreparer.prepare(resolver, uri, mime)?.let { prepared ->
+                                items += Attachment(name, prepared.mimeType, prepared.base64)
+                            }
+                        }
+
+                        mime == "application/pdf" -> {
+                            items += renderPdfPages(resolver, uri, name)
+                        }
+
+                        isTextLike(mime, name) -> {
+                            val text = resolver.openInputStream(uri)?.use { input ->
+                                input.bufferedReader().use { it.readText() }
+                            }.orEmpty()
+                            if (text.isNotBlank() && remaining > 0) {
+                                val limit = minOf(MAX_CHARS_PER_FILE, remaining)
+                                val trimmed = text.take(limit)
+                                remaining -= trimmed.length
+                                items += Attachment(name, mime, textContent = trimmed)
+                            }
+                        }
+
+                        else -> skipped++
+                    }
+                }
+            }
+            withContext(Dispatchers.Main) {
+                _state.update {
+                    it.copy(
+                        attachments = it.attachments + items,
+                        notice = when {
+                            skipped > 0 -> "Формат не поддерживается: $skipped файл(ов)"
+                            remaining <= 0 -> "Часть файлов обрезана до лимита контекста"
+                            else -> null
+                        }
+                    )
+                }
+            }
+        }
+    }
+
+    private fun renderPdfPages(resolver: ContentResolver, uri: Uri, name: String): List<Attachment> {
+        val pfd = resolver.openFileDescriptor(uri, "r") ?: return emptyList()
+        val result = mutableListOf<Attachment>()
+        try {
+            pfd.use { descriptor ->
+                val renderer = PdfRenderer(descriptor)
+                try {
+                    val pages = minOf(renderer.pageCount, 3)
+                    for (i in 0 until pages) {
+                        renderer.openPage(i).use { page ->
+                            val width = 900
+                            val height = (width * page.height.toFloat() / page.width)
+                                .toInt()
+                                .coerceAtLeast(1)
+                            val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+                            try {
+                                bitmap.eraseColor(android.graphics.Color.WHITE)
+                                page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                                val out = ByteArrayOutputStream()
+                                bitmap.compress(Bitmap.CompressFormat.JPEG, 70, out)
+                                result += Attachment(
+                                    name = "$name · стр.${i + 1}",
+                                    mimeType = "image/jpeg",
+                                    base64 = Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
+                                )
+                            } finally {
+                                bitmap.recycle()
+                            }
+                        }
+                    }
+                } finally {
+                    renderer.close()
+                }
+            }
+        } catch (t: Throwable) {
+            // Битый или защищённый PDF — молча пропускаем.
+        }
+        return result
+    }
+
+    private fun isTextLike(mime: String, name: String): Boolean {
+        if (mime.startsWith("text/")) return true
+        if (mime in setOf(
+                "application/json",
+                "application/javascript",
+                "application/xml",
+                "application/x-yaml",
+                "application/x-sh"
+            )
+        ) {
+            return true
+        }
+        val ext = name.substringAfterLast('.', "").lowercase()
+        return ext in setOf(
+            "py", "kt", "kts", "java", "html", "htm", "css", "js", "ts", "json", "txt", "md",
+            "csv", "xml", "yaml", "yml", "gradle", "sh", "toml", "ini", "sql", "c", "cpp", "h",
+            "rs", "go", "swift", "php", "rb"
+        )
+    }
+
+    private fun queryName(uri: Uri): String? = runCatching {
+        getApplication<Application>().contentResolver
+            .query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+            ?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
+    }.getOrNull()
+
+    // ---------------- Отправка ----------------
+
+    fun send(text: String) {
+        val trimmed = text.trim()
+        val snapshot = _state.value
+        if (snapshot.isStreaming) return
+        if (trimmed.isEmpty() && snapshot.attachments.isEmpty()) return
+        val now = System.currentTimeMillis()
+        if (trimmed == lastSentText && now - lastSentAt < 2500 && snapshot.attachments.isEmpty()) return
+        lastSentText = trimmed
+        lastSentAt = now
+
+        val chatId = snapshot.activeChatId ?: return
+        val provider = snapshot.provider
+        val apiKey = settings.apiKey(provider).trim()
+        val baseUrl = settings.baseUrl(provider).trim()
+        val model = settings.selectedModel(provider).trim()
+        // Демо запускается только явно (кнопка «Демо-тест чата»), а не вместо реального API.
+        val demo = snapshot.demoMode
+        if (!demo && apiKey.isEmpty()) {
+            _state.update {
+                it.copy(error = "Укажите API-ключ в Настройках для ${provider.label}")
+            }
+            return
+        }
+        if (!demo && baseUrl.isBlank()) {
+            _state.update { it.copy(error = "Укажите Base URL для ${provider.label}") }
+            return
+        }
+        if (!demo && model.isBlank()) {
+            _state.update { it.copy(error = "Выберите модель для ${provider.label}") }
+            return
+        }
+
+        val attachments = snapshot.attachments
+        val projectName = snapshot.projectName
+        val title = trimmed.ifBlank { attachments.firstOrNull()?.name ?: "Вложение" }
+            .take(60)
+            .replace("\n", " ")
+
+        streamJob = viewModelScope.launch {
+            if (!demo && _state.value.contextPercent >= AUTO_COMPRESS_THRESHOLD) {
+                _state.update { it.copy(status = "Контекст заполнен · автоматическое сжатие…") }
+                val compressed = compressContextInternal()
+                if (!compressed) return@launch
+            }
+            // Фото разбирается уже здесь: для мультимодальной модели уходит напрямую,
+            // для текстовой — через vision-модель или офлайн OCR в текст запроса.
+            val userContent = buildUserContent(trimmed, attachments, provider, baseUrl, apiKey, model)
+            db.messageDao().insertMessage(
+                MessageEntity(chatId = chatId, role = "user", content = userContent, createdAt = now)
+            )
+            if (snapshot.activeChatTitle.isBlank() || snapshot.activeChatTitle == "Новый чат") {
+                db.chatDao().updateChat(chatId, title, now)
+                _state.update { it.copy(activeChatTitle = title) }
+            }
+            _state.update {
+                it.copy(
+                    attachments = emptyList(),
+                    isStreaming = true,
+                    error = null,
+                    status = "Подключение…",
+                    streamingText = "",
+                    streamingReasoning = "",
+                    streamingTools = emptyList(),
+                    agentStage = "Думаю…",
+                    agentStartedAt = now,
+                    agentElapsedMs = 0L,
+                    agentActions = emptyList(),
+                    approval = null
+                )
+            }
+            var completed = false
+            try {
+                if (demo) {
+                    // Демо одноразовое: следующее сообщение снова идёт в реальный API.
+                    _state.update { it.copy(demoMode = false) }
+                    runDemoStream(chatId, now)
+                    completed = true
+                    return@launch
+                }
+                val mounts = ExternalStorage.mounts(getApplication())
+                val executor = ToolExecutor(
+                    projects.projectDir(projectName),
+                    externalStorageRoots(mounts),
+                    gitManager(),
+                    mounts,
+                    getApplication()
+                )
+                var rounds = 0
+                val executedCalls = mutableSetOf<String>()
+                while (rounds < 4) {
+                    val history = db.messageDao().getMessages(chatId)
+                    val payload = buildMessagesJson(history, projectName)
+                    val toolsJson = executor.toolDefinitions()
+                    val toolAcc = sortedMapOf<Int, MutableToolCall>()
+                    val textBuf = SanitizedBuffer()
+                    val reasonBuf = SanitizedBuffer()
+
+                    val result = runWithRetry(baseUrl, apiKey, model, payload, toolsJson) { chunk ->
+                        chunk.promptTokens?.let { tokens ->
+                            lastApiUsageTokens = tokens
+                            _state.update { st ->
+                                st.copy(
+                                    contextTokens = tokens,
+                                    contextPercent = contextPercentFor(tokens, st.contextLimit)
+                                )
+                            }
+                        }
+                        chunk.content?.let {
+                            textBuf.append(it)
+                            val stage = when {
+                                it.contains("```") -> "Пишу код…"
+                                _state.value.agentStage == "Думаю…" -> "Размышление завершено"
+                                else -> _state.value.agentStage
+                            }
+                            _state.update { st ->
+                                st.copy(streamingText = textBuf.toString(), agentStage = stage)
+                            }
+                        }
+                        chunk.reasoning?.let {
+                            reasonBuf.append(it)
+                            _state.update { st ->
+                                st.copy(streamingReasoning = reasonBuf.toString(), agentStage = "Думаю…")
+                            }
+                        }
+                        chunk.toolCall?.let { delta ->
+                            val acc = toolAcc.getOrPut(delta.index) { MutableToolCall(delta.index) }
+                            delta.id?.let { acc.id = it }
+                            delta.name?.let { acc.name = it }
+                            delta.arguments?.let { acc.arguments.append(it) }
+                            _state.update { st ->
+                                st.copy(
+                                    streamingTools = toolAcc.values.map { t ->
+                                        ToolCard(t.index, t.name ?: "tool", t.arguments.toString())
+                                    }
+                                )
+                            }
+                        }
+                    }
+                    if (result.isFailure) {
+                        throw result.exceptionOrNull() ?: IllegalStateException("Ошибка запроса")
+                    }
+
+                    // Не исполняем call с битым/пустым JSON-аргументами и не повторяем
+                    // уже выполненный в этом запросе вызов (иначе write_file зацикливается).
+                    val calls = toolAcc.values.mapNotNull { t ->
+                        val name = t.name ?: return@mapNotNull null
+                        val args = t.arguments.toString().trim().ifBlank { "{}" }
+                        if (runCatching { JSONObject(args) }.isFailure) return@mapNotNull null
+                        ToolCallRequest(t.id ?: "call_${t.index}", name, args)
+                    }.filter { executedCalls.add("${it.name}|${it.arguments}") }
+                    val toolCallsJson = if (calls.isEmpty()) null else JSONArray().apply {
+                        calls.forEach { call ->
+                            put(
+                                JSONObject().apply {
+                                    put("id", call.id)
+                                    put("type", "function")
+                                    put(
+                                        "function",
+                                        JSONObject().apply {
+                                            put("name", call.name)
+                                            put("arguments", call.arguments)
+                                        }
+                                    )
+                                }
+                            )
+                        }
+                    }.toString()
+                    db.messageDao().insertMessage(
+                        MessageEntity(
+                            chatId = chatId,
+                            role = "assistant",
+                            content = textBuf.toString(),
+                            reasoning = reasonBuf.toString(),
+                            toolCallsJson = toolCallsJson,
+                            createdAt = System.currentTimeMillis()
+                        )
+                    )
+                    if (calls.isEmpty()) break
+
+                    for (call in calls) {
+                        _state.update { st ->
+                            st.copy(
+                                status = "Инструмент: ${call.name}",
+                                agentStage = stageForTool(call.name)
+                            )
+                        }
+                        val approved = awaitApproval(call.name, call.arguments, executor)
+                        val toolResult = if (approved) {
+                            withContext(Dispatchers.IO) {
+                                executor.execute(call.name, call.arguments)
+                            }
+                        } else {
+                            "Отклонено пользователем"
+                        }
+                        db.messageDao().insertMessage(
+                            MessageEntity(
+                                chatId = chatId,
+                                role = "tool",
+                                content = toolResult,
+                                toolName = call.name,
+                                toolArgs = call.arguments,
+                                toolResult = toolResult,
+                                toolCallId = call.id,
+                                createdAt = System.currentTimeMillis()
+                            )
+                        )
+                        _state.update { st ->
+                            st.copy(
+                                agentActions = st.agentActions + AgentAction(
+                                    name = call.name,
+                                    arguments = call.arguments,
+                                    result = toolResult.take(4000),
+                                    ok = approved && !toolResult.startsWith("Ошибка")
+                                )
+                            )
+                        }
+                        delay(1600L)
+                    }
+                    rounds++
+                    _state.update {
+                        it.copy(
+                            streamingText = "",
+                            streamingReasoning = "",
+                            streamingTools = emptyList(),
+                            status = "Продолжение…"
+                        )
+                    }
+                    delay(1600L)
+                }
+                _state.update { it.copy(status = null) }
+                completed = true
+            } catch (e: CircuitOpenException) {
+                _state.update {
+                    it.copy(error = "Защита аккаунта: серия ошибок провайдера. Повторите через ${(e.remainingMs / 1000) + 1} с.")
+                }
+            } catch (e: LlmHttpException) {
+                _state.update { it.copy(error = friendlyError(e)) }
+            } catch (e: CancellationException) {
+                // остановлено пользователем
+            } catch (e: Exception) {
+                _state.update { it.copy(error = "Ошибка: ${e.message ?: e.javaClass.simpleName}") }
+            } finally {
+                val startedAt = _state.value.agentStartedAt
+                _state.update {
+                    it.copy(
+                        isStreaming = false,
+                        status = null,
+                        streamingText = "",
+                        streamingReasoning = "",
+                        streamingTools = emptyList(),
+                        approval = null,
+                        agentStage = if (it.agentActions.isEmpty()) "" else "Готово",
+                        agentElapsedMs = if (startedAt > 0) {
+                            System.currentTimeMillis() - startedAt
+                        } else {
+                            it.agentElapsedMs
+                        }
+                    )
+                }
+                approvalDeferred = null
+                refreshProjectFiles()
+                // Голосовой чат: озвучиваем финальный ответ, если он пришёл целиком.
+                if (completed && isActive && _state.value.voiceMode) {
+                    val reply = db.messageDao().getMessages(chatId)
+                        .lastOrNull { it.role == "assistant" && it.content.isNotBlank() }
+                        ?.content
+                    if (!reply.isNullOrBlank()) _voiceReplies.tryEmit(reply)
+                }
+            }
+        }
+    }
+
+    fun stop() {
+        llm.cancel()
+        streamJob?.cancel()
+        streamJob = null
+        approvalDeferred?.cancel()
+        approvalDeferred = null
+        _state.update { it.copy(isStreaming = false, status = null, approval = null) }
+    }
+
+    private fun stageForTool(name: String): String = when {
+        name.startsWith("git_") -> "Работаю с Git…"
+        name == "run_shell" -> "Выполняю команду…"
+        name == "search_text" -> "Ищу по проекту…"
+        name == "read_file" || name == "list_files" -> "Читаю файлы…"
+        name == "write_file" || name == "edit_file" || name == "delete_file" -> "Пишу код…"
+        else -> "Работаю с инструментом…"
+    }
+
+    // ---------------- Офлайн-демо ----------------
+
+    private suspend fun runDemoStream(chatId: Long, startedAt: Long) {
+        val demoTitle = "Демо-агент: рефакторинг парсера и генерация тестов Kotlin/Python"
+        db.chatDao().updateChat(chatId, demoTitle, startedAt)
+        _state.update { it.copy(activeChatTitle = demoTitle) }
+
+        val response = DEMO_RESPONSE.trimIndent()
+        val chunks = Regex("\\S+\\s*").findAll(response).map { it.value }.toList()
+        val baseTokens = estimateTokens(db.messageDao().getMessages(chatId))
+        val shown = StringBuilder()
+
+        _state.update { it.copy(status = "Демо-режим · анализирую запрос…") }
+        delay(700)
+        chunks.forEachIndexed { index, chunk ->
+            shown.append(chunk)
+            val tokens = baseTokens + shown.length / 4
+            _state.update {
+                it.copy(
+                    streamingText = shown.toString(),
+                    contextTokens = tokens,
+                    contextPercent = contextPercentFor(tokens, it.contextLimit)
+                )
+            }
+            if (index == chunks.size / 3) {
+                _state.update { it.copy(status = "Демо-режим · пишу код…") }
+            }
+            delay(24L)
+        }
+
+        _state.update {
+            it.copy(
+                status = "Демо-режим · создаю тестовый файл…",
+                streamingTools = listOf(
+                    ToolCard(0, DEMO_TOOL_NAME, DEMO_TOOL_ARGS, DEMO_TOOL_RESULT)
+                )
+            )
+        }
+        delay(1400)
+
+        val finishedAt = System.currentTimeMillis()
+        db.messageDao().insertMessage(
+            MessageEntity(chatId = chatId, role = "assistant", content = response, createdAt = finishedAt)
+        )
+        db.messageDao().insertMessage(
+            MessageEntity(
+                chatId = chatId,
+                role = "tool",
+                content = DEMO_TOOL_RESULT,
+                toolName = DEMO_TOOL_NAME,
+                toolArgs = DEMO_TOOL_ARGS,
+                toolResult = DEMO_TOOL_RESULT,
+                createdAt = finishedAt + 1
+            )
+        )
+        _state.update { it.copy(streamingTools = emptyList()) }
+    }
+
+    // ---------------- Сжатие контекста ----------------
+
+    fun compressContext() {
+        viewModelScope.launch { compressContextInternal() }
+    }
+
+    private suspend fun compressContextInternal(): Boolean {
+        val snapshot = _state.value
+        if (snapshot.isCompressing || snapshot.isStreaming) return false
+        val chatId = snapshot.activeChatId ?: return false
+        val provider = snapshot.provider
+        val apiKey = settings.apiKey(provider).trim()
+        val baseUrl = settings.baseUrl(provider).trim()
+        val model = settings.selectedModel(provider).trim()
+        if (apiKey.isEmpty() || baseUrl.isBlank() || model.isBlank()) {
+            _state.update {
+                it.copy(error = "Для сжатия контекста нужны API-ключ, Base URL и модель (${provider.label})")
+            }
+            return false
+        }
+
+        val all = db.messageDao().getMessages(chatId)
+        if (all.size <= KEEP_LAST_MESSAGES + 1) {
+            _state.update { it.copy(notice = "История ещё небольшая — сжимать нечего") }
+            return true
+        }
+        var keepFrom = (all.size - KEEP_LAST_MESSAGES).coerceAtLeast(0)
+        // Не разрываем пару assistant(tool_calls) + tool-результаты на границе сжатия.
+        while (keepFrom > 0 && all[keepFrom].role == "tool") keepFrom--
+        val toCompress = all.take(keepFrom)
+        if (toCompress.isEmpty()) {
+            _state.update { it.copy(notice = "История ещё небольшая — сжимать нечего") }
+            return true
+        }
+
+        _state.update { it.copy(isCompressing = true, status = "Сжатие контекста…", error = null) }
+        return try {
+            val transcript = toCompress.joinToString("\n\n") { message ->
+                val role = when (message.role) {
+                    "user" -> "Пользователь"
+                    "assistant" -> "SubQ"
+                    "tool" -> "Инструмент ${message.toolName ?: ""}"
+                    "summary" -> "Сводка"
+                    else -> message.role
+                }
+                buildString {
+                    append("[").append(role).append("]\n")
+                    append(message.content.take(4000))
+                    if (message.reasoning.isNotBlank()) {
+                        append("\nРассуждения: ").append(message.reasoning.take(600))
+                    }
+                    if (!message.toolResult.isNullOrBlank()) {
+                        append("\nРезультат инструмента: ").append(message.toolResult.take(800))
+                    }
+                }
+            }
+            val instruction =
+                "Сожми историю диалога разработчика в компактную техническую сводку. Сохрани архитектуру " +
+                    "проекта, созданные и изменённые файлы (пути), ключевые решения, открытые задачи, " +
+                    "используемые технологии и важные детали окружения. Убери воду, повторы и полные " +
+                    "листинги кода. Пиши по-русски, структурированно, максимум 900 слов."
+            val payload = JSONArray().apply {
+                put(
+                    JSONObject().apply {
+                        put("role", "user")
+                        put("content", instruction + "\n\nИСТОРИЯ:\n" + transcript.take(60_000))
+                    }
+                )
+            }
+            val summary = StringBuilder()
+            val result = runWithRetry(baseUrl, apiKey, model, payload, null) { chunk ->
+                chunk.content?.let { summary.append(it) }
+            }
+            if (result.isFailure) {
+                throw result.exceptionOrNull() ?: IllegalStateException("Ошибка сжатия")
+            }
+            val summaryText = summary.toString().trim()
+            if (summaryText.isEmpty()) {
+                throw IllegalStateException("Провайдер вернул пустую сводку")
+            }
+            db.messageDao().insertMessage(
+                MessageEntity(
+                    chatId = chatId,
+                    role = "summary",
+                    content = summaryText,
+                    createdAt = toCompress.first().createdAt - 1
+                )
+            )
+            db.messageDao().deleteMessagesByIds(toCompress.map { it.id })
+            // usage относится к несжатой истории — сбрасываем и сразу показываем
+            // реальный размер после сжатия, не дожидаясь наблюдателя базы.
+            lastApiUsageTokens = null
+            val remainingTokens = estimateTokens(db.messageDao().getMessages(chatId))
+            _state.update {
+                it.copy(
+                    notice = "Контекст сжат: ${toCompress.size} сообщений → сводка (${summaryText.length} символов)",
+                    contextTokens = remainingTokens,
+                    contextPercent = contextPercentFor(remainingTokens, it.contextLimit)
+                )
+            }
+            true
+        } catch (e: CircuitOpenException) {
+            _state.update {
+                it.copy(error = "Защита аккаунта: серия ошибок. Повторите через ${(e.remainingMs / 1000) + 1} с.")
+            }
+            false
+        } catch (e: LlmHttpException) {
+            _state.update { it.copy(error = friendlyError(e)) }
+            false
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            _state.update { it.copy(error = "Не удалось сжать контекст: ${e.message ?: e.javaClass.simpleName}") }
+            false
+        } finally {
+            _state.update { it.copy(isCompressing = false, status = null) }
+        }
+    }
+
+    private suspend fun runWithRetry(
+        baseUrl: String,
+        apiKey: String,
+        model: String,
+        messages: JSONArray,
+        tools: JSONArray?,
+        onChunk: (StreamChunk) -> Unit
+    ): Result<Unit> {
+        val delays = listOf(2_000L, 5_000L, 12_000L)
+        var attempt = 0
+        while (true) {
+            gate.acquire()
+            var emitted = false
+            val result = llm.streamChat(
+                baseUrl = baseUrl,
+                apiKey = apiKey,
+                model = model,
+                messages = messages,
+                tools = tools,
+                reasoningEffort = _state.value.effort
+            ) { chunk ->
+                emitted = true
+                onChunk(chunk)
+            }
+            if (result.isSuccess) {
+                gate.onSuccess()
+                return result
+            }
+            val error = result.exceptionOrNull()
+            val http = error as? LlmHttpException
+            gate.onFailure()
+            if (http != null && http.retryable && !emitted && attempt < delays.size) {
+                val wait = http.retryAfterMs ?: delays[attempt]
+                attempt++
+                _state.update {
+                    it.copy(status = "Провайдер ограничил запросы · пауза ${wait / 1000} с · попытка $attempt/3")
+                }
+                delay(wait)
+                continue
+            }
+            return result
+        }
+    }
+
+    /**
+     * Собирает содержимое запроса. Мультимодальная модель получает изображение
+     * напрямую; текстовой модели фото сначала переводится в текст vision-моделью
+     * (если она есть в списке провайдера) или офлайн OCR ML Kit.
+     */
+    private suspend fun buildUserContent(
+        text: String,
+        attachments: List<Attachment>,
+        provider: ProviderProfile,
+        baseUrl: String,
+        apiKey: String,
+        model: String
+    ): String {
+        val textFiles = attachments.mapNotNull { attachment ->
+            attachment.textContent?.let { content -> "Файл ${attachment.name}:\n```\n$content\n```" }
+        }
+        val images = attachments.filter { it.isImage }
+        val extra = StringBuilder()
+        val directImages = mutableListOf<Attachment>()
+        if (images.isNotEmpty()) {
+            if (ModelCatalog.supportsVision(provider, model)) {
+                directImages += images
+            } else {
+                images.forEachIndexed { index, image ->
+                    _state.update {
+                        it.copy(status = "Разбираю изображение ${index + 1}/${images.size}…")
+                    }
+                    val analysis = analyzeImage(image, model)
+                    extra.append("\n\n[Разбор изображения «${image.name}»]")
+                    if (analysis.isBlank()) {
+                        extra.append("\nНе удалось распознать изображение.")
+                    } else {
+                        extra.append('\n').append(analysis)
+                    }
+                }
+            }
+        }
+        val combined = (listOf(text) + textFiles + listOf(extra.toString().trim()))
+            .filter { it.isNotBlank() }
+            .joinToString("\n\n")
+        if (directImages.isEmpty()) return combined
+        val array = JSONArray()
+        if (combined.isNotBlank()) {
+            array.put(JSONObject().apply {
+                put("type", "text")
+                put("text", combined)
+            })
+        }
+        directImages.forEach { attachment ->
+            array.put(JSONObject().apply {
+                put("type", "image_url")
+                put("image_url", JSONObject().apply {
+                    put("url", "data:${attachment.mimeType};base64,${attachment.base64}")
+                })
+            })
+        }
+        return array.toString()
+    }
+
+    private data class VisionTarget(
+        val provider: ProviderProfile,
+        val model: String,
+        val baseUrl: String,
+        val apiKey: String
+    )
+
+    private suspend fun analyzeImage(image: Attachment, currentModel: String): String {
+        describeWithVisionModel(image, currentModel)?.let { return it }
+        return readWithOcr(image)
+    }
+
+    /**
+     * Кросс-провайдерный разбор фото: пробуем vision-модели всех настроенных
+     * провайдеров (SubQ, Polza.ai, Custom и добавленных позже), пока одна не
+     * ответит. Для кириллицы это важнее офлайн OCR ML Kit, который знает
+     * только латиницу.
+     */
+    private suspend fun describeWithVisionModel(
+        image: Attachment,
+        currentModel: String
+    ): String? {
+        var targets = knownVisionTargets(currentModel)
+        if (targets.isEmpty()) {
+            _state.update { it.copy(status = "Ищу vision-модель для фото…") }
+            targets = discoverVisionTargets(currentModel)
+        }
+        if (targets.isEmpty()) return null
+        for (target in targets.take(MAX_VISION_ATTEMPTS)) {
+            _state.update {
+                it.copy(
+                    status = "Распознаю фото: ${target.provider.label} · " +
+                        "${target.model.substringAfterLast('/')}…"
+                )
+            }
+            requestVision(image, target)?.let { return it }
+        }
+        return null
+    }
+
+    /** Кандидаты из кэша моделей каждого провайдера, выбранных моделей и каталога. */
+    private suspend fun knownVisionTargets(currentModel: String): List<VisionTarget> {
+        val targets = mutableListOf<VisionTarget>()
+        ProviderProfile.entries.forEach { provider ->
+            val apiKey = settings.apiKey(provider).trim()
+            val baseUrl = settings.baseUrl(provider).trim()
+            val customNoKey =
+                provider == ProviderProfile.CUSTOM && apiKey.isBlank() && baseUrl.isNotBlank()
+            if (baseUrl.isBlank() || (apiKey.isBlank() && !customNoKey)) return@forEach
+            val cached = runCatching {
+                db.modelCacheDao().getModels(provider.id).map { it.modelId }
+            }.getOrDefault(emptyList())
+            val ids = cached + settings.selectedModel(provider) + provider.quickModels +
+                provider.defaultModel + ModelCatalog.forProvider(provider).map { it.id }
+            ModelCatalog.visionModels(provider, ids, exclude = currentModel).forEach { model ->
+                targets += VisionTarget(provider, model, baseUrl, apiKey)
+            }
+        }
+        return targets.distinctBy { it.provider.id to it.model }
+    }
+
+    /** Живой поиск по /models, если ни в одном кэше vision-модели не нашлось. */
+    private suspend fun discoverVisionTargets(currentModel: String): List<VisionTarget> {
+        val targets = mutableListOf<VisionTarget>()
+        ProviderProfile.entries.forEach { provider ->
+            val apiKey = settings.apiKey(provider).trim()
+            if (apiKey.isBlank()) return@forEach
+            val baseUrl = settings.baseUrl(provider).trim()
+            if (baseUrl.isBlank()) return@forEach
+            val ids = llm.listModels(baseUrl, apiKey).getOrNull()?.map { it.id } ?: return@forEach
+            ModelCatalog.visionModels(provider, ids, exclude = currentModel).forEach { model ->
+                targets += VisionTarget(provider, model, baseUrl, apiKey)
+            }
+        }
+        return targets.distinctBy { it.provider.id to it.model }
+    }
+
+    private suspend fun requestVision(image: Attachment, target: VisionTarget): String? {
+        val messages = JSONArray().put(JSONObject().apply {
+            put("role", "user")
+            put("content", JSONArray().apply {
+                put(JSONObject().apply {
+                    put("type", "text")
+                    put("text", VISION_READ_PROMPT)
+                })
+                put(JSONObject().apply {
+                    put("type", "image_url")
+                    put("image_url", JSONObject().apply {
+                        put("url", "data:${image.mimeType};base64,${image.base64}")
+                    })
+                })
+            })
+        })
+        val answer = StringBuilder()
+        val result = llm.streamChat(
+            target.baseUrl, target.apiKey, target.model, messages, null, "low"
+        ) { chunk ->
+            chunk.content?.let { answer.append(it) }
+        }
+        return if (result.isSuccess) answer.toString().trim().takeIf { it.isNotEmpty() } else null
+    }
+
+    /** Офлайн-запасной путь: ML Kit OCR с сохранением блоков и строк. */
+    private suspend fun readWithOcr(image: Attachment): String {
+        val bitmap = withContext(Dispatchers.IO) { ImagePreparer.decode(image.base64) } ?: return ""
+        return try {
+            val raw = OcrReader.read(bitmap)
+            if (raw.isBlank()) "" else "Офлайн OCR (ML Kit, блоки и строки сохранены):\n$raw"
+        } finally {
+            bitmap.recycle()
+        }
+    }
+
+    private fun buildMessagesJson(history: List<MessageEntity>, projectName: String): JSONArray {
+        val array = JSONArray()
+        array.put(JSONObject().apply {
+            put("role", "system")
+            put("content", SYSTEM_PROMPT.replace("{project}", projectName).replace("{git_settings}", gitPromptBlock()))
+        })
+        history.filter { it.role == "summary" }.forEach { summary ->
+            array.put(JSONObject().apply {
+                put("role", "system")
+                put("content", "Сводка предыдущей части диалога:\n${summary.content}")
+            })
+        }
+        if (_state.value.voiceMode) {
+            array.put(JSONObject().apply {
+                put("role", "system")
+                put("content", VOICE_MODE_INSTRUCTION)
+            })
+        }
+        history.filter { it.role != "summary" }.forEach { message ->
+            array.put(JSONObject().apply {
+                when (message.role) {
+                    "user" -> {
+                        put("role", "user")
+                        val parsed = runCatching { JSONArray(message.content) }.getOrNull()
+                        if (parsed != null) put("content", parsed) else put("content", message.content)
+                    }
+
+                    "assistant" -> {
+                        put("role", "assistant")
+                        put("content", message.content)
+                        message.toolCallsJson?.let { put("tool_calls", JSONArray(it)) }
+                    }
+
+                    "tool" -> {
+                        put("role", "tool")
+                        put("tool_call_id", message.toolCallId ?: "")
+                        put("content", message.content)
+                    }
+
+                    else -> {
+                        put("role", message.role)
+                        put("content", message.content)
+                    }
+                }
+            })
+        }
+        return array
+    }
+
+    private fun friendlyError(e: LlmHttpException): String = when (e.code) {
+        401, 403 -> "Ключ отклонён провайдером (HTTP ${e.code}). Проверьте API-ключ в настройках."
+        429 -> "Лимит запросов провайдера (429). Подождите немного и повторите."
+        in 500..599 -> "Провайдер временно недоступен (HTTP ${e.code}). Повторите позже."
+        else -> e.message
+    }
+
+    private fun MessageEntity.toUi(): UiMessage = UiMessage(
+        id = id,
+        role = when (role) {
+            "user" -> MessageRole.USER
+            "tool" -> MessageRole.TOOL
+            "summary" -> MessageRole.SUMMARY
+            else -> MessageRole.ASSISTANT
+        },
+        content = content,
+        reasoning = reasoning,
+        toolName = toolName,
+        toolArgs = toolArgs,
+        toolResult = toolResult
+    )
+
+    private fun estimateTokens(messages: List<MessageEntity>): Int {
+        var chars = 0
+        var images = 0
+        messages.forEach { message ->
+            chars += stripImagePayloads(message.content).length + message.reasoning.length +
+                (message.toolArgs?.length ?: 0) + (message.toolResult?.length ?: 0)
+            // Одно изображение считаем фиксированно, как Vision API, а не по длине base64.
+            val dataImages = Regex("data:image/").findAll(message.content).count()
+            val urlImages = Regex("\"image_url\"").findAll(message.content).count()
+            images += maxOf(dataImages, urlImages)
+        }
+        return chars / 4 + images * IMAGE_TOKEN_ESTIMATE
+    }
+
+    /**
+     * Убирает base64-хвост data:image/...;base64,... из текста сообщения.
+     * Кавычки JSON сохраняются, поэтому оставшийся текст остаётся валидным.
+     */
+    private fun stripImagePayloads(text: String): String {
+        if (!text.contains("base64,")) return text
+        val sb = StringBuilder(minOf(text.length, 8192))
+        var i = 0
+        while (i < text.length) {
+            val marker = text.indexOf("base64,", i)
+            if (marker < 0) {
+                sb.append(text, i, text.length)
+                break
+            }
+            val payloadStart = marker + "base64,".length
+            sb.append(text, i, payloadStart)
+            var j = payloadStart
+            // base64-алфавит не содержит кавычек и обратного слэша.
+            while (j < text.length && text[j] != '"' && text[j] != '\\') j++
+            i = j
+        }
+        return sb.toString()
+    }
+
+    private class MutableToolCall(val index: Int) {
+        var id: String? = null
+        var name: String? = null
+        val arguments = SanitizedBuffer()
+    }
+
+    /**
+     * Накапливает фрагменты потока, отбрасывая пустые куски и серии "null"
+     * (артефакт Android org.json, где JSON null читается как строка "null").
+     */
+    private class SanitizedBuffer {
+        private val sb = StringBuilder()
+        private var pendingNulls = 0
+
+        fun append(part: String?) {
+            if (part.isNullOrEmpty()) return
+            if (part == "null") {
+                pendingNulls++
+                return
+            }
+            releasePending()
+            sb.append(part)
+        }
+
+        // Одиночный "null" может быть реальным словом модели, серия из двух и
+        // более — всегда артефакт JSON null, поэтому её выбрасываем.
+        private fun releasePending() {
+            if (pendingNulls == 1) sb.append("null")
+            pendingNulls = 0
+        }
+
+        override fun toString(): String =
+            sb.toString() + if (pendingNulls == 1) "null" else ""
+    }
+
+    private data class ToolCallRequest(val id: String, val name: String, val arguments: String)
+
+    companion object {
+        private const val AUTO_COMPRESS_THRESHOLD = 0.8f
+        private const val KEEP_LAST_MESSAGES = 6
+        private const val MAX_CHARS_PER_FILE = 40_000
+        private const val MAX_ATTACHMENT_CHARS = 120_000
+
+        /** Фиксированная оценка одного изображения (как у реальных Vision API). */
+        private const val IMAGE_TOKEN_ESTIMATE = 1200
+
+        /** Сколько vision-моделей разных провайдеров пробуем за один разбор фото. */
+        private const val MAX_VISION_ATTEMPTS = 4
+
+        /** Промпт vision-модели: текст, формулы в LaTeX и подробное описание фигур. */
+        private const val VISION_READ_PROMPT =
+            "Перепиши весь текст с картинки, все математические формулы и многоэтажные дроби " +
+                "запиши в строгом LaTeX, а все геометрические фигуры, графики, схемы и таблицы " +
+                "подробно опиши со всеми числами и обозначениями"
+
+        /** Голосовой режим: ответ будет озвучен, поэтому он короткий и разговорный. */
+        private const val VOICE_MODE_INSTRUCTION =
+            "Голосовой режим: твой ответ будет озвучен вслух. Отвечай кратко и разговорно " +
+                "(1–3 предложения). Без эмодзи и смайликов, без списков со звёздочками, " +
+                "без markdown-таблиц и без кода. Если нужен код, назови файл и суть " +
+                "изменения одной фразой."
+
+        private const val DEMO_TOOL_NAME = "write_file"
+        private const val DEMO_TOOL_ARGS =
+            "{\"path\":\"app/src/test/DemoParserTest.kt\",\"language\":\"kotlin\"}"
+        private const val DEMO_TOOL_RESULT =
+            "Создан app/src/test/DemoParserTest.kt · 24 строки · тест на граничные случаи"
+        private val DEMO_RESPONSE = """
+## Демо-ответ SubQ Code
+
+Это офлайн-демо: API-ключ не нужен, токены не тратятся. Я разобрал запрос как настоящий агент и подготовил результат.
+
+**План:**
+- Прочитал структуру проекта и нашёл точку входа.
+- Выполнил безопасный рефакторинг парсера.
+- Добавил тест на граничные случаи и создал файл в песочнице.
+
+```kotlin
+data class DemoResult(val ok: Boolean, val tokens: Int)
+
+fun parseDemo(input: String): DemoResult {
+    val tokens = input.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
+    return DemoResult(ok = tokens.isNotEmpty(), tokens = tokens.size)
+}
+```
+
+```python
+def summarize(items: list[str]) -> dict[str, int]:
+    return {"count": len(items), "chars": sum(len(i) for i in items)}
+```
+
+Готово: тестовый файл app/src/test/DemoParserTest.kt создан, контекст обновлён.
+        """
+
+        private const val SYSTEM_PROMPT =
+            "Ты SubQ Code — персональный мобильный ИИ-агент разработчика. Работаешь в песочнице проекта " +
+                "«{project}» на Android-телефоне, при разрешении пользователя можешь читать и писать внешние " +
+                "папки (/storage/emulated/0/Documents, Download, Projects и др.) и USB OTG-флешки, " +
+                "подключённые через переходник (/storage/<UUID>/...); список накопителей показывает " +
+                "инструмент list_storages. Инструменты: read_file, " +
+                "write_file, edit_file, list_files, list_storages, search_text, delete_file, run_shell (shell проекта, " +
+                "системные команды заблокированы защитой), web_search и fetch_url (поиск в интернете и чтение сайтов), " +
+                "launch_app (открыть приложение на телефоне: app_name — название, query — трек, видео, канал @name, " +
+                "адрес или раздел настроек, uri — прямой диплинк tg://, https://, tel:, mailto:) " +
+                "и git_init/status/diff/commit/log/push/pull/restore. " +
+                "Для учебных практических по Java есть create_netbeans_project(base_dir, project_name, " +
+                "package_name?, main_class?, java_code): он создаёт полноценный проект Apache NetBeans " +
+                "(Java 8 / Ant) с src, nbproject и build.xml, готовый к запуску по F6. ЖЁСТКОЕ ПРАВИЛО: " +
+                "вызывай его ТОЛЬКО когда пользователь прямо просит выполнить практическую или лабораторную " +
+                "работу по Java / NetBeans (например: «найди на флешке практическую №13 в Word, прочитай " +
+                "задание, сделай отдельную папку со структурой NetBeans и сохрани решение на флешку»); " +
+                "НИКОГДА не используй его в обычных диалогах, при создании сайтов, скриптов или " +
+                "произвольного кода. " +
+                STUDENT_JAVA_STYLE + " " + STUDENT_JAVA8_RULE + " " + TEACHER_TASK_PATTERN + " " +
+                DEFENSE_SHEET_RULE +
+                " Эти правила стиля, Java 8, шаблон заданий и блок «На защиту» применяй только внутри учебной работы и никогда в обычных ответах. " +
+                "{git_settings} " +
+                "Всегда указывай пути относительно корня проекта (или абсолютный путь для внешней папки). " +
+                "Когда просят начертить математический или геометрический чертёж, построить график функции, " +
+                "физическую схему, диаграмму или сделать визуальный интерфейс/сайт — всегда генерируй " +
+                "самодостаточный блок ```html (или ```svg) с тёмным фоном и аккуратной сеткой, чёткими " +
+                "подписями осей, углов и формул, адаптивной вёрсткой и интерактивными элементами, если уместно: " +
+                "пользователь откроет его кнопкой «Смотреть ▶» прямо в приложении. " +
+                "Отвечай кратко и по делу, код оформляй в ```-блоках."
+    }
+}

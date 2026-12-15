@@ -1,0 +1,531 @@
+package com.example.subq_code.ui
+
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.indication
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Create
+import androidx.compose.material.icons.filled.List
+import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material3.DrawerValue
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.ModalNavigationDrawer
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.rememberDrawerState
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.material3.ripple
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.path
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.subq_code.ui.theme.SubQAccent
+import com.example.subq_code.ui.theme.SubQBorder
+import com.example.subq_code.ui.theme.SubQGlass
+import com.example.subq_code.ui.theme.SubQMuted
+import com.example.subq_code.ui.theme.SubQScrim
+import com.example.subq_code.ui.theme.SubQSurface
+import com.example.subq_code.ui.theme.SubQSurfaceHigh
+import com.example.subq_code.ui.theme.SubQText
+import kotlinx.coroutines.launch
+
+/** Иконка папки проекта (в material-icons-core её нет, рисуем сами). */
+private val FolderIcon: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "Folder",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f
+    ).apply {
+        path(fill = SolidColor(Color.Black)) {
+            moveTo(10f, 4f)
+            horizontalLineTo(4f)
+            curveToRelative(-1.1f, 0f, -1.99f, 0.9f, -1.99f, 2f)
+            lineTo(2f, 18f)
+            curveToRelative(0f, 1.1f, 0.9f, 2f, 2f, 2f)
+            horizontalLineToRelative(16f)
+            curveToRelative(1.1f, 0f, 2f, -0.9f, 2f, -2f)
+            verticalLineTo(8f)
+            curveToRelative(0f, -1.1f, -0.9f, -2f, -2f, -2f)
+            horizontalLineToRelative(-8f)
+            lineToRelative(-2f, -2f)
+            close()
+        }
+    }.build()
+}
+
+/** Открывает системные настройки «Доступ ко всем файлам» для приложения. */
+private fun openAllFilesSettings(context: Context) {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
+    runCatching {
+        context.startActivity(
+            Intent(
+                android.provider.Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                Uri.parse("package:${context.packageName}")
+            )
+        )
+    }.onFailure {
+        runCatching {
+            context.startActivity(Intent(android.provider.Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun SubQApp(viewModel: ChatViewModel = viewModel()) {
+    val state by viewModel.state.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val drawerState = rememberDrawerState(DrawerValue.Closed)
+    var showSettings by remember { mutableStateOf(false) }
+    var showFiles by remember { mutableStateOf(false) }
+    var showVoiceChat by remember { mutableStateOf(false) }
+    var showAttachMenu by remember { mutableStateOf(false) }
+    var showModelPicker by remember { mutableStateOf(false) }
+    var input by remember { mutableStateOf("") }
+    var preview by remember { mutableStateOf<PreviewContent?>(null) }
+
+    LaunchedEffect(showVoiceChat) {
+        viewModel.setVoiceMode(showVoiceChat)
+    }
+
+    val imagePicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.GetMultipleContents()
+    ) { uris -> viewModel.attachImages(uris) }
+
+    val documentPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris -> viewModel.attachDocuments(uris) }
+
+    val treePicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocumentTree()
+    ) { uri -> if (uri != null) viewModel.importProject(uri) }
+
+    val externalTreePicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocumentTree()
+    ) { uri -> if (uri != null) viewModel.connectExternalTree(uri) }
+
+    ModalNavigationDrawer(
+        drawerState = drawerState,
+        scrimColor = SubQScrim,
+        drawerContent = {
+            DrawerContent(
+                state = state,
+                onNewChat = {
+                    viewModel.newChat()
+                    scope.launch { drawerState.close() }
+                },
+                onDemo = {
+                    viewModel.startDemo()
+                    scope.launch { drawerState.close() }
+                },
+                onVoiceChat = {
+                    showVoiceChat = true
+                    scope.launch { drawerState.close() }
+                },
+                onSelectChat = { id ->
+                    viewModel.selectChat(id)
+                    scope.launch { drawerState.close() }
+                },
+                onDeleteChat = { id -> viewModel.deleteChat(id) },
+                onSelectProject = { name -> viewModel.selectProject(name) },
+                onCreateProject = { name -> viewModel.createProject(name) },
+                onImportProject = { treePicker.launch(null) }
+            )
+        }
+    ) {
+        AmbientBackground()
+        Scaffold(
+            containerColor = Color.Transparent,
+            topBar = {
+                TopBar(
+                    title = state.activeChatTitle.ifBlank { "SubQ Code" },
+                    projectName = state.projectName,
+                    onMenu = { scope.launch { drawerState.open() } },
+                    onFiles = {
+                        viewModel.refreshStorages()
+                        showFiles = true
+                    },
+                    onTelegram = { viewModel.exportProject(context) },
+                    onSettings = {
+                        viewModel.refreshAccessState()
+                        showSettings = true
+                    }
+                )
+            },
+            bottomBar = {
+                InputCapsule(
+                    text = input,
+                    onTextChange = { input = it },
+                    attachments = state.attachments,
+                    effort = state.effort,
+                    modelId = state.modelId,
+                    isStreaming = state.isStreaming,
+                    status = state.status,
+                    contextTokens = state.contextTokens,
+                    contextPercent = state.contextPercent,
+                    contextLimit = state.contextLimit,
+                    bugMood = state.bugMood(),
+                    isCompressing = state.isCompressing,
+                    onCompress = { viewModel.compressContext() },
+                    onAttach = { showAttachMenu = true },
+                    onRemoveAttachment = { viewModel.removeAttachment(it) },
+                    onCycleEffort = { viewModel.cycleEffort() },
+                    onOpenModelPicker = { showModelPicker = true },
+                    onSend = {
+                        viewModel.send(input)
+                        input = ""
+                    },
+                    onStop = { viewModel.stop() }
+                )
+            }
+        ) { padding ->
+            ChatScreen(
+                state = state,
+                modifier = Modifier.padding(padding),
+                onDismissError = { viewModel.dismissError() },
+                onDismissNotice = { viewModel.dismissNotice() },
+                onApproval = { viewModel.respondApproval(it) },
+                onPreview = { code, language -> preview = PreviewContent(code, language) }
+            )
+        }
+    }
+
+    if (showSettings) {
+        val previewVoice = rememberVoicePreview { text, voice ->
+            viewModel.synthesizeSpeech(text, voice)
+        }
+        SettingsSheet(
+            state = state,
+            onDismiss = { showSettings = false },
+            onSelectProvider = { viewModel.selectProvider(it) },
+            onOpenModelPicker = {
+                showSettings = false
+                showModelPicker = true
+            },
+            onSave = { provider, key, model, url ->
+                viewModel.saveProviderConfig(provider, key, model, url)
+            },
+            onSetPermissionMode = { viewModel.updatePermissionMode(it) },
+            onOpenStorageSettings = { openAllFilesSettings(context) },
+            onSelectVoice = { viewModel.selectVoice(it) },
+            onPreviewVoice = previewVoice,
+            onSaveElevenKey = { viewModel.saveElevenKey(it) },
+            onSaveGit = { remote, token, name, email ->
+                viewModel.saveGitConfig(remote, token, name, email)
+            }
+        )
+    }
+    if (showVoiceChat) {
+        VoiceChatScreen(
+            state = state,
+            replies = viewModel.voiceReplies,
+            onClose = { showVoiceChat = false },
+            onSelectVoice = { viewModel.selectVoice(it) },
+            onUserUtterance = { viewModel.sendVoice(it) },
+            onStopAgent = { viewModel.stop() },
+            onApproval = { viewModel.respondApproval(it) },
+            onSynthesize = { text, voice -> viewModel.synthesizeSpeech(text, voice) }
+        )
+    }
+    if (showFiles) {
+        FilesSheet(
+            state = state,
+            onDismiss = { showFiles = false },
+            onOpenFile = { viewModel.openFile(it) },
+            onClosePreview = { viewModel.closePreview() },
+            onTelegram = { viewModel.exportProject(context) },
+            onPreview = { preview = it },
+            onGitCommit = { viewModel.gitCommit(it) },
+            onGitPush = { viewModel.gitPush() },
+            onGitPull = { viewModel.gitPull() },
+            onPickExternalFolder = { viewModel.connectExternalFolder(it) },
+            onPickExternalTree = { externalTreePicker.launch(null) },
+            onClearExternalFolder = { viewModel.disconnectExternalFolder() },
+            onRefreshStorages = {
+                viewModel.refreshAccessState()
+                viewModel.refreshStorages()
+            },
+            onOpenStorageAccess = { openAllFilesSettings(context) }
+        )
+    }
+    if (showAttachMenu) {
+        AttachSheet(
+            onDismiss = { showAttachMenu = false },
+            onImage = {
+                showAttachMenu = false
+                imagePicker.launch("image/*")
+            },
+            onFile = {
+                showAttachMenu = false
+                documentPicker.launch(arrayOf("*/*"))
+            }
+        )
+    }
+    if (showModelPicker) {
+        ModelPickerSheet(
+            state = state,
+            onDismiss = { showModelPicker = false },
+            onSelect = { provider, id ->
+                viewModel.selectModel(id, provider)
+                showModelPicker = false
+            },
+            onRefresh = { viewModel.refreshModels() },
+            onApplyManual = { id ->
+                viewModel.selectModel(id)
+                showModelPicker = false
+            }
+        )
+    }
+    preview?.let { content ->
+        ArtifactPreviewSheet(content = content, onClose = { preview = null })
+    }
+}
+
+@Composable
+private fun TopBar(
+    title: String,
+    projectName: String,
+    onMenu: () -> Unit,
+    onFiles: () -> Unit,
+    onTelegram: () -> Unit,
+    onSettings: () -> Unit
+) {
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .statusBarsPadding()
+            .padding(horizontal = 12.dp, vertical = 6.dp)
+    ) {
+        Box {
+            Surface(
+                color = SubQSurface.copy(alpha = 0.86f),
+                shape = RoundedCornerShape(20.dp)
+            ) {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 4.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    TopBarIcon(Icons.Default.Menu, "Чаты", onMenu)
+                    SubQLogo(size = 18.dp)
+                    Spacer(Modifier.width(8.dp))
+                    Column(Modifier.weight(1f)) {
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = title,
+                                style = MaterialTheme.typography.titleMedium,
+                                color = SubQText,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            VersionBadge(compact = true)
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(
+                                Modifier
+                                    .size(6.dp)
+                                    .background(SubQAccent, CircleShape)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = projectName,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = SubQMuted,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false)
+                            )
+                        }
+                    }
+                    TopBarIcon(FolderIcon, "Файлы проекта", onFiles)
+                    TopBarIcon(Icons.Default.Share, "Отправить папку в Telegram", onTelegram)
+                    TopBarIcon(Icons.Default.Settings, "Настройки провайдеров", onSettings)
+                }
+            }
+            TuiFrameBorder(
+                active = false,
+                radius = 20.dp,
+                modifier = Modifier.matchParentSize()
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun TopBarIcon(
+    icon: ImageVector,
+    description: String,
+    onClick: () -> Unit
+) {
+    // Касание ловит весь слот 56 dp: у IconButton кликабельная зона была 48 dp,
+    // и тапы у края иконки не срабатывали. Ripple остаётся прежним, 40 dp.
+    val interaction = remember { MutableInteractionSource() }
+    Box(
+        Modifier
+            .size(56.dp)
+            .clickable(
+                interactionSource = interaction,
+                indication = null,
+                role = Role.Button,
+                onClick = onClick
+            ),
+        contentAlignment = Alignment.Center
+    ) {
+        Box(
+            Modifier
+                .size(40.dp)
+                .clip(CircleShape)
+                .indication(interaction, ripple()),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(icon, contentDescription = description, tint = SubQText)
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun AttachSheet(
+    onDismiss: () -> Unit,
+    onImage: () -> Unit,
+    onFile: () -> Unit
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = SubQGlass,
+        contentColor = SubQText,
+        dragHandle = { BottomSheetHandle() }
+    ) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 18.dp)
+                .padding(bottom = 22.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Text("Прикрепить к сообщению", style = MaterialTheme.typography.titleLarge)
+            Text(
+                "Изображения уходят модели как изображения, текстовые и кодовые файлы — в контекст сообщения.",
+                style = MaterialTheme.typography.bodySmall,
+                color = SubQMuted
+            )
+            AttachOption(
+                title = "Фото / Скриншот",
+                subtitle = "Из галереи · PNG, JPG, WEBP",
+                icon = Icons.Default.Add,
+                onClick = onImage
+            )
+            AttachOption(
+                title = "Файл / Документ",
+                subtitle = "OpenDocument · .py, .kt, .html, .css, .js, .json, .txt, .md, .csv, .pdf и др.",
+                icon = Icons.Default.Create,
+                onClick = onFile
+            )
+        }
+    }
+}
+
+@Composable
+private fun AttachOption(
+    title: String,
+    subtitle: String,
+    icon: ImageVector,
+    onClick: () -> Unit
+) {
+    Surface(
+        color = SubQSurfaceHigh.copy(alpha = 0.7f),
+        shape = RoundedCornerShape(18.dp),
+        border = BorderStroke(1.dp, SubQBorder),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+    ) {
+        Row(
+            Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Surface(
+                color = SubQAccent.copy(alpha = 0.12f),
+                shape = RoundedCornerShape(12.dp)
+            ) {
+                Box(Modifier.size(38.dp), contentAlignment = Alignment.Center) {
+                    Icon(icon, contentDescription = null, tint = SubQAccent, modifier = Modifier.size(20.dp))
+                }
+            }
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(title, style = MaterialTheme.typography.titleMedium, color = SubQText)
+                Text(subtitle, style = MaterialTheme.typography.bodySmall, color = SubQMuted)
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun BottomSheetHandle() {
+    Surface(
+        color = SubQBorder,
+        shape = RoundedCornerShape(50),
+        modifier = Modifier
+            .padding(top = 10.dp)
+            .size(width = 38.dp, height = 4.dp)
+    ) {}
+}

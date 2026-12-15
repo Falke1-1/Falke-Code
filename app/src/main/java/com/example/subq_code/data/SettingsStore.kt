@@ -1,0 +1,198 @@
+package com.example.subq_code.data
+
+import android.content.Context
+import android.content.SharedPreferences
+import androidx.security.crypto.EncryptedSharedPreferences
+import androidx.security.crypto.MasterKey
+
+enum class ProviderProfile(
+    val id: String,
+    val label: String,
+    val defaultBaseUrl: String,
+    val defaultModel: String,
+    val quickModels: List<String>
+) {
+    SUBQ(
+        id = "subq",
+        label = "SubQ",
+        defaultBaseUrl = "https://api.subq.ai/v1",
+        defaultModel = "subq-savant-1.4",
+        quickModels = listOf("subq-savant-1.4", "subq-savant-1.4-fast", "subq-chat")
+    ),
+    POLZA(
+        id = "polza",
+        label = "Polza.ai",
+        defaultBaseUrl = "https://api.polza.ai/api/v1",
+        defaultModel = "deepseek/deepseek-v4.1-flash-1017",
+        quickModels = listOf(
+            "deepseek/deepseek-v4.1-flash-1017",
+            "deepseek/deepseek-chat",
+            "deepseek/deepseek-reasoner",
+            "qwen/qwen-max",
+            "qwen/qwen-plus",
+            "qwen/qwen2.5-coder-32b-instruct",
+            "qwen/qwen-turbo",
+            "moonshotai/kimi-k2",
+            "moonshotai/kimi-k2-instruct",
+            "moonshotai/moonshot-v1-auto"
+        )
+    ),
+    CUSTOM(
+        id = "custom",
+        label = "Custom",
+        defaultBaseUrl = "",
+        defaultModel = "",
+        quickModels = emptyList()
+    );
+
+    companion object {
+        fun fromId(id: String): ProviderProfile = entries.firstOrNull { it.id == id } ?: SUBQ
+    }
+}
+
+/**
+ * API-ключи хранятся только в EncryptedSharedPreferences (Jetpack Security).
+ * Остальные настройки (провайдер, модель, глубина рассуждений, активный проект) — в обычных prefs.
+ */
+class SettingsStore(context: Context) {
+    private val appContext = context.applicationContext
+    private val plain: SharedPreferences =
+        appContext.getSharedPreferences("subq_settings", Context.MODE_PRIVATE)
+
+    private val secure: SharedPreferences by lazy { createSecurePrefs() }
+
+    private fun createSecurePrefs(): SharedPreferences = try {
+        val masterKey = MasterKey.Builder(appContext)
+            .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
+            .build()
+        EncryptedSharedPreferences.create(
+            appContext,
+            "subq_secure_prefs",
+            masterKey,
+            EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
+            EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
+        )
+    } catch (t: Throwable) {
+        // Keystore может быть недоступен на редких прошивках/эмуляторах — не теряем ввод ключа.
+        plain
+    }
+
+    fun apiKey(provider: ProviderProfile): String =
+        secure.getString("api_key_${provider.id}", "").orEmpty().trim()
+
+    fun setApiKey(provider: ProviderProfile, key: String) {
+        secure.edit().putString("api_key_${provider.id}", key.trim()).apply()
+    }
+
+    fun hasApiKey(provider: ProviderProfile): Boolean = apiKey(provider).isNotEmpty()
+
+    var providerId: String
+        get() = plain.getString("provider_id", ProviderProfile.SUBQ.id) ?: ProviderProfile.SUBQ.id
+        set(value) {
+            plain.edit().putString("provider_id", value).apply()
+        }
+
+    val provider: ProviderProfile
+        get() = ProviderProfile.fromId(providerId)
+
+    fun modelId(provider: ProviderProfile): String =
+        plain.getString("model_id_${provider.id}", "").orEmpty().trim()
+
+    fun selectedModel(provider: ProviderProfile): String =
+        modelId(provider).ifBlank { provider.defaultModel }
+
+    fun setModelId(provider: ProviderProfile, model: String) {
+        plain.edit().putString("model_id_${provider.id}", model.trim()).apply()
+    }
+
+    fun baseUrl(provider: ProviderProfile): String {
+        val custom = plain.getString("base_url_${provider.id}", "").orEmpty().trim()
+        return custom.ifBlank { provider.defaultBaseUrl }
+    }
+
+    fun setBaseUrl(provider: ProviderProfile, url: String) {
+        plain.edit().putString("base_url_${provider.id}", url.trim()).apply()
+    }
+
+    var reasoningEffort: String
+        get() = plain.getString("reasoning_effort", "medium") ?: "medium"
+        set(value) {
+            plain.edit().putString("reasoning_effort", value).apply()
+        }
+
+    var activeProject: String
+        get() = plain.getString("active_project", "subq-code") ?: "subq-code"
+        set(value) {
+            plain.edit().putString("active_project", value).apply()
+        }
+
+    /** Режим разрешений агента: "ask" (Спрашивать) или "full" (Полный доступ). */
+    var permissionMode: String
+        get() = plain.getString("permission_mode", "ask") ?: "ask"
+        set(value) {
+            plain.edit().putString("permission_mode", value).apply()
+        }
+
+    /** Внешняя рабочая папка проекта: USB OTG-флешка, SD-карта или папка из SAF. */
+    var externalFolder: String
+        get() = plain.getString("external_folder", "").orEmpty().trim()
+        set(value) {
+            plain.edit().putString("external_folder", value.trim()).apply()
+        }
+
+    /** Выбранный голос «Голосового чата» (id из VoiceCatalog). */
+    var voiceId: String
+        get() = plain.getString("voice_id", "sol").orEmpty().trim()
+        set(value) {
+            plain.edit().putString("voice_id", value.trim()).apply()
+        }
+
+    // ---------------- ElevenLabs ----------------
+
+    /**
+     * Ключ хранится без пробелов, переносов строк и невидимых символов:
+     * при копировании с сайта они попадают в поле и дают HTTP 401.
+     */
+    private fun cleanSecret(value: String): String = value.filterNot {
+        it.isWhitespace() || it == '\u200B' || it == '\uFEFF' || it.code < 0x20
+    }
+
+    /** API-ключ ElevenLabs хранится только в EncryptedSharedPreferences. */
+    fun elevenLabsApiKey(): String =
+        cleanSecret(secure.getString("eleven_api_key", "").orEmpty())
+
+    fun setElevenLabsApiKey(key: String) {
+        secure.edit().putString("eleven_api_key", cleanSecret(key)).apply()
+    }
+
+    fun hasElevenLabsApiKey(): Boolean = elevenLabsApiKey().isNotEmpty()
+
+    // ---------------- Git проекта ----------------
+
+    var gitRemoteUrl: String
+        get() = plain.getString("git_remote_url", "").orEmpty().trim()
+        set(value) {
+            plain.edit().putString("git_remote_url", value.trim()).apply()
+        }
+
+    var gitAuthorName: String
+        get() = plain.getString("git_author_name", "SubQ Code").orEmpty().trim()
+        set(value) {
+            plain.edit().putString("git_author_name", value.trim()).apply()
+        }
+
+    var gitAuthorEmail: String
+        get() = plain.getString("git_author_email", "subq@code.local").orEmpty().trim()
+        set(value) {
+            plain.edit().putString("git_author_email", value.trim()).apply()
+        }
+
+    /** PAT хранится только в EncryptedSharedPreferences. */
+    fun gitToken(): String = secure.getString("git_token", "").orEmpty().trim()
+
+    fun setGitToken(token: String) {
+        secure.edit().putString("git_token", token.trim()).apply()
+    }
+
+    fun hasGitToken(): Boolean = gitToken().isNotEmpty()
+}

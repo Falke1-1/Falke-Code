@@ -1,0 +1,535 @@
+package com.example.subq_code.ui
+
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupProperties
+import com.example.subq_code.ui.theme.SubQAccent
+import com.example.subq_code.ui.theme.SubQAccentSoft
+import com.example.subq_code.ui.theme.SubQBlack
+import com.example.subq_code.ui.theme.SubQBorder
+import com.example.subq_code.ui.theme.SubQError
+import com.example.subq_code.ui.theme.SubQMuted
+import com.example.subq_code.ui.theme.SubQNeonSoft
+import com.example.subq_code.ui.theme.SubQSurface
+import com.example.subq_code.ui.theme.SubQSurfaceHigh
+import com.example.subq_code.ui.theme.SubQText
+import com.example.subq_code.ui.theme.SubQWarning
+
+@Composable
+private fun ContextRing(percent: Float, diameter: Dp = 20.dp) {
+    val color = when {
+        percent >= 0.8f -> SubQError
+        percent >= 0.6f -> SubQWarning
+        else -> SubQAccent
+    }
+    Canvas(Modifier.size(diameter)) {
+        val stroke = 2.5.dp.toPx()
+        val inset = stroke / 2f
+        val arcSize = Size(this.size.width - stroke, this.size.height - stroke)
+        drawArc(
+            color = SubQBorder,
+            startAngle = -90f,
+            sweepAngle = 360f,
+            useCenter = false,
+            topLeft = Offset(inset, inset),
+            size = arcSize,
+            style = Stroke(width = stroke, cap = StrokeCap.Round)
+        )
+        drawArc(
+            color = color,
+            startAngle = -90f,
+            sweepAngle = 360f * percent.coerceIn(0f, 1f),
+            useCenter = false,
+            topLeft = Offset(inset, inset),
+            size = arcSize,
+            style = Stroke(width = stroke, cap = StrokeCap.Round)
+        )
+    }
+}
+
+private val TuiBlue = Color(0xFF3B82F6)
+private val TuiIdle = Color(0xFF2A3142)
+
+/**
+ * Чистая тонкая рамка капсулы ввода в духе Qwen Code:
+ * спокойный серый контур в покое и синий #3B82F6 при фокусе/генерации.
+ */
+@Composable
+fun TuiFrameBorder(
+    active: Boolean,
+    radius: Dp,
+    modifier: Modifier = Modifier
+) {
+    val intensity by animateFloatAsState(
+        targetValue = if (active) 1f else 0f,
+        animationSpec = spring(dampingRatio = 0.7f, stiffness = Spring.StiffnessMediumLow),
+        label = "intensity"
+    )
+    Canvas(modifier) {
+        val stroke = 1.dp.toPx()
+        val inset = stroke / 2f
+        val corner = radius.toPx().coerceAtMost(minOf(size.width, size.height) / 2f)
+        val color = lerp(TuiIdle, TuiBlue, intensity)
+        val path = Path().apply {
+            addRoundRect(
+                RoundRect(
+                    inset,
+                    inset,
+                    size.width - inset,
+                    size.height - inset,
+                    CornerRadius(corner, corner)
+                )
+            )
+        }
+        drawPath(
+            path = path,
+            color = color.copy(alpha = 0.85f + 0.15f * intensity),
+            style = Stroke(width = stroke)
+        )
+    }
+}
+
+/**
+ * Матричный пиксельный спиннер Qwen Code: сетка микро-квадратов,
+ * по которой бежит световая волна.
+ */
+@Composable
+fun MatrixPixelSpinner(
+    modifier: Modifier = Modifier,
+    columns: Int = 4,
+    rows: Int = 3,
+    cell: Dp = 2.5.dp,
+    gap: Dp = 1.5.dp,
+    color: Color = SubQNeonSoft
+) {
+    val transition = rememberInfiniteTransition(label = "matrix")
+    val phase by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(1300, easing = LinearEasing)),
+        label = "matrixPhase"
+    )
+    Canvas(
+        modifier.size(
+            width = (cell + gap) * columns,
+            height = (cell + gap) * rows
+        )
+    ) {
+        val side = cell.toPx()
+        val space = gap.toPx()
+        for (row in 0 until rows) {
+            for (column in 0 until columns) {
+                val wave = ((phase - (column + row) * 0.09f) % 1f + 1f) % 1f
+                val light = (1f - kotlin.math.abs(wave - 0.5f) * 2f).coerceIn(0f, 1f)
+                drawRoundRect(
+                    color = color.copy(alpha = 0.10f + 0.90f * light),
+                    topLeft = Offset(column * (side + space), row * (side + space)),
+                    size = Size(side, side),
+                    cornerRadius = CornerRadius(side * 0.25f)
+                )
+            }
+        }
+    }
+}
+
+private fun shortModelLabel(id: String): String {
+    if (id.isBlank()) return "модель"
+    val short = id.substringAfterLast('/').ifBlank { id }
+    return if (short.length > 20) short.take(19) + "…" else short
+}
+
+@Composable
+fun InputCapsule(
+    text: String,
+    onTextChange: (String) -> Unit,
+    attachments: List<Attachment>,
+    effort: String,
+    modelId: String,
+    isStreaming: Boolean,
+    status: String?,
+    contextTokens: Int,
+    contextPercent: Float,
+    contextLimit: Int,
+    bugMood: BugMood,
+    isCompressing: Boolean,
+    onCompress: () -> Unit,
+    onAttach: () -> Unit,
+    onRemoveAttachment: (Int) -> Unit,
+    onCycleEffort: () -> Unit,
+    onOpenModelPicker: () -> Unit,
+    onSend: () -> Unit,
+    onStop: () -> Unit
+) {
+    var isFocused by remember { mutableStateOf(false) }
+    var showContextUsage by remember { mutableStateOf(false) }
+    var contextPopupMounted by remember { mutableStateOf(false) }
+    val popoverProgress by animateFloatAsState(
+        targetValue = if (showContextUsage) 1f else 0f,
+        animationSpec = spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMediumLow),
+        label = "contextPopover"
+    )
+    LaunchedEffect(showContextUsage, popoverProgress) {
+        if (showContextUsage) {
+            contextPopupMounted = true
+        } else if (popoverProgress < 0.02f) {
+            contextPopupMounted = false
+        }
+    }
+    val tokensLabel = formatTokenShort(contextTokens)
+    val hasLimit = contextLimit > 0
+    val limitLabel = if (hasLimit) formatTokenShort(contextLimit) else "авто"
+    Surface(color = Color.Transparent) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .imePadding()
+                .padding(horizontal = 12.dp, vertical = 6.dp)
+        ) {
+            if (status != null || isStreaming) {
+                Row(
+                    Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (isStreaming) {
+                        SubQBug(
+                            mood = bugMood,
+                            compact = true,
+                            modifier = Modifier.size(width = 34.dp, height = 24.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                    }
+                    Text(
+                        text = status ?: "Генерация…",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = SubQAccent
+                    )
+                }
+            }
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box {
+                    Row(
+                        Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable { showContextUsage = true }
+                            .padding(horizontal = 2.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        ContextRing(percent = contextPercent)
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = if (hasLimit) {
+                                "Контекст ${formatContextPercent(contextPercent)} · $tokensLabel / $limitLabel"
+                            } else {
+                                "Контекст · $tokensLabel / $limitLabel"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = when {
+                                contextPercent >= 0.8f -> SubQError
+                                contextPercent >= 0.6f -> SubQWarning
+                                else -> SubQMuted
+                            }
+                        )
+                    }
+                    if (contextPopupMounted) {
+                        Popup(
+                            popupPositionProvider = remember { AboveAnchorPopupPositionProvider() },
+                            onDismissRequest = { showContextUsage = false },
+                            properties = PopupProperties(focusable = true)
+                        ) {
+                            Box(
+                                Modifier.graphicsLayer {
+                                    alpha = popoverProgress
+                                    val scale = 0.92f + 0.08f * popoverProgress
+                                    scaleX = scale
+                                    scaleY = scale
+                                    transformOrigin = TransformOrigin(0.5f, 1f)
+                                }
+                            ) {
+                                ContextUsagePopover(
+                                    usedTokens = contextTokens,
+                                    percent = contextPercent,
+                                    windowTokens = contextLimit,
+                                    isCompressing = isCompressing,
+                                    onCompress = onCompress,
+                                    onDismiss = { showContextUsage = false }
+                                )
+                            }
+                        }
+                    }
+                }
+                Spacer(Modifier.weight(1f))
+            }
+            if (attachments.isNotEmpty()) {
+                LazyRow(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    itemsIndexed(
+                        attachments,
+                        key = { index, attachment -> "${attachment.name}#$index" }
+                    ) { index, attachment ->
+                        Surface(
+                            color = SubQSurface,
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, SubQBorder)
+                        ) {
+                            Row(
+                                Modifier.padding(start = 10.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    "${attachment.kindLabel} · ${attachment.name.take(18)}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = SubQText
+                                )
+                                IconButton(
+                                    onClick = { onRemoveAttachment(index) },
+                                    modifier = Modifier.minimumInteractiveComponentSize()
+                                ) {
+                                    Icon(
+                                        Icons.Default.Close,
+                                        contentDescription = "Удалить",
+                                        tint = SubQMuted,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            Box(Modifier.fillMaxWidth()) {
+                Surface(
+                    color = SubQSurface.copy(alpha = 0.86f),
+                    shape = RoundedCornerShape(20.dp)
+                ) {
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 6.dp, vertical = 4.dp)
+                    ) {
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(start = 44.dp, end = 6.dp, top = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Surface(
+                                color = SubQAccentSoft,
+                                shape = RoundedCornerShape(6.dp),
+                                modifier = Modifier
+                                    .clickable(onClick = onCycleEffort)
+                            ) {
+                                Text(
+                                    text = effortLabel(effort),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = SubQAccent,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
+                                )
+                            }
+                            Surface(
+                                color = SubQSurfaceHigh,
+                                shape = RoundedCornerShape(6.dp),
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (isFocused || isStreaming) TuiBlue.copy(alpha = 0.55f)
+                                    else SubQBorder
+                                ),
+                                modifier = Modifier
+                                    .widthIn(max = 170.dp)
+                                    .clickable(onClick = onOpenModelPicker)
+                            ) {
+                                Row(
+                                    Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = shortModelLabel(modelId),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (isFocused || isStreaming) TuiBlue else SubQMuted,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(
+                                        text = "▾",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (isFocused || isStreaming) TuiBlue else SubQMuted
+                                    )
+                                }
+                            }
+                            if (isStreaming) {
+                                Spacer(Modifier.weight(1f))
+                                MatrixPixelSpinner(
+                                    columns = 3,
+                                    rows = 2,
+                                    cell = 2.dp,
+                                    gap = 1.2.dp
+                                )
+                            }
+                        }
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(
+                                Modifier
+                                    .size(40.dp)
+                                    .clip(CircleShape)
+                                    .border(1.dp, SubQBorder, CircleShape)
+                                    .clickable(
+                                        onClickLabel = "Прикрепить файл",
+                                        onClick = onAttach
+                                    ),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    Icons.Default.Add,
+                                    contentDescription = "Прикрепить файл",
+                                    tint = SubQAccent,
+                                    modifier = Modifier.size(24.dp)
+                                )
+                            }
+                            BasicTextField(
+                                value = text,
+                                onValueChange = onTextChange,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(horizontal = 6.dp, vertical = 10.dp)
+                                    .onFocusChanged { isFocused = it.isFocused },
+                                textStyle = TextStyle(color = SubQText, fontSize = 15.sp),
+                                cursorBrush = SolidColor(SubQAccent),
+                                maxLines = 5,
+                                keyboardOptions = KeyboardOptions(
+                                    capitalization = KeyboardCapitalization.Sentences
+                                ),
+                                decorationBox = { innerTextField ->
+                                    Box {
+                                        if (text.isEmpty()) {
+                                            Text(
+                                                "Спросите SubQ Code…",
+                                                color = SubQMuted,
+                                                fontSize = 12.sp,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                        innerTextField()
+                                    }
+                                }
+                            )
+                            VoiceInputButton(
+                                text = text,
+                                onTextChange = onTextChange
+                            )
+                            FilledIconButton(
+                                onClick = { if (isStreaming) onStop() else onSend() },
+                                colors = IconButtonDefaults.filledIconButtonColors(
+                                    containerColor = if (isStreaming) SubQSurfaceHigh else SubQAccent,
+                                    contentColor = if (isStreaming) SubQError else SubQBlack
+                                )
+                            ) {
+                                if (isStreaming) {
+                                    Box(
+                                        Modifier
+                                            .size(12.dp)
+                                            .background(SubQError, RoundedCornerShape(3.dp))
+                                    )
+                                } else {
+                                    Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Отправить")
+                                }
+                            }
+                        }
+                    }
+                }
+                TuiFrameBorder(
+                    active = isFocused || isStreaming,
+                    radius = 20.dp,
+                    modifier = Modifier.matchParentSize()
+                )
+            }
+        }
+    }
+}

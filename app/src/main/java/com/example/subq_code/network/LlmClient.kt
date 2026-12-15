@@ -1,0 +1,433 @@
+package com.example.subq_code.network
+
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import okhttp3.Call
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.IOException
+import java.text.SimpleDateFormat
+import java.util.Locale
+import java.util.concurrent.TimeUnit
+
+class LlmHttpException(
+    val code: Int,
+    override val message: String,
+    val retryable: Boolean,
+    val retryAfterMs: Long? = null
+) : Exception(message)
+
+data class ToolCallDelta(
+    val index: Int,
+    val id: String?,
+    val name: String?,
+    val arguments: String?
+)
+
+data class StreamChunk(
+    val content: String? = null,
+    val reasoning: String? = null,
+    val toolCall: ToolCallDelta? = null,
+    val done: Boolean = false,
+    val promptTokens: Int? = null,
+    val totalTokens: Int? = null
+)
+
+/** Модель из GET /models: id и реальная длина контекста (0 — провайдер не сообщил). */
+data class RemoteModel(
+    val id: String,
+    val contextLength: Int = 0
+)
+
+/**
+ * OpenAI-совместимый клиент с SSE-стримингом.
+ * Ключ никогда не логируется и не попадает в тексты ошибок.
+ */
+class LlmClient {
+
+    private val client = OkHttpClient.Builder()
+        .connectTimeout(30, TimeUnit.SECONDS)
+        .readTimeout(180, TimeUnit.SECONDS)
+        .writeTimeout(60, TimeUnit.SECONDS)
+        .retryOnConnectionFailure(true)
+        .build()
+
+    @Volatile
+    private var activeCall: Call? = null
+
+    /** Короткий клиент для синтеза речи: быстрый отказ, чтобы сразу уйти на Edge/системный TTS. */
+    private val speechClient = client.newBuilder()
+        .connectTimeout(2500, TimeUnit.MILLISECONDS)
+        .readTimeout(2500, TimeUnit.MILLISECONDS)
+        .writeTimeout(2500, TimeUnit.MILLISECONDS)
+        .build()
+
+    /** Каталог моделей не должен держать спиннер 3 минуты при зависшем /models. */
+    private val modelsClient = client.newBuilder()
+        .connectTimeout(10, TimeUnit.SECONDS)
+        .readTimeout(20, TimeUnit.SECONDS)
+        .build()
+
+    fun cancel() {
+        activeCall?.cancel()
+    }
+
+    /**
+     * Синтез речи OpenAI-совместимым провайдером: POST {base}/audio/speech.
+     * Возвращает mp3-байты или failure (провайдер не поддерживает / таймаут) —
+     * вызывающий код тогда уходит на Edge Neural TTS или системный TTS.
+     */
+    suspend fun speech(
+        baseUrl: String,
+        apiKey: String,
+        model: String,
+        voice: String,
+        input: String
+    ): Result<ByteArray> = withContext(Dispatchers.IO) {
+        try {
+            val trimmed = baseUrl.trim().trimEnd('/')
+            require(trimmed.startsWith("http://") || trimmed.startsWith("https://")) {
+                "Некорректный Base URL"
+            }
+            val url = when {
+                trimmed.endsWith("/audio/speech") -> trimmed
+                trimmed.endsWith("/chat/completions") ->
+                    trimmed.removeSuffix("/chat/completions") + "/audio/speech"
+                else -> "$trimmed/audio/speech"
+            }
+            val body = JSONObject().apply {
+                put("model", model)
+                put("voice", voice)
+                put("input", input.take(600))
+                put("response_format", "mp3")
+            }
+            val request = Request.Builder()
+                .url(url)
+                .header("Authorization", "Bearer ${apiKey.trim()}")
+                .header("Content-Type", "application/json")
+                .header("User-Agent", USER_AGENT)
+                .post(body.toString().toRequestBody(JSON_MEDIA_TYPE))
+                .build()
+            speechClient.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) {
+                    Result.failure(
+                        LlmHttpException(
+                            code = response.code,
+                            message = "HTTP ${response.code} на /audio/speech",
+                            retryable = false
+                        )
+                    )
+                } else {
+                    val bytes = response.body?.bytes()
+                    if (bytes != null && bytes.isNotEmpty()) Result.success(bytes)
+                    else Result.failure(IOException("Пустой аудиоответ"))
+                }
+            }
+        } catch (e: IOException) {
+            Result.failure(LlmHttpException(0, "Сеть: ${e.message ?: "ошибка"}", retryable = false))
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    /** Список моделей провайдера: GET {base}/models, с реальной длиной контекста. */
+    suspend fun listModels(baseUrl: String, apiKey: String): Result<List<RemoteModel>> =
+        withContext(Dispatchers.IO) {
+            try {
+                val url = modelsEndpoint(baseUrl)
+                val request = Request.Builder()
+                    .url(url)
+                    .header("Authorization", "Bearer ${apiKey.trim()}")
+                    .header("Accept", "application/json")
+                    .header("User-Agent", USER_AGENT)
+                    .get()
+                    .build()
+                modelsClient.newCall(request).execute().use { response ->
+                    if (!response.isSuccessful) {
+                        val errBody = runCatching { response.body?.string().orEmpty() }.getOrDefault("")
+                        throw LlmHttpException(
+                            code = response.code,
+                            message = "HTTP ${response.code}: ${errBody.take(200).ifBlank { response.message }}",
+                            retryable = response.code == 429 || response.code in 500..599
+                        )
+                    }
+                    val text = response.body?.string().orEmpty()
+                    val data = runCatching { JSONObject(text).optJSONArray("data") }.getOrNull()
+                    val models = buildList {
+                        for (i in 0 until (data?.length() ?: 0)) {
+                            val item = data?.optJSONObject(i) ?: continue
+                            val id = safeString(item, "id")
+                            if (id.isNotBlank()) add(RemoteModel(id, contextLengthOf(item)))
+                        }
+                    }
+                    Result.success(models)
+                }
+            } catch (e: LlmHttpException) {
+                Result.failure(e)
+            } catch (e: IOException) {
+                Result.failure(
+                    LlmHttpException(0, "Сеть: ${e.message ?: "ошибка соединения"}", retryable = true)
+                )
+            } catch (e: Exception) {
+                Result.failure(e)
+            }
+        }
+
+    suspend fun streamChat(
+        baseUrl: String,
+        apiKey: String,
+        model: String,
+        messages: JSONArray,
+        tools: JSONArray?,
+        reasoningEffort: String,
+        onChunk: (StreamChunk) -> Unit
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        try {
+            val url = endpoint(baseUrl)
+            val body = JSONObject().apply {
+                put("model", model)
+                put("messages", messages)
+                put("stream", true)
+                put("temperature", temperatureFor(model))
+                if (tools != null && tools.length() > 0) put("tools", tools)
+                put("reasoning_effort", reasoningEffort.lowercase())
+            }
+            val request = Request.Builder()
+                .url(url)
+                .header("Authorization", "Bearer ${apiKey.trim()}")
+                .header("Content-Type", "application/json")
+                .header("Accept", "text/event-stream")
+                .header("User-Agent", USER_AGENT)
+                .post(body.toString().toRequestBody(JSON_MEDIA_TYPE))
+                .build()
+            val call = client.newCall(request)
+            activeCall = call
+            call.execute().use { response ->
+                if (!response.isSuccessful) {
+                    val errBody = runCatching { response.body?.string().orEmpty() }.getOrDefault("")
+                    throw LlmHttpException(
+                        code = response.code,
+                        message = "HTTP ${response.code}: ${errBody.take(300).ifBlank { response.message }}",
+                        retryable = response.code == 429 || response.code == 408 || response.code in 500..599,
+                        retryAfterMs = parseRetryAfter(response.header("Retry-After"))
+                    )
+                }
+                val contentType = response.header("Content-Type").orEmpty()
+                if (!contentType.contains("text/event-stream")) {
+                    val text = response.body?.string().orEmpty()
+                    val obj = runCatching { JSONObject(text) }.getOrNull()
+                    val choice = obj?.optJSONArray("choices")?.optJSONObject(0)
+                    val message = choice?.optJSONObject("message")
+                    if (message == null) {
+                        throw LlmHttpException(
+                            code = response.code,
+                            message = "Неожиданный ответ провайдера: ${text.take(200)}",
+                            retryable = false
+                        )
+                    }
+                    emitMessageContent(message, onChunk)
+                    obj?.let { parseUsage(it)?.let(onChunk) }
+                    onChunk(StreamChunk(done = true))
+                    return@use
+                }
+                val source = response.body?.source() ?: throw IOException("Пустой ответ сервера")
+                while (!source.exhausted()) {
+                    if (call.isCanceled()) break
+                    val line = source.readUtf8Line() ?: break
+                    if (!line.startsWith("data:")) continue
+                    val data = line.removePrefix("data:").trim()
+                    if (data.isEmpty()) continue
+                    if (data == "[DONE]") {
+                        onChunk(StreamChunk(done = true))
+                        break
+                    }
+                    val obj = runCatching { JSONObject(data) }.getOrNull() ?: continue
+                    parseChunk(obj)?.let(onChunk)
+                }
+            }
+            Result.success(Unit)
+        } catch (e: LlmHttpException) {
+            Result.failure(e)
+        } catch (e: IOException) {
+            if (e.message?.contains("Canceled", ignoreCase = true) == true ||
+                e.message?.contains("closed", ignoreCase = true) == true
+            ) {
+                Result.failure(LlmHttpException(0, "Запрос остановлен", retryable = false))
+            } else {
+                Result.failure(
+                    LlmHttpException(0, "Сеть: ${e.message ?: "ошибка соединения"}", retryable = true)
+                )
+            }
+        } catch (e: Exception) {
+            Result.failure(e)
+        } finally {
+            activeCall = null
+        }
+    }
+
+    /**
+     * Android org.json: optString(key) на JSON null возвращает буквально строку "null"
+     * (JSONObject.NULL.toString()), а не fallback. Поэтому все строковые поля
+     * SSE-чанков читаем только через этот хелпер.
+     */
+    private fun safeString(obj: JSONObject?, key: String): String {
+        if (obj == null || !obj.has(key) || obj.isNull(key)) return ""
+        val value = obj.optString(key, "")
+        return if (value == "null") "" else value
+    }
+
+    private fun emitMessageContent(message: JSONObject, onChunk: (StreamChunk) -> Unit) {
+        safeString(message, "content").takeIf { it.isNotEmpty() }
+            ?.let { onChunk(StreamChunk(content = it)) }
+        safeString(message, "reasoning_content")
+            .ifEmpty { safeString(message, "reasoning") }
+            .takeIf { it.isNotEmpty() }
+            ?.let { onChunk(StreamChunk(reasoning = it)) }
+        val tcs = message.optJSONArray("tool_calls")
+        for (i in 0 until (tcs?.length() ?: 0)) {
+            val tc = tcs?.optJSONObject(i) ?: continue
+            val fn = tc.optJSONObject("function")
+            onChunk(
+                StreamChunk(
+                    toolCall = ToolCallDelta(
+                        index = i,
+                        id = safeString(tc, "id").takeIf { it.isNotBlank() },
+                        name = safeString(fn, "name").takeIf { it.isNotBlank() },
+                        arguments = safeString(fn, "arguments").takeIf { it.isNotEmpty() }
+                    )
+                )
+            )
+        }
+    }
+
+    /**
+     * Реальные токены из объекта usage финального чанка. Провайдер присылает его
+     * с пустым choices, поэтому разбираем usage до проверки choices.
+     */
+    private fun parseUsage(obj: JSONObject): StreamChunk? {
+        val usage = obj.optJSONObject("usage") ?: return null
+        val prompt = if (usage.has("prompt_tokens") && !usage.isNull("prompt_tokens")) {
+            usage.optInt("prompt_tokens", 0)
+        } else {
+            0
+        }
+        val total = if (usage.has("total_tokens") && !usage.isNull("total_tokens")) {
+            usage.optInt("total_tokens", 0)
+        } else {
+            0
+        }
+        if (prompt <= 0 && total <= 0) return null
+        return StreamChunk(
+            promptTokens = prompt.takeIf { it > 0 },
+            totalTokens = total.takeIf { it > 0 }
+        )
+    }
+
+    private fun parseChunk(obj: JSONObject): StreamChunk? {
+        val usageChunk = parseUsage(obj)
+        val choice = obj.optJSONArray("choices")?.optJSONObject(0) ?: return usageChunk
+        val delta = choice.optJSONObject("delta") ?: JSONObject()
+        val content = safeString(delta, "content").takeIf { it.isNotEmpty() }
+        val reasoning = safeString(delta, "reasoning_content")
+            .ifEmpty { safeString(delta, "reasoning") }
+            .takeIf { it.isNotEmpty() }
+        val tcArr = delta.optJSONArray("tool_calls")
+        var toolDelta: ToolCallDelta? = null
+        if (tcArr != null && tcArr.length() > 0) {
+            val tc = tcArr.optJSONObject(0)
+            if (tc != null) {
+                val fn = tc.optJSONObject("function")
+                toolDelta = ToolCallDelta(
+                    index = tc.optInt("index", 0),
+                    id = safeString(tc, "id").takeIf { it.isNotBlank() },
+                    name = safeString(fn, "name").takeIf { it.isNotBlank() },
+                    arguments = safeString(fn, "arguments").takeIf { it.isNotEmpty() }
+                )
+            }
+        }
+        return if (content == null && reasoning == null && toolDelta == null) {
+            usageChunk
+        } else {
+            StreamChunk(
+                content = content,
+                reasoning = reasoning,
+                toolCall = toolDelta,
+                promptTokens = usageChunk?.promptTokens,
+                totalTokens = usageChunk?.totalTokens
+            )
+        }
+    }
+
+    /**
+     * Reasoning-модели (семейство subq-*, *reasoner*) принимают только
+     * temperature = 1.0, иначе API отвечает HTTP 400 unsupported_value.
+     */
+    private fun temperatureFor(model: String): Double {
+        val id = model.lowercase()
+        val reasoning = id.startsWith("subq-") || "reasoner" in id || "reasoning" in id
+        return if (reasoning) 1.0 else 0.3
+    }
+
+    private fun endpoint(baseUrl: String): String {
+        val trimmed = baseUrl.trim().trimEnd('/')
+        require(trimmed.startsWith("http://") || trimmed.startsWith("https://")) {
+            "Некорректный Base URL: укажите адрес вида https://api.example.com/v1"
+        }
+        return if (trimmed.endsWith("/chat/completions")) trimmed else "$trimmed/chat/completions"
+    }
+
+    /**
+     * Реальная длина контекста из JSON модели: провайдеры называют поле по-разному.
+     */
+    private fun contextLengthOf(item: JSONObject): Int {
+        val topProvider = item.optJSONObject("top_provider")
+        return listOf(
+            intField(item, "context_length"),
+            intField(item, "max_context_length"),
+            topProvider?.let { intField(it, "context_length") } ?: 0,
+            intField(item, "input_token_limit"),
+            intField(item, "max_input_tokens"),
+            intField(item, "max_tokens")
+        ).firstOrNull { it > 0 } ?: 0
+    }
+
+    private fun intField(obj: JSONObject, key: String): Int {
+        val raw = obj.opt(key) ?: return 0
+        val value = when (raw) {
+            is Number -> raw.toLong()
+            is String -> raw.trim().toLongOrNull() ?: return 0
+            else -> return 0
+        }
+        return value.coerceIn(0L, Int.MAX_VALUE.toLong()).toInt()
+    }
+
+    private fun modelsEndpoint(baseUrl: String): String {
+        val trimmed = baseUrl.trim().trimEnd('/')
+        require(trimmed.startsWith("http://") || trimmed.startsWith("https://")) {
+            "Некорректный Base URL: укажите адрес вида https://api.example.com/v1"
+        }
+        return when {
+            trimmed.endsWith("/models") -> trimmed
+            trimmed.endsWith("/chat/completions") -> trimmed.removeSuffix("/chat/completions") + "/models"
+            else -> "$trimmed/models"
+        }
+    }
+
+    private fun parseRetryAfter(value: String?): Long? {
+        if (value.isNullOrBlank()) return null
+        value.trim().toLongOrNull()?.let { return (it * 1000L).coerceIn(1000L, 60_000L) }
+        return runCatching {
+            val date = SimpleDateFormat("EEE, dd MMM yyyy HH:mm:ss zzz", Locale.US).parse(value)
+            ((date?.time ?: 0L) - System.currentTimeMillis()).coerceIn(1000L, 60_000L)
+        }.getOrNull()
+    }
+
+    companion object {
+        private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
+        private const val USER_AGENT = "SubQCode/1.0 (Android; personal AI agent) OkHttp/4.12.1"
+    }
+}

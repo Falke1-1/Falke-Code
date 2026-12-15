@@ -1,0 +1,169 @@
+<p align="center">
+  <img src="docs/mascot/SubQ_Bug_Smart.png" width="160" alt="SubQ Bug mascot"/>
+</p>
+
+<h1 align="center">SubQ Code</h1>
+
+<p align="center">
+  <b>An autonomous mobile AI coding agent for Android, built around a 4M-token context.</b><br/>
+  From a task to a Git commit — straight from your pocket.
+</p>
+
+<p align="center">
+  <img alt="Platform" src="https://img.shields.io/badge/platform-Android-3DDC84?logo=android&logoColor=white"/>
+  <img alt="Kotlin" src="https://img.shields.io/badge/Kotlin-2.2-7F52FF?logo=kotlin&logoColor=white"/>
+  <img alt="Compose" src="https://img.shields.io/badge/UI-Jetpack%20Compose%20%C2%B7%20Material%203-4285F4"/>
+  <img alt="Version" src="https://img.shields.io/badge/version-v3.7.7-2BE6B0"/>
+</p>
+
+---
+
+SubQ Code is a native Android application that turns a phone into a real coding agent, not a chat viewer. It runs a full agent loop on-device: it reads and edits project files, executes sandboxed shell commands, works with USB OTG and SD-card storage, commits and pushes through JGit, listens and speaks in a hands-free voice loop, and parses math, diagrams and tables from camera photos.
+
+It is powered by the **SubQ API** and the **SubQ Savant 1.4** model with an **ultra-long 4M-token context window** — large enough to hold entire repositories, build logs and long multi-turn sessions without losing the thread.
+
+## How SubQ Code uses Savant
+
+> Pointed Savant at a whole Android project — sources, Gradle files, tool output and hours of dialogue — and let it edit, build and commit across the repo. **No chunking, no RAG, no embedding index.** One growing context, 228M+ tokens in a single session, 95.1% prefix cache hit rate.
+
+Savant is the only reasoning engine in the agent loop. Every turn sends the entire conversation back to Savant: system prompt, tool schemas, the full file contents it has read, every shell result and every previous answer. That is what makes repository-scale work on a phone possible — the model never has to re-discover a file through retrieval, because it is still in the request. See [Context engineering in depth](#context-engineering-in-depth) for the mechanics (dynamic `/models` limits, live token meter, summarization at 80%, prefix caching).
+
+## Table of contents
+
+- [How SubQ Code uses Savant](#how-subq-code-uses-savant)
+- [Why long context matters](#why-long-context-matters)
+- [Feature highlights](#feature-highlights)
+- [Architecture](#architecture)
+- [Context engineering in depth](#context-engineering-in-depth)
+- [Real-device validation](#real-device-validation)
+- [Built for The Contextmaxxing Competition](#built-for-the-contextmaxxing-competition)
+- [Build from source](#build-from-source)
+- [Download](#download)
+- [Documentation and brand assets](#documentation-and-brand-assets)
+- [Security and privacy](#security-and-privacy)
+- [Copyright](#copyright)
+
+## Why long context matters
+
+Most mobile coding assistants retrieve a few snippets with RAG and hope the answer is in there. SubQ Code is designed around the opposite idea: **the model should see the whole project, not a guess about the project.**
+
+- **Whole repositories, one conversation.** Source files, directory trees, tool output, build errors and the user's corrections live in a single growing context. There is no chunking pipeline, no embedding index and no "lost in the middle" retrieval bet.
+- **A real file graph.** The agent explores the project the way a developer does: `list_files`, `search_text`, `read_file`, then jumps between callers and definitions while the full picture stays in context.
+- **Long-running autonomy.** Multi-hour sessions, thousands of tool calls and 200M+ tokens can pass through one dialogue because the context window is measured in millions, not thousands.
+- **Reasoning stays on.** `reasoning_content` is streamed and kept in a dedicated, collapsible thinking block, so the model's plan is visible without polluting the final answer.
+
+## Feature highlights
+
+| Area | What it does |
+| --- | --- |
+| **Voice loop** | Speech-to-text → SubQ Savant 1.4 → ElevenLabs HD or Google TTS, with a local MP3 cache for instant replays. |
+| **Transparent reasoning** | Live SSE streaming of `reasoning_content` into a collapsible "Reasoning" block, separate from the answer. |
+| **20+ local tools** | File I/O (`read_file`, `write_file`, `edit_file`, `list_files`, `delete_file`), storage discovery, sandboxed `run_shell`, web search, URL fetch, app launch, NetBeans project generator. |
+| **Full Git via JGit** | `clone`, `init`, `status`, `diff`, `commit`, `log`, `push`, `pull`, `restore` — the agent reads saved Git settings instead of asking for the URL or token in chat. |
+| **Hybrid vision + OCR** | A photo goes directly to a multimodal model when available; otherwise SubQ Code searches every configured provider for a working vision model, and falls back to offline ML Kit OCR. Math is requested as strict LaTeX, diagrams are described in detail. |
+| **Live artifacts** | Generated HTML/SVG opens in a full-screen WebView preview ("Смотреть ▶"). |
+| **USB OTG / SAF** | Read tasks and write results to external drives and SD cards through the Storage Access Framework. |
+| **Defense mode** | For educational Java/NetBeans work, answers include a compact "🎓 На защиту (кратко)" cheat-sheet of 2–3 sentences per task. |
+| **Hardware-backed security** | API keys and GitHub PATs are encrypted with AES256-GCM through the Android Keystore; risky actions require explicit approval cards. |
+
+## Architecture
+
+SubQ Code is a single-module, fully native Android app. There is no WebView-based UI layer and no cross-platform runtime.
+
+| Layer | Technology |
+| --- | --- |
+| Language | Kotlin 2.2 |
+| UI | Jetpack Compose, Material 3 |
+| State | MVVM + `StateFlow` (`AndroidViewModel`) |
+| Persistence | Room (chats, messages, model cache), `EncryptedSharedPreferences` |
+| Networking | OkHttp with SSE streaming (`reasoning_content`, `tool_calls`, usage) |
+| Git | JGit 6.10 |
+| Vision / OCR | Multimodal API models + ML Kit Text Recognition 16.0.1 |
+| Build | Gradle Kotlin DSL, Android Gradle Plugin 9, JDK 25 toolchain |
+
+```text
+app/src/main/java/com/example/subq_code/
+├── data/      # Room, settings, Git, voice, vision/OCR, model catalog
+├── network/   # LLM client (SSE), request gate
+├── tools/     # ToolExecutor (20+ tools), SandboxGuard
+└── ui/        # Compose screens, chat view model, mascot, theme
+```
+
+The UI is drawn around the **SubQ Bug** mascot, a voxel pixel-art character rendered entirely on a Compose `Canvas` with animations read in the draw phase, so frames update without recomposition.
+
+## Context engineering in depth
+
+The 4M-token window is treated as a first-class engineering resource, not a marketing number.
+
+1. **One continuous conversation.** System prompt, tool schemas, every tool call and every tool result stay in the same message list. The model can re-read a file it saw 500 calls ago without a retrieval round-trip.
+2. **Dynamic limits from `/models`.** Context size is read per model from the provider's model list, with sane fallbacks, so a new SubQ model with a larger window is picked up without an app update.
+3. **Live token meter.** The composer shows context usage in real time (exact API usage tokens when available, a local estimate otherwise), including the base64/image overhead. Tapping the chip opens a detailed usage popover.
+4. **Automatic summarization at 80%.** When the dialogue approaches the window limit, SubQ Code compresses older turns into a structured summary while preserving the task, decisions, file paths and open questions, then continues seamlessly.
+5. **Prefix caching.** The stable system prompt and tool schema prefix are reused across turns, which measured a **95.1% prefix cache hit rate** during the stress test — long context without paying full price for it on every call.
+6. **Streaming tool loop.** Reasoning, answer text and tool calls arrive over one SSE connection and are appended back into the same context, so the agent never restarts from scratch.
+
+## Real-device validation
+
+SubQ Code was stress-tested on a real phone, not an emulator, in a **10-hour dual-agent ADB loop**: a desktop CLI agent orchestrated the device over ADB/uiautomator while a second agent ran inside SubQ Code on the phone.
+
+| Metric | Result |
+| --- | --- |
+| Device | Poco M5 (MediaTek Helio G99), physical Android phone |
+| Continuous run | 10+ hours |
+| Tokens in one continuous session | **228M+** |
+| Total tokens across the dual-agent run | **~300M+** |
+| Prefix cache hit rate | **95.1%** |
+| Consecutive tool calls | **3,000+** without a failure |
+
+This validated long-context stability, tool-call reliability and memory behavior under sustained load on mid-range mobile hardware.
+
+## Built for The Contextmaxxing Competition
+
+| Criterion | How SubQ Code addresses it |
+| --- | --- |
+| **Use of long context** | Whole-repo work without RAG or chunking, dynamic `/models` limits, live token accounting, 80% auto-summarization and 95.1% prefix caching on a 4M-token window. |
+| **Technical execution** | Native Kotlin 2.2 / Compose app with Room, SSE streaming, JGit, ML Kit OCR, Keystore encryption, SandboxGuard, a 20+ tool executor and a custom Canvas mascot; validated over 10 hours and 3,000+ tool calls on a real device. |
+| **Usefulness** | A developer can clone, edit, build, commit and push a project entirely from a phone, including voice-only operation and camera parsing of math and diagrams. |
+| **Originality** | A mobile-first autonomous agent built around an ultra-long context instead of retrieval, with a hybrid cross-provider vision pipeline and a hardware-backed security model. |
+
+## Build from source
+
+**Requirements:** Android SDK (compile SDK 36), JDK 25 (a 17+ toolchain also works via Gradle toolchains), and an Android device or emulator.
+
+```bash
+git clone https://github.com/Falke1-1/SubQ-Code.git
+cd SubQ-Code
+# point Gradle at your SDK (this file is intentionally not committed)
+echo "sdk.dir=/path/to/Android/Sdk" > local.properties
+
+./gradlew assembleDebug     # installable debug APK
+./gradlew assembleRelease   # minified release APK (unsigned without a signing config)
+```
+
+Install on a connected device:
+
+```bash
+adb install -r app/build/outputs/apk/debug/app-debug.apk
+```
+
+API keys and Git credentials are entered in the app settings at runtime and stored encrypted on the device; nothing secret is required at build time.
+
+## Download
+
+The latest APK is published in [GitHub Releases](https://github.com/Falke1-1/SubQ-Code/releases/latest) (**v3.7.7**). The evaluation APK is signed with a development key because no production signing key is distributed with the source.
+
+## Documentation and brand assets
+
+- `docs/mascot/` — SubQ Bug mascot: default, smart (glasses), silly (`> <`) and coding-behind-a-laptop variants (PNG + SVG).
+- `docs/SubQ_Code_Pitch_Deck.docx` / `.txt` — the 6-slide English pitch deck with Russian notes.
+
+## Security and privacy
+
+- API keys, GitHub tokens and passwords are encrypted with **AES256-GCM** backed by the **Android Keystore**; they never enter prompts, logs or the repository.
+- **SandboxGuard** canonicalizes every file path, blocks system partitions, and forces an approval card for destructive or privileged actions.
+- The agent uses Git credentials already saved in settings instead of asking for them in chat.
+- No API keys, tokens or private paths are committed to this repository.
+
+## Copyright
+
+© 2026 Arseniy Semenov. All rights reserved.

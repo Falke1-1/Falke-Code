@@ -1,0 +1,52 @@
+SLIDE 1 · HERO SLIDE
+SubQ Code
+Autonomous Mobile AI Coding Agent for Android — Powered by SubQ API
+From a task to a Git commit — straight from your pocket.
+Built & Stress-Tested by Arseniy Semenov (v3.7.7 · Release)
+
+SLIDE 2 · CLOSING THE MOBILE EXECUTION GAP
+Closing the Mobile Execution Gap
+Card 1 — The Problem
+Cloud coding agents assume a laptop. On mobile, existing clients are just passive chat viewers.
+Card 2 — The Need
+Developers on the move need local file access, USB OTG/SD storage, Git commits, voice I/O, and camera math/diagram parsing.
+Card 3 — SubQ Code's Niche
+The native on-device execution layer connecting SubQ's 4M-context API directly to real Android hardware.
+
+SLIDE 3 · BUILT FOR REAL HANDS-FREE ACTION
+Built for Real Hands-Free Action
+Block 1 — Real-Time Voice Loop
+Speech-to-text -> subq-savant-1.4 -> ElevenLabs HD / Google TTS with local MP3 caching.
+Block 2 — Transparent Reasoning
+Live SSE streaming of reasoning_content in a dedicated collapsible thinking block.
+Block 3 — 20+ Local Tools & Full Git
+File I/O, USB OTG/SAF, sandboxed shell, web search, live HTML/SVG WebView preview, plus full JGit (clone, commit, push, pull).
+Block 4 — Hybrid Vision + OCR
+Direct multimodal routing or cross-provider Vision fallback + offline ML Kit OCR for LaTeX math and diagrams.
+
+SLIDE 4 · NATIVE ANDROID ARCHITECTURE & SECURITY
+Native Android Architecture & Security
+Block 1 — Modern Native Stack
+Kotlin 2.2, Jetpack Compose (Material 3), MVVM + StateFlow, Room, OkHttp SSE, JGit 6.10.
+Block 2 — Hardware-Backed Key Security
+All API keys & GitHub PATs encrypted with AES256-GCM (Android Keystore); secrets never enter prompts or logs.
+Block 3 — Path & Shell Guardrails
+SandboxGuard canonicalizes paths, blocks system partitions, and enforces explicit user approval cards for risky actions.
+Block 4 — Smart 4M Context Management
+Dynamic model limits from /models, live token meter, and automatic dialogue summarization at 80% capacity.
+
+SLIDE 5 · VALIDATED IN A 10-HOUR DUAL-AGENT ADB LOOP
+Validated in a 10-Hour Dual-Agent ADB Loop
+294M+ — Total Tokens Processed
+95.1% — Prefix Cache Hit Rate
+2,970+ — Consecutive Tool Calls
+10h+ — Continuous Real-Device Run (Poco M5 / Helio G99)
+
+SLIDE 6 · EXPANDING THE SUBQ DEVELOPER ECOSYSTEM
+Expanding the SubQ Developer Ecosystem
+Point 1 — Reference Mobile Showcase
+Demonstrates how SubQ's long-context caching and fast tool calling power full autonomous mobile apps.
+Point 2 — Continuous QA & Stress-Testing
+Ready to benchmark upcoming SubQ releases on heavy multi-turn ADB, voice, and edge-device pipelines.
+Point 3 — Community & Open Tooling
+Open to sharing benchmarks, developer feedback, and community showcase assets (including our SubQ mascot sticker pack).
