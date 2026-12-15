@@ -31,8 +31,29 @@ It is powered by the **SubQ API** and the **SubQ Savant 1.4** model with an **ul
 
 Savant is the only reasoning engine in the agent loop. Every turn sends the entire conversation back to Savant: system prompt, tool schemas, the full file contents it has read, every shell result and every previous answer. That is what makes repository-scale work on a phone possible — the model never has to re-discover a file through retrieval, because it is still in the request. See [Context engineering in depth](#context-engineering-in-depth) for the mechanics (dynamic `/models` limits, live token meter, summarization at 80%, prefix caching).
 
+## Show Android App
+
+<p align="center">
+  <img src="docs/screenshots/01_home.jpg" width="165" alt="Home"/>
+  <img src="docs/screenshots/02_drawer_voices.jpg" width="165" alt="Side drawer with voices"/>
+  <img src="docs/screenshots/03_files_jgit_otg.jpg" width="165" alt="Project files, Git and USB OTG"/>
+  <img src="docs/screenshots/04_settings_providers.jpg" width="165" alt="Provider settings"/>
+  <img src="docs/screenshots/05_attachment_sheet.jpg" width="165" alt="Attachment sheet"/>
+</p>
+<p align="center"><em>Core UI, side drawer with 10 voices, project file explorer with JGit (Commit/Push/Pull) & USB OTG, encrypted provider settings (SubQ / Polza.ai / Custom) and context attachment sheet.</em></p>
+
+<p align="center">
+  <img src="docs/screenshots/06_voice_loop.jpg" width="165" alt="Voice loop"/>
+  <img src="docs/screenshots/07_mascot_silly.jpg" width="165" alt="Mascot silly face"/>
+  <img src="docs/screenshots/08_mascot_reaction.jpg" width="165" alt="Mascot reaction"/>
+  <img src="docs/screenshots/09_voice_reply.jpg" width="165" alt="Voice reply"/>
+  <img src="docs/screenshots/10_reasoning.jpg" width="165" alt="Reasoning block"/>
+</p>
+<p align="center"><em>Real-time voice loop (STT -> Savant 1.4 -> TTS), live mascot expressions & touch reaction ("Hey, caught me by the antennas!"), and collapsible Reasoning block with live token counter.</em></p>
+
 ## Table of contents
 
+- [Show Android App](#show-android-app)
 - [How SubQ Code uses Savant](#how-subq-code-uses-savant)
 - [Why long context matters](#why-long-context-matters)
 - [Feature highlights](#feature-highlights)
