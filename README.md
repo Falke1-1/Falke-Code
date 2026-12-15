@@ -1,5 +1,8 @@
 <p align="center">
-  <img src="docs/mascot/SubQ_Bug_Smart.png" width="160" alt="SubQ Bug mascot"/>
+  <img src="docs/mascot/SubQ_Bug.png" height="110" alt="SubQ Bug mascot"/>
+  <img src="docs/mascot/SubQ_Bug_Smart.png" height="110" alt="SubQ Bug with glasses"/>
+  <img src="docs/mascot/SubQ_Bug_Silly.png" height="110" alt="SubQ Bug silly face"/>
+  <img src="docs/mascot/SubQ_Bug_Coding.png" height="110" alt="SubQ Bug coding at a laptop"/>
 </p>
 
 <h1 align="center">SubQ Code</h1>
