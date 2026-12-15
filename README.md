@@ -34,20 +34,12 @@ Savant is the only reasoning engine in the agent loop. Every turn sends the enti
 ## Show Android App
 
 <p align="center">
-  <img src="docs/screenshots/01_home.jpg" width="165" alt="Home"/>
-  <img src="docs/screenshots/02_drawer_voices.jpg" width="165" alt="Side drawer with voices"/>
-  <img src="docs/screenshots/03_files_jgit_otg.jpg" width="165" alt="Project files, Git and USB OTG"/>
-  <img src="docs/screenshots/04_settings_providers.jpg" width="165" alt="Provider settings"/>
-  <img src="docs/screenshots/05_attachment_sheet.jpg" width="165" alt="Attachment sheet"/>
+  <img src="docs/screenshots/showcase_core.png" width="100%" alt="SubQ Code core UI, project files with Git and USB OTG, provider settings and attachment sheet"/>
 </p>
 <p align="center"><em>Core UI, side drawer with 10 voices, project file explorer with JGit (Commit/Push/Pull) & USB OTG, encrypted provider settings (SubQ / Polza.ai / Custom) and context attachment sheet.</em></p>
 
 <p align="center">
-  <img src="docs/screenshots/06_voice_loop.jpg" width="165" alt="Voice loop"/>
-  <img src="docs/screenshots/07_mascot_silly.jpg" width="165" alt="Mascot silly face"/>
-  <img src="docs/screenshots/08_mascot_reaction.jpg" width="165" alt="Mascot reaction"/>
-  <img src="docs/screenshots/09_voice_reply.jpg" width="165" alt="Voice reply"/>
-  <img src="docs/screenshots/10_reasoning.jpg" width="165" alt="Reasoning block"/>
+  <img src="docs/screenshots/showcase_voice.png" width="100%" alt="SubQ Code voice loop, mascot expressions and reasoning block"/>
 </p>
 <p align="center"><em>Real-time voice loop (STT -> Savant 1.4 -> TTS), live mascot expressions & touch reaction ("Hey, caught me by the antennas!"), and collapsible Reasoning block with live token counter.</em></p>
 
