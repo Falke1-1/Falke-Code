@@ -44,6 +44,7 @@ Savant is the only reasoning engine in the agent loop. Every turn sends the enti
 - [Download](#download)
 - [Documentation and brand assets](#documentation-and-brand-assets)
 - [Security and privacy](#security-and-privacy)
+- [История создания / Origin Story](#история-создания--origin-story)
 - [Copyright](#copyright)
 
 ## Why long context matters
