@@ -58,6 +58,7 @@ Savant is the only reasoning engine in the agent loop. Every turn sends the enti
 - [Documentation and brand assets](#documentation-and-brand-assets)
 - [Security and privacy](#security-and-privacy)
 - [История создания / Origin Story](#история-создания--origin-story)
+- [Team & QA Beta Testers](#team--qa-beta-testers)
 - [Copyright](#copyright)
 
 ## Why long context matters
@@ -194,6 +195,12 @@ The latest APK is published in [GitHub Releases](https://github.com/Falke1-1/Sub
 > Всем, кто пользуется моим приложением, я искренне благодарен — прошу использовать его с умом и не злоупотреблять им. Также прошу никого не выдавать себя за создателя этого проекта: единственным автором и разработчиком SubQ Code являюсь я — **Арсений Семёнов (`FALKE1_1`)**.
 >
 > *(It all started on December 7, when I discovered SubQ and their free trial. I took it as a challenge to build something genuinely useful for everyday users — taking myself as the first example. I realized I couldn't stay glued to a desktop computer all day because of studies and daily life, while a phone is always in my pocket. That sparked the idea to bring a desktop-grade coding agent workflow to Android, combining my own design with the power of SubQ Savant 1.4. I am deeply grateful to everyone using my app — please use it wisely and responsibly. I also ask that no one impersonate the creator of this project: the sole author and developer of SubQ Code is **Arseniy Semenov (`FALKE1_1`)**.)*
+
+## Team & QA Beta Testers
+
+- **Arseniy Semenov (`@FALKE1_1`)** — CEO & Lead Developer (Android 14 / HyperOS 1)
+- **Vladimir Anokhin (`@Voloda339`)** — QA & Beta Tester (Android 16 / OriginOS 6)
+- **Ilya Volodkin (`@Vetnametc`)** — QA & Beta Tester (Android 10 / EMUI 11)
 
 ## Copyright
 
