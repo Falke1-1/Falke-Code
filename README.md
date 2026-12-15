@@ -167,6 +167,16 @@ The latest APK is published in [GitHub Releases](https://github.com/Falke1-1/Sub
 - The agent uses Git credentials already saved in settings instead of asking for them in chat.
 - No API keys, tokens or private paths are committed to this repository.
 
+## История создания / Origin Story
+
+> Всё началось 7 декабря, когда я узнал о существовании SubQ и их бесплатном тестовом периоде. Я принял это как вызов — сделать что-то по-настоящему полезное для обычного пользователя, взяв за пример самого себя.
+>
+> Я понял, что не могу вечно сидеть за компьютером и работать с агентом только на ПК — есть учёба и повседневные дела, а вот телефон всегда под рукой. Тогда и родилась идея перенести этот опыт на смартфон: несмотря на ограничения архитектуры Android, сделать мобильного агента, который сможет спокойно писать код и решать задачи почти так же, как на ПК. В тот же момент я гонял модель Savant 1.4 от SubQ — она мне очень понравилась, и я решил объединить свою идею, свой дизайн и мощь SubQ в одном приложении.
+>
+> Всем, кто пользуется моим приложением, я искренне благодарен — прошу использовать его с умом и не злоупотреблять им. Также прошу никого не выдавать себя за создателя этого проекта: единственным автором и разработчиком SubQ Code являюсь я — **Арсений Семёнов (`FALKE1_1`)**.
+>
+> *(It all started on December 7, when I discovered SubQ and their free trial. I took it as a challenge to build something genuinely useful for everyday users — taking myself as the first example. I realized I couldn't stay glued to a desktop computer all day because of studies and daily life, while a phone is always in my pocket. That sparked the idea to bring a desktop-grade coding agent workflow to Android, combining my own design with the power of SubQ Savant 1.4. I am deeply grateful to everyone using my app — please use it wisely and responsibly. I also ask that no one impersonate the creator of this project: the sole author and developer of SubQ Code is **Arseniy Semenov (`FALKE1_1`)**.)*
+
 ## Copyright
 
 © 2026 Arseniy Semenov. All rights reserved.
