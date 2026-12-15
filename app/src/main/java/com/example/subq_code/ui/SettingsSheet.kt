@@ -65,6 +65,8 @@ fun SettingsSheet(
     onSave: (ProviderProfile, String, String, String) -> Unit,
     onSetPermissionMode: (String) -> Unit = {},
     onOpenStorageSettings: () -> Unit = {},
+    checkingUpdates: Boolean = false,
+    onCheckUpdates: () -> Unit = {},
     onSelectVoice: (VoiceProfile) -> Unit = {},
     onPreviewVoice: (VoiceProfile) -> Unit = {},
     onSaveElevenKey: (String) -> Unit = {},
@@ -123,6 +125,15 @@ fun SettingsSheet(
                     )
                 }
                 VersionBadge(compact = true)
+            }
+            Spacer(Modifier.height(12.dp))
+            OutlinedButton(
+                onClick = onCheckUpdates,
+                enabled = !checkingUpdates,
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(12.dp)
+            ) {
+                Text(if (checkingUpdates) "Проверяю обновления…" else "Проверить обновления")
             }
             Spacer(Modifier.height(16.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

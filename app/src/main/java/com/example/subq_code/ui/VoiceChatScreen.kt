@@ -4,8 +4,10 @@ import android.Manifest
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Bundle
 import android.os.SystemClock
+import android.provider.Settings
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
@@ -113,6 +115,39 @@ import kotlin.math.sin
 
 private const val VOICE_TAG = "SubQVoice"
 
+private const val VOICE_ENGINE_ERROR_RU =
+    "Не удалось запустить голосовой движок (код 5). Проверьте разрешение на микрофон и выберите " +
+        "«Распознавание и синтез речи от Google» в настройках голосового ввода Android " +
+        "(на Huawei/EMUI и китайских прошивках нужно установить приложение Google)."
+
+private const val VOICE_ENGINE_ERROR_EN =
+    "Could not start the speech engine (code 5). Check the microphone permission and choose " +
+        "\"Google Speech Services\" in Android voice input settings (on Huawei/EMUI and Chinese " +
+        "ROMs you may need to install the Google app)."
+
+private fun voiceEngineErrorMessage(): String =
+    if (Locale.getDefault().language == "ru") VOICE_ENGINE_ERROR_RU else VOICE_ENGINE_ERROR_EN
+
+private fun inputSettingsLabel(): String =
+    if (Locale.getDefault().language == "ru") "Открыть настройки ввода" else "Open input settings"
+
+/** Системный экран голосового ввода; если его нет — настройки приложения, затем общие настройки. */
+private fun openVoiceInputSettings(context: Context) {
+    val candidates = listOf(
+        Intent(Settings.ACTION_VOICE_INPUT_SETTINGS),
+        Intent(
+            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+            Uri.parse("package:${context.packageName}")
+        ),
+        Intent(Settings.ACTION_SETTINGS)
+    )
+    for (intent in candidates) {
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        if (runCatching { context.startActivity(intent) }.isSuccess) return
+    }
+    Log.w(VOICE_TAG, "Не удалось открыть настройки голосового ввода")
+}
+
 private val TICKLE_PHRASES = listOf(
     "Ой, щекотно!",
     "Ха-ха, не щекочи!",
@@ -157,7 +192,9 @@ data class VoiceChatUi(
     val partial: String = "",
     val reply: String = "",
     val rms: Float = 0f,
-    val error: String? = null
+    val error: String? = null,
+    /** Ошибка движка распознавания: рядом показываем кнопку системных настроек ввода. */
+    val inputSettingsHint: Boolean = false
 )
 
 /**
@@ -353,7 +390,7 @@ class VoiceChatController(
     private val listener = object : RecognitionListener {
         override fun onReadyForSpeech(params: Bundle?) {
             errorStreak = 0
-            update { it.copy(phase = VoicePhase.LISTENING, error = null) }
+            update { it.copy(phase = VoicePhase.LISTENING, error = null, inputSettingsHint = false) }
         }
 
         override fun onBeginningOfSpeech() {}
@@ -381,7 +418,21 @@ class VoiceChatController(
                 SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> scheduleListen(500)
 
                 SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> update {
-                    it.copy(error = "Нет разрешения на микрофон")
+                    it.copy(error = "Нет разрешения на микрофон", inputSettingsHint = true)
+                }
+
+                // ERROR_CLIENT (5): движок распознавания не запустился или был убит системой.
+                // Частый случай на OriginOS, HyperOS, EMUI и прошивках без Google Speech.
+                SpeechRecognizer.ERROR_CLIENT -> {
+                    errorStreak++
+                    Log.w(
+                        VOICE_TAG,
+                        "ERROR_CLIENT: движок распознавания недоступен (streak=$errorStreak)"
+                    )
+                    update {
+                        it.copy(error = voiceEngineErrorMessage(), inputSettingsHint = true)
+                    }
+                    if (errorStreak <= 2) scheduleListen(1200)
                 }
 
                 SpeechRecognizer.ERROR_NETWORK,
@@ -427,8 +478,7 @@ class VoiceChatController(
                 return
             }
             update { it.copy(phase = VoicePhase.THINKING, heard = spoken, partial = "", rms = 0f) }
-            onUserUtterance(spoken)
-        }
+            onUserUtterance(spoken)        }
     }
 }
 
@@ -520,6 +570,7 @@ fun VoiceChatScreen(
                 preview = content
             }
         },
+        onOpenInputSettings = { openVoiceInputSettings(context) },
         onClose = onClose,
         onOpenVoicePicker = {
             systemVoices = controller.systemVoices()
@@ -563,6 +614,7 @@ private fun VoiceChatContent(
     approval: ApprovalRequest? = null,
     onApproval: (ApprovalDecision) -> Unit = {},
     onOpenPreview: () -> Unit = {},
+    onOpenInputSettings: () -> Unit = {},
     onClose: () -> Unit,
     onOpenVoicePicker: () -> Unit,
     onMicTap: () -> Unit,
@@ -811,6 +863,18 @@ private fun VoiceChatContent(
                         color = SubQError,
                         textAlign = TextAlign.Center
                     )
+                    if (ui.inputSettingsHint) {
+                        Spacer(Modifier.height(8.dp))
+                        OutlinedButton(
+                            onClick = onOpenInputSettings,
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Text(
+                                inputSettingsLabel(),
+                                style = MaterialTheme.typography.labelLarge
+                            )
+                        }
+                    }
                 }
             }
 

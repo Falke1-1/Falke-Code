@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import android.util.Log
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -63,6 +64,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.subq_code.data.UpdateChecker
+import com.example.subq_code.data.UpdateResult
 import com.example.subq_code.ui.theme.SubQAccent
 import com.example.subq_code.ui.theme.SubQBorder
 import com.example.subq_code.ui.theme.SubQGlass
@@ -116,6 +119,15 @@ private fun openAllFilesSettings(context: Context) {
     }
 }
 
+/** Открывает ссылку (страницу релиза или APK) во внешнем браузере. */
+private fun openInBrowser(context: Context, url: String) {
+    runCatching {
+        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+    }.onFailure {
+        Log.w("SubQUpdate", "Не удалось открыть $url", it)
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SubQApp(viewModel: ChatViewModel = viewModel()) {
@@ -130,6 +142,16 @@ fun SubQApp(viewModel: ChatViewModel = viewModel()) {
     var showModelPicker by remember { mutableStateOf(false) }
     var input by remember { mutableStateOf("") }
     var preview by remember { mutableStateOf<PreviewContent?>(null) }
+    var updateDialog by remember { mutableStateOf<UpdateDialogState?>(null) }
+    var checkingUpdates by remember { mutableStateOf(false) }
+
+    // Тихая проверка обновлений при запуске: сеть уходит на IO, ошибки не мешают UI.
+    LaunchedEffect(Unit) {
+        val result = UpdateChecker.check()
+        if (result is UpdateResult.Available) {
+            updateDialog = UpdateDialogState.Available(result.update)
+        }
+    }
 
     LaunchedEffect(showVoiceChat) {
         viewModel.setVoiceMode(showVoiceChat)
@@ -254,6 +276,21 @@ fun SubQApp(viewModel: ChatViewModel = viewModel()) {
             },
             onSetPermissionMode = { viewModel.updatePermissionMode(it) },
             onOpenStorageSettings = { openAllFilesSettings(context) },
+            checkingUpdates = checkingUpdates,
+            onCheckUpdates = {
+                if (!checkingUpdates) {
+                    checkingUpdates = true
+                    scope.launch {
+                        val result = UpdateChecker.check()
+                        checkingUpdates = false
+                        updateDialog = when (result) {
+                            is UpdateResult.Available -> UpdateDialogState.Available(result.update)
+                            UpdateResult.UpToDate -> UpdateDialogState.UpToDate
+                            is UpdateResult.Failed -> UpdateDialogState.Failed(result.message)
+                        }
+                    }
+                }
+            },
             onSelectVoice = { viewModel.selectVoice(it) },
             onPreviewVoice = previewVoice,
             onSaveElevenKey = { viewModel.saveElevenKey(it) },
@@ -325,6 +362,17 @@ fun SubQApp(viewModel: ChatViewModel = viewModel()) {
     }
     preview?.let { content ->
         ArtifactPreviewSheet(content = content, onClose = { preview = null })
+    }
+    updateDialog?.let { dialog ->
+        UpdateDialog(
+            state = dialog,
+            currentVersion = UpdateChecker.currentVersion,
+            onOpenLink = { url ->
+                openInBrowser(context, url)
+                updateDialog = null
+            },
+            onDismiss = { updateDialog = null }
+        )
     }
 }
 
