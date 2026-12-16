@@ -248,8 +248,7 @@ class ToolExecutor(
         if (!file.isFile) return "Файл не найден: $path"
         when (file.extension.lowercase(Locale.ROOT)) {
             "docx" -> return readDocx(file)
-            "doc" -> return "Формат .doc (старый бинарный Word) не читается. " +
-                "Пересохраните документ как .docx или .txt и повторите."
+            "doc", "xls" -> return readLegacyOffice(file)
         }
         val text = file.readText()
         return if (text.length > 60_000) text.take(60_000) + "\n… (обрезано)" else text
@@ -291,6 +290,20 @@ class ToolExecutor(
         return s.replace(Regex("[ \\t]+\\n"), "\n")
             .replace(Regex("\n{3,}"), "\n\n")
             .trim()
+    }
+
+    /**
+     * Старые бинарные Office 97-2003 (.doc/.xls) читаются нативно через
+     * LegacyOfficeReader: OLE2-контейнер, поток WordDocument или Workbook
+     * и BIFF8-записи Excel. Внешние утилиты и Apache POI не нужны.
+     */
+    private fun readLegacyOffice(file: File): String {
+        val text = LegacyOfficeReader.read(file)
+        if (text.isBlank()) {
+            return "Не удалось извлечь текст из ${file.name}: файл повреждён или не содержит " +
+                "читаемого текста. Пересохраните документ как .docx/.xlsx или .txt и повторите."
+        }
+        return text
     }
 
     private fun editFile(path: String, oldString: String, newString: String): String {
@@ -1014,7 +1027,7 @@ class ToolExecutor(
     fun toolDefinitions(): JSONArray = JSONArray().apply {
         put(
             tool(
-                "read_file", "Прочитать файл проекта, внешней папки или USB OTG-флешки (Word .docx читается как обычный текст)",
+                "read_file", "Прочитать файл проекта, внешней папки или USB OTG-флешки (Word .docx/.doc и Excel .xls читаются как обычный текст)",
                 JSONObject().apply { put("path", stringProperty("Путь относительно проекта или абсолютный путь в /storage/... (/storage/emulated/0, /storage/<UUID>)")) },
                 listOf("path")
             )

@@ -43,6 +43,7 @@ import com.example.subq_code.network.LlmHttpException
 import com.example.subq_code.network.RequestGate
 import com.example.subq_code.network.StreamChunk
 import com.example.subq_code.tools.DEFENSE_SHEET_RULE
+import com.example.subq_code.tools.LegacyOfficeReader
 import com.example.subq_code.tools.STUDENT_JAVA8_RULE
 import com.example.subq_code.tools.STUDENT_JAVA_STYLE
 import com.example.subq_code.tools.TEACHER_TASK_PATTERN
@@ -970,6 +971,21 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                             items += renderPdfPages(resolver, uri, name)
                         }
 
+                        isLegacyOffice(mime, name) -> {
+                            val text = resolver.openInputStream(uri)?.use { input ->
+                                LegacyOfficeReader.read(
+                                    input.readBytes(),
+                                    name.substringAfterLast('.', "")
+                                )
+                            }.orEmpty()
+                            if (text.isNotBlank() && remaining > 0) {
+                                val limit = minOf(MAX_CHARS_PER_FILE, remaining)
+                                val trimmed = text.take(limit)
+                                remaining -= trimmed.length
+                                items += Attachment(name, mime, textContent = trimmed)
+                            }
+                        }
+
                         isTextLike(mime, name) -> {
                             val text = resolver.openInputStream(uri)?.use { input ->
                                 input.bufferedReader().use { it.readText() }
@@ -1039,6 +1055,11 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             // Битый или защищённый PDF — молча пропускаем.
         }
         return result
+    }
+
+    private fun isLegacyOffice(mime: String, name: String): Boolean {
+        if (mime in setOf("application/msword", "application/vnd.ms-excel")) return true
+        return name.substringAfterLast('.', "").lowercase() in setOf("doc", "xls")
     }
 
     private fun isTextLike(mime: String, name: String): Boolean {
