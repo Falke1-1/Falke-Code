@@ -1253,7 +1253,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                 )
                 var rounds = 0
                 val executedCalls = mutableSetOf<String>()
-                while (rounds < 4) {
+                while (rounds < MAX_TOOL_ITERATIONS) {
                     val history = db.messageDao().getMessages(chatId)
                     val payload = buildMessagesJson(history, projectName)
                     val toolsJson = executor.toolDefinitions()
@@ -2019,6 +2019,9 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         /** Фиксированная оценка одного изображения (как у реальных Vision API). */
         private const val IMAGE_TOKEN_ESTIMATE = 1200
 
+        /** Сколько последовательных раундов вызовов инструментов допускается в одном ответе. */
+        private const val MAX_TOOL_ITERATIONS = 30
+
         /** Сколько vision-моделей разных провайдеров пробуем за один разбор фото. */
         private const val MAX_VISION_ATTEMPTS = 4
 
@@ -2067,6 +2070,20 @@ def summarize(items: list[str]) -> dict[str, int]:
 Готово: тестовый файл app/src/test/DemoParserTest.kt создан, контекст обновлён.
         """
 
+        /**
+         * Многошаговые задачи доводятся до конца за один ход: агент не имеет права
+         * остановиться, пока не выполнены все пункты задания.
+         */
+        private const val MULTI_STEP_RULE =
+            "ЖЁСТКОЕ ПРАВИЛО О ПОЛНОТЕ: если задача состоит из нескольких пунктов или файлов " +
+                "(например, решить 8 задач из методички, создать несколько документов на флешке, " +
+                "исправить несколько файлов), КАТЕГОРИЧЕСКИ ЗАПРЕЩЕНО завершать ход и отвечать " +
+                "пользователю, пока не выполнены и не сохранены ВСЕ пункты до единого. " +
+                "Не останавливайся после первого файла или промежуточного текста: сверься со " +
+                "списком пунктов, выполни оставшиеся вызовами инструментов и только потом дай " +
+                "итоговый ответ. Если ты уже выдал промежуточный текст, а задача не выполнена, " +
+                "продолжай работу до полного завершения."
+
         private const val SYSTEM_PROMPT =
             "Ты SubQ Code — персональный мобильный ИИ-агент разработчика. Работаешь в песочнице проекта " +
                 "«{project}» на Android-телефоне, при разрешении пользователя можешь читать и писать внешние " +
@@ -2089,6 +2106,7 @@ def summarize(items: list[str]) -> dict[str, int]:
                 STUDENT_JAVA_STYLE + " " + STUDENT_JAVA8_RULE + " " + TEACHER_TASK_PATTERN + " " +
                 DEFENSE_SHEET_RULE +
                 " Эти правила стиля, Java 8, шаблон заданий и блок «На защиту» применяй только внутри учебной работы и никогда в обычных ответах. " +
+                MULTI_STEP_RULE + " " +
                 "{git_settings} " +
                 "Всегда указывай пути относительно корня проекта (или абсолютный путь для внешней папки). " +
                 "Если пользователь прислал изображение с учебной задачей или примером и просит решение " +
