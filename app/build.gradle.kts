@@ -14,8 +14,8 @@ android {
         applicationId = "com.example.subq_code"
         minSdk = 24
         targetSdk = 35
-        versionCode = 48
-        versionName = "3.8.3"
+        versionCode = 49
+        versionName = "3.8.4-personal"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
