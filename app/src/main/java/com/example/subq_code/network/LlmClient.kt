@@ -1,5 +1,7 @@
 package com.example.subq_code.network
 
+import android.util.JsonReader
+import android.util.JsonToken
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.Call
@@ -148,20 +150,32 @@ class LlmClient {
                     .build()
                 modelsClient.newCall(request).execute().use { response ->
                     if (!response.isSuccessful) {
-                        val errBody = runCatching { response.body?.string().orEmpty() }.getOrDefault("")
+                        // Ошибку читаем ограниченно: прокси и CDN иногда отдают огромный HTML.
+                        val errBody = runCatching { response.peekBody(2048).string() }.getOrDefault("")
                         throw LlmHttpException(
                             code = response.code,
                             message = "HTTP ${response.code}: ${errBody.take(200).ifBlank { response.message }}",
                             retryable = response.code == 429 || response.code in 500..599
                         )
                     }
-                    val text = response.body?.string().orEmpty()
-                    val data = runCatching { JSONObject(text).optJSONArray("data") }.getOrNull()
-                    val models = buildList {
-                        for (i in 0 until (data?.length() ?: 0)) {
-                            val item = data?.optJSONObject(i) ?: continue
-                            val id = safeString(item, "id")
-                            if (id.isNotBlank()) add(RemoteModel(id, contextLengthOf(item)))
+                    val body = response.body ?: throw IOException("Пустой ответ сервера")
+                    val models = ArrayList<RemoteModel>()
+                    // Потоковый разбор вместо body.string(): каталог моделей бывает очень
+                    // большим, и целиком в строку его на слабом устройстве не поместить.
+                    runCatching {
+                        body.charStream().buffered().use { reader ->
+                            val json = JsonReader(reader)
+                            json.isLenient = true
+                            when (json.peek()) {
+                                JsonToken.BEGIN_OBJECT -> readModelsStream(json, models)
+                                JsonToken.BEGIN_ARRAY -> {
+                                    json.beginArray()
+                                    while (json.hasNext()) readModelObject(json)?.let(models::add)
+                                    json.endArray()
+                                }
+
+                                else -> json.skipValue()
+                            }
                         }
                     }
                     Result.success(models)
@@ -381,28 +395,75 @@ class LlmClient {
     }
 
     /**
-     * Реальная длина контекста из JSON модели: провайдеры называют поле по-разному.
+     * Потоковый разбор ответа /models: целиком JSON в строку не читаем, чтобы
+     * на устройстве с малым объёмом ОЗУ не поймать OutOfMemoryError.
      */
-    private fun contextLengthOf(item: JSONObject): Int {
-        val topProvider = item.optJSONObject("top_provider")
-        return listOf(
-            intField(item, "context_length"),
-            intField(item, "max_context_length"),
-            topProvider?.let { intField(it, "context_length") } ?: 0,
-            intField(item, "input_token_limit"),
-            intField(item, "max_input_tokens"),
-            intField(item, "max_tokens")
-        ).firstOrNull { it > 0 } ?: 0
+    private fun readModelsStream(reader: JsonReader, into: MutableList<RemoteModel>) {
+        reader.beginObject()
+        while (reader.hasNext()) {
+            if (reader.nextName() == "data" && reader.peek() == JsonToken.BEGIN_ARRAY) {
+                reader.beginArray()
+                while (reader.hasNext()) readModelObject(reader)?.let(into::add)
+                reader.endArray()
+            } else {
+                reader.skipValue()
+            }
+        }
+        reader.endObject()
     }
 
-    private fun intField(obj: JSONObject, key: String): Int {
-        val raw = obj.opt(key) ?: return 0
-        val value = when (raw) {
-            is Number -> raw.toLong()
-            is String -> raw.trim().toLongOrNull() ?: return 0
-            else -> return 0
+    /** Одна модель каталога: id и реальная длина контекста, остальные поля пропускаем. */
+    private fun readModelObject(reader: JsonReader): RemoteModel? {
+        if (reader.peek() != JsonToken.BEGIN_OBJECT) {
+            reader.skipValue()
+            return null
         }
-        return value.coerceIn(0L, Int.MAX_VALUE.toLong()).toInt()
+        reader.beginObject()
+        var id = ""
+        var context = 0
+        while (reader.hasNext()) {
+            when (reader.nextName()) {
+                "id" -> id = readScalar(reader)
+                "context_length", "max_context_length", "input_token_limit",
+                "max_input_tokens", "max_tokens" ->
+                    context = maxOf(context, readScalar(reader).toLongOrNull()
+                        ?.coerceIn(0L, Int.MAX_VALUE.toLong())?.toInt() ?: 0)
+
+                "top_provider" -> context = maxOf(context, readTopProviderContext(reader))
+                else -> reader.skipValue()
+            }
+        }
+        reader.endObject()
+        return if (id.isBlank()) null else RemoteModel(id, context)
+    }
+
+    private fun readTopProviderContext(reader: JsonReader): Int {
+        if (reader.peek() != JsonToken.BEGIN_OBJECT) {
+            reader.skipValue()
+            return 0
+        }
+        reader.beginObject()
+        var context = 0
+        while (reader.hasNext()) {
+            if (reader.nextName() == "context_length") {
+                context = readScalar(reader).toLongOrNull()
+                    ?.coerceIn(0L, Int.MAX_VALUE.toLong())?.toInt() ?: 0
+            } else {
+                reader.skipValue()
+            }
+        }
+        reader.endObject()
+        return context
+    }
+
+    /** Скалярное значение как строка: строка, число или bool; null и объекты пропускаем. */
+    private fun readScalar(reader: JsonReader): String = when (reader.peek()) {
+        JsonToken.STRING, JsonToken.NUMBER -> reader.nextString()
+        JsonToken.BOOLEAN -> reader.nextBoolean().toString()
+        else -> {
+            reader.skipValue()
+            ""
+        }
     }
 
     private fun modelsEndpoint(baseUrl: String): String {

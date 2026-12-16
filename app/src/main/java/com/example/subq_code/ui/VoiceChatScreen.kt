@@ -131,10 +131,15 @@ private fun voiceEngineErrorMessage(): String =
 private fun inputSettingsLabel(): String =
     if (Locale.getDefault().language == "ru") "Открыть настройки ввода" else "Open input settings"
 
-/** Системный экран голосового ввода; если его нет — настройки приложения, затем общие настройки. */
-private fun openVoiceInputSettings(context: Context) {
+/**
+ * Системный экран голосового ввода. Если прошивка (vivo/iQOO, EMUI, HyperOS)
+ * его скрыла, безопасно уходим на общие настройки ввода, затем в настройки
+ * приложения и общие настройки Android. false означает, что не открылось ничего.
+ */
+private fun openVoiceInputSettings(context: Context): Boolean {
     val candidates = listOf(
         Intent(Settings.ACTION_VOICE_INPUT_SETTINGS),
+        Intent(Settings.ACTION_INPUT_METHOD_SETTINGS),
         Intent(
             Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
             Uri.parse("package:${context.packageName}")
@@ -143,9 +148,10 @@ private fun openVoiceInputSettings(context: Context) {
     )
     for (intent in candidates) {
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        if (runCatching { context.startActivity(intent) }.isSuccess) return
+        if (runCatching { context.startActivity(intent) }.isSuccess) return true
     }
     Log.w(VOICE_TAG, "Не удалось открыть настройки голосового ввода")
+    return false
 }
 
 private val TICKLE_PHRASES = listOf(
@@ -383,6 +389,9 @@ class VoiceChatController(
         }
 
     private fun update(transform: (VoiceChatUi) -> VoiceChatUi) {
+        // После освобождения движка (в том числе при повороте экрана) колбэки
+        // SpeechRecognizer/TTS не должны трогать уже уничтоженное состояние Compose.
+        if (released) return
         ui = transform(ui)
         onUi(ui)
     }
@@ -570,7 +579,14 @@ fun VoiceChatScreen(
                 preview = content
             }
         },
-        onOpenInputSettings = { openVoiceInputSettings(context) },
+        onOpenInputSettings = {
+            if (!openVoiceInputSettings(context)) {
+                ui = ui.copy(
+                    error = "Не удалось открыть настройки ввода. Откройте Настройки Android → " +
+                        "Язык и ввод → Синтез и распознавание речи."
+                )
+            }
+        },
         onClose = onClose,
         onOpenVoicePicker = {
             systemVoices = controller.systemVoices()

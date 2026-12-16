@@ -1098,43 +1098,117 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
 
-        val attachments = snapshot.attachments
-        val projectName = snapshot.projectName
-        val title = trimmed.ifBlank { attachments.firstOrNull()?.name ?: "Вложение" }
-            .take(60)
-            .replace("\n", " ")
+        // Фото убираем из панели ввода и блокируем повторную отправку сразу,
+        // до сетевого запроса: разбор изображения может занять секунды.
+        beginTurn()
+        startTurn(
+            chatId = chatId,
+            now = now,
+            userText = trimmed,
+            attachments = snapshot.attachments,
+            provider = provider,
+            baseUrl = baseUrl,
+            apiKey = apiKey,
+            model = model,
+            demo = demo,
+            insertUser = true
+        )
+    }
 
+    /** Повторяет последний запрос: ответы после последнего сообщения пользователя отбрасываются. */
+    fun regenerate() {
+        val snapshot = _state.value
+        if (snapshot.isStreaming) return
+        val chatId = snapshot.activeChatId ?: return
+        val provider = snapshot.provider
+        val apiKey = settings.apiKey(provider).trim()
+        val baseUrl = settings.baseUrl(provider).trim()
+        val model = settings.selectedModel(provider).trim()
+        if (apiKey.isEmpty() || baseUrl.isBlank() || model.isBlank()) {
+            _state.update {
+                it.copy(error = "Для перегенерации нужны API-ключ, Base URL и модель (${provider.label})")
+            }
+            return
+        }
+        beginTurn()
+        startTurn(
+            chatId = chatId,
+            now = System.currentTimeMillis(),
+            userText = "",
+            attachments = emptyList(),
+            provider = provider,
+            baseUrl = baseUrl,
+            apiKey = apiKey,
+            model = model,
+            demo = false,
+            insertUser = false
+        )
+    }
+
+    /** Старт хода: чистая лента стрима, сброс вложений и защита от двойной отправки. */
+    private fun beginTurn() {
+        _state.update {
+            it.copy(
+                attachments = emptyList(),
+                isStreaming = true,
+                error = null,
+                status = "Подключение…",
+                streamingText = "",
+                streamingReasoning = "",
+                streamingTools = emptyList(),
+                agentStage = "Думаю…",
+                agentStartedAt = System.currentTimeMillis(),
+                agentElapsedMs = 0L,
+                agentActions = emptyList(),
+                approval = null
+            )
+        }
+    }
+
+    private fun startTurn(
+        chatId: Long,
+        now: Long,
+        userText: String,
+        attachments: List<Attachment>,
+        provider: ProviderProfile,
+        baseUrl: String,
+        apiKey: String,
+        model: String,
+        demo: Boolean,
+        insertUser: Boolean
+    ) {
+        val projectName = _state.value.projectName
         streamJob = viewModelScope.launch {
             if (!demo && _state.value.contextPercent >= AUTO_COMPRESS_THRESHOLD) {
                 _state.update { it.copy(status = "Контекст заполнен · автоматическое сжатие…") }
-                val compressed = compressContextInternal()
-                if (!compressed) return@launch
+                if (!compressContextInternal()) {
+                    _state.update { it.copy(isStreaming = false, status = null) }
+                    return@launch
+                }
             }
-            // Фото разбирается уже здесь: для мультимодальной модели уходит напрямую,
-            // для текстовой — через vision-модель или офлайн OCR в текст запроса.
-            val userContent = buildUserContent(trimmed, attachments, provider, baseUrl, apiKey, model)
-            db.messageDao().insertMessage(
-                MessageEntity(chatId = chatId, role = "user", content = userContent, createdAt = now)
-            )
-            if (snapshot.activeChatTitle.isBlank() || snapshot.activeChatTitle == "Новый чат") {
-                db.chatDao().updateChat(chatId, title, now)
-                _state.update { it.copy(activeChatTitle = title) }
-            }
-            _state.update {
-                it.copy(
-                    attachments = emptyList(),
-                    isStreaming = true,
-                    error = null,
-                    status = "Подключение…",
-                    streamingText = "",
-                    streamingReasoning = "",
-                    streamingTools = emptyList(),
-                    agentStage = "Думаю…",
-                    agentStartedAt = now,
-                    agentElapsedMs = 0L,
-                    agentActions = emptyList(),
-                    approval = null
+            if (insertUser) {
+                // Фото разбирается уже здесь: для мультимодальной модели уходит напрямую,
+                // для текстовой — через vision-модель или офлайн OCR в текст запроса.
+                val userContent = buildUserContent(userText, attachments, provider, baseUrl, apiKey, model)
+                db.messageDao().insertMessage(
+                    MessageEntity(chatId = chatId, role = "user", content = userContent, createdAt = now)
                 )
+                val currentTitle = _state.value.activeChatTitle
+                if (currentTitle.isBlank() || currentTitle == "Новый чат") {
+                    val title = autoTitleFor(userText, attachments)
+                    db.chatDao().updateChat(chatId, title, now)
+                    _state.update { it.copy(activeChatTitle = title) }
+                }
+            } else {
+                // Перегенерация: всё после последнего вопроса пользователя отбрасываем.
+                val history = db.messageDao().getMessages(chatId)
+                val lastUser = history.indexOfLast { it.role == "user" }
+                if (lastUser < 0) {
+                    _state.update { it.copy(isStreaming = false, status = null) }
+                    return@launch
+                }
+                val tail = history.drop(lastUser + 1)
+                if (tail.isNotEmpty()) db.messageDao().deleteMessagesByIds(tail.map { it.id })
             }
             var completed = false
             try {
@@ -1345,6 +1419,23 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         approvalDeferred?.cancel()
         approvalDeferred = null
         _state.update { it.copy(isStreaming = false, status = null, approval = null) }
+    }
+
+    /** Заголовок нового чата: первые 1–4 слова запроса без служебных тегов и markdown. */
+    private fun autoTitleFor(text: String, attachments: List<Attachment>): String {
+        val cleaned = text
+            .replace(Regex("```[\\s\\S]*?```"), " ")
+            .replace(Regex("<[^>]+>"), " ")
+            .replace(Regex("\\[[^\\]]*]"), " ")
+            .replace(Regex("[#*_>`~]"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+        if (cleaned.isBlank()) return attachments.firstOrNull()?.name ?: "Вложение"
+        val words = cleaned.split(' ').filter { it.isNotBlank() }.take(4)
+        val title = words.joinToString(" ").take(60)
+        return title.replaceFirstChar { char ->
+            if (char.isLowerCase()) char.titlecase() else char.toString()
+        }
     }
 
     private fun stageForTool(name: String): String = when {
@@ -1976,6 +2067,9 @@ def summarize(items: list[str]) -> dict[str, int]:
                 " Эти правила стиля, Java 8, шаблон заданий и блок «На защиту» применяй только внутри учебной работы и никогда в обычных ответах. " +
                 "{git_settings} " +
                 "Всегда указывай пути относительно корня проекта (или абсолютный путь для внешней папки). " +
+                "Если пользователь прислал изображение с учебной задачей или примером и просит решение " +
+                "текстом, сразу дай понятное текстовое решение и ответ, не подменяя его кодом программы, " +
+                "если пользователь не просил написать код. " +
                 "Когда просят начертить математический или геометрический чертёж, построить график функции, " +
                 "физическую схему, диаграмму или сделать визуальный интерфейс/сайт — всегда генерируй " +
                 "самодостаточный блок ```html (или ```svg) с тёмным фоном и аккуратной сеткой, чёткими " +

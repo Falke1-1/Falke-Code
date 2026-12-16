@@ -35,6 +35,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -68,8 +69,8 @@ import com.example.subq_code.ui.theme.SubQSurfaceHigh
 import com.example.subq_code.ui.theme.SubQText
 import com.example.subq_code.ui.theme.SubQYellow
 
-const val APP_VERSION = "3.8.0"
-const val APP_VERSION_LABEL = "v3.8.0 · Release"
+const val APP_VERSION = "3.8.1"
+const val APP_VERSION_LABEL = "v3.8.1 · Release"
 
 /**
  * Стеклянная панель в стиле iOS Liquid Glass: полупрозрачная подложка,
@@ -328,14 +329,25 @@ fun MarkdownLite(
                             }
                             CopyChip(text = cleanCode, label = "Копировать код", compact = true)
                         }
+                        // Очень длинные строки (минифицированный JSON/HTML) не прокручиваем
+                        // по горизонтали: бесконечная ширина раздувает LayoutNode до лимита
+                        // Constraints. Их переносим по словам обычной вёрсткой.
+                        val hasHugeLine = remember(cleanCode) {
+                            cleanCode.lineSequence().any { it.length > 400 }
+                        }
+                        val codeScroll = rememberScrollState()
                         Text(
                             text = remember(cleanCode, language) { highlightCode(cleanCode, language) },
                             fontFamily = CodeFontFamily,
                             fontSize = 12.sp,
                             color = SubQText,
+                            softWrap = hasHugeLine,
                             modifier = Modifier
                                 .padding(10.dp)
-                                .horizontalScroll(rememberScrollState())
+                                .then(
+                                    if (hasHugeLine) Modifier.fillMaxWidth()
+                                    else Modifier.horizontalScroll(codeScroll)
+                                )
                         )
                     }
                 }
@@ -348,9 +360,21 @@ fun MarkdownLite(
 
 @Composable
 private fun MarkdownProse(text: String) {
+    val lines = remember(text) { text.split('\n') }
     Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-        text.split('\n').forEach { line ->
-            val trimmed = line.trim()
+        var i = 0
+        while (i < lines.size) {
+            val trimmed = lines[i].trim()
+            // Подряд идущие строки | ... | собираем в одну таблицу, а не выводим палками.
+            if (isTableRow(trimmed)) {
+                val block = mutableListOf<String>()
+                while (i < lines.size && isTableRow(lines[i].trim())) {
+                    block += lines[i].trim()
+                    i++
+                }
+                MarkdownTable(parseTableRows(block))
+                continue
+            }
             when {
                 trimmed.isEmpty() -> Spacer(Modifier.height(4.dp))
                 trimmed.startsWith("## ") -> Text(
@@ -380,8 +404,118 @@ private fun MarkdownProse(text: String) {
                     color = SubQText
                 )
             }
+            i++
         }
     }
+}
+
+private fun isTableRow(line: String): Boolean =
+    line.startsWith("|") && line.count { it == '|' } >= 2
+
+private val TABLE_SEPARATOR = Regex(":?-+:?")
+
+/** Строки таблицы в ячейки; строка-разделитель |---|---| отбрасывается. */
+private fun parseTableRows(lines: List<String>): List<List<String>> =
+    lines.mapNotNull { line ->
+        val cells = line.trim().trim('|').split('|').map { it.trim() }
+        if (cells.all { it.isEmpty() || TABLE_SEPARATOR.matches(it) }) null else cells
+    }
+
+/** Аккуратная markdown-таблица: шапка выделена, ячейки с рамками, широкая прокручивается. */
+@Composable
+private fun MarkdownTable(rows: List<List<String>>) {
+    if (rows.isEmpty()) return
+    val columns = rows.maxOf { it.size }
+    val widths = (0 until columns).map { column ->
+        val chars = rows.maxOf { it.getOrNull(column)?.length ?: 0 }
+        (chars * 7.4f + 20f).dp.coerceIn(64.dp, 220.dp)
+    }
+    val scroll = rememberScrollState()
+    Column(
+        Modifier
+            .horizontalScroll(scroll)
+            .clip(RoundedCornerShape(10.dp))
+            .background(SubQBlack.copy(alpha = 0.4f))
+            .border(1.dp, SubQBorder, RoundedCornerShape(10.dp))
+    ) {
+        rows.forEachIndexed { rowIndex, row ->
+            val header = rowIndex == 0
+            Row(
+                Modifier.background(
+                    if (header) SubQAccent.copy(alpha = 0.14f) else Color.Transparent
+                )
+            ) {
+                for (column in 0 until columns) {
+                    Box(
+                        Modifier
+                            .width(widths[column])
+                            .drawBehind {
+                                drawLine(
+                                    SubQBorder,
+                                    Offset(size.width, 0f),
+                                    Offset(size.width, size.height),
+                                    1.dp.toPx()
+                                )
+                                drawLine(
+                                    SubQBorder,
+                                    Offset(0f, size.height),
+                                    Offset(size.width, size.height),
+                                    1.dp.toPx()
+                                )
+                            }
+                            .padding(horizontal = 8.dp, vertical = 6.dp)
+                    ) {
+                        Text(
+                            text = inlineMarkdown(row.getOrNull(column).orEmpty()),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (header) SubQAccent else SubQText,
+                            fontWeight = if (header) FontWeight.SemiBold else FontWeight.Normal
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Делит длинный markdown на куски не длиннее ~[maxLines] строк, чтобы ни один
+ * LayoutNode не упёрся в 18-битный лимит высоты Compose (262143 px). Границы по
+ * пустым строкам вне ```-блоков; незакрытый блок кода закрывается и открывается заново.
+ */
+fun splitMarkdownChunks(text: String, maxLines: Int = 36): List<String> {
+    if (text.isEmpty()) return emptyList()
+    val lines = text.split('\n')
+    if (lines.size <= maxLines) return listOf(text)
+    val chunks = mutableListOf<String>()
+    val buffer = mutableListOf<String>()
+    var fenceOpen = false
+    var reopen = false
+
+    fun emit(force: Boolean) {
+        if (buffer.isEmpty()) return
+        val body = buffer.joinToString("\n")
+        val chunk = buildString {
+            if (reopen) append("```\n")
+            append(body)
+            if (fenceOpen && force) append("\n```")
+        }
+        chunks += chunk
+        reopen = fenceOpen && force
+        buffer.clear()
+    }
+
+    lines.forEach { line ->
+        if (line.trimStart().startsWith("```")) fenceOpen = !fenceOpen
+        buffer += line
+        val count = buffer.size + if (reopen) 1 else 0
+        when {
+            !fenceOpen && line.isBlank() && count >= 8 -> emit(force = false)
+            count >= maxLines * 2 -> emit(force = fenceOpen)
+        }
+    }
+    emit(force = false)
+    return chunks.ifEmpty { listOf(text) }
 }
 
 /** Мини-Markdown: **жирный** и `код` без внешних зависимостей. */

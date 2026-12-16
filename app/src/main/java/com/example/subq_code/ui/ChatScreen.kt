@@ -32,6 +32,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -43,6 +44,7 @@ import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -93,17 +95,28 @@ fun ChatScreen(
     onDismissError: () -> Unit,
     onDismissNotice: () -> Unit,
     onApproval: (ApprovalDecision) -> Unit = {},
+    onRegenerate: () -> Unit = {},
     onPreview: (code: String, language: String) -> Unit = { _, _ -> }
 ) {
     val listState = rememberLazyListState()
-    val itemCount = state.messages.size + if (state.isStreaming) 1 else 0
 
     LaunchedEffect(state.messages.size, state.streamingText.length, state.streamingReasoning.length) {
         // Держим низ ленты только если пользователь и так у нижнего края:
         // scrollToItem вместо анимации не грузит кадры на каждом токене стрима.
-        if (itemCount > 0) {
-            val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
-            if (lastVisible >= itemCount - 2) listState.scrollToItem(itemCount - 1)
+        val info = listState.layoutInfo
+        val total = info.totalItemsCount
+        if (total > 0) {
+            val lastVisible = info.visibleItemsInfo.lastOrNull()?.index ?: 0
+            if (lastVisible >= total - 3) listState.scrollToItem(total - 1)
+        }
+    }
+
+    // Отправка сообщения всегда возвращает ленту вниз, даже если до неё прочитали историю выше.
+    LaunchedEffect(state.isStreaming) {
+        if (state.isStreaming) {
+            delay(60)
+            val last = listState.layoutInfo.totalItemsCount - 1
+            if (last >= 0) listState.scrollToItem(last)
         }
     }
 
@@ -147,38 +160,112 @@ fun ChatScreen(
 
             Column(Modifier.fillMaxSize()) {
                 Spacer(Modifier.height(companionInset))
+                val rows = remember(state.messages) { buildChatRows(state.messages) }
+                val streamChunks = remember(state.streamingText) {
+                    splitMarkdownChunks(state.streamingText)
+                }
+                val streamHasHead =
+                    state.streamingReasoning.isNotBlank() || state.streamingTools.isNotEmpty()
                 LazyColumn(
                     state = listState,
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth(),
                     contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                    // Отступы задаём сами: части одного длинного сообщения идут встык.
+                    verticalArrangement = Arrangement.spacedBy(0.dp)
                 ) {
                     if (state.messages.isEmpty() && !state.isStreaming) {
-                        item { EmptyState() }
+                        item(key = "empty") { EmptyState() }
                     }
-                    items(
-                        state.messages,
-                        key = { it.id },
-                        contentType = { it.role.name }
-                    ) { message ->
-                        when (message.role) {
-                            MessageRole.USER -> UserBubble(message)
-                            MessageRole.TOOL -> ToolMessageCard(message, onPreview)
-                            MessageRole.SUMMARY -> SummaryBubble(message)
-                            MessageRole.ASSISTANT -> AssistantBubble(message, onPreview)
+                    items(rows, key = { it.key }) { row ->
+                        Column(Modifier.padding(bottom = if (row.isTail) 12.dp else 0.dp)) {
+                            when (row) {
+                                is ChatRow.Single -> when (row.message.role) {
+                                    MessageRole.USER -> UserBubble(row.message)
+                                    MessageRole.TOOL -> ToolMessageCard(row.message, onPreview)
+                                    MessageRole.SUMMARY -> SummaryBubble(row.message)
+                                    MessageRole.ASSISTANT -> AssistantBubble(row.message, onPreview)
+                                }
+
+                                is ChatRow.AssistantPart -> AssistantBubble(
+                                    message = row.message,
+                                    onPreview = onPreview,
+                                    text = row.text,
+                                    first = row.first,
+                                    last = row.last
+                                )
+                            }
                         }
                     }
                     if (state.isStreaming) {
-                        item { StreamingBubble(state, onPreview) }
+                        if (streamHasHead) {
+                            item(key = "stream_head") {
+                                Column(
+                                    Modifier.padding(
+                                        bottom = if (streamChunks.isEmpty()) 12.dp else 0.dp
+                                    )
+                                ) {
+                                    StreamingHead(state)
+                                }
+                            }
+                        }
+                        itemsIndexed(
+                            streamChunks,
+                            key = { index, _ -> "stream#$index" }
+                        ) { index, chunk ->
+                            Column(
+                                Modifier.padding(
+                                    bottom = if (index == streamChunks.lastIndex) 12.dp else 0.dp
+                                )
+                            ) {
+                                StreamingTextChunk(
+                                    text = chunk,
+                                    first = index == 0 && !streamHasHead,
+                                    last = index == streamChunks.lastIndex,
+                                    onPreview = onPreview
+                                )
+                            }
+                        }
+                        if (!streamHasHead && streamChunks.isEmpty()) {
+                            item(key = "stream_dots") {
+                                Column(Modifier.padding(bottom = 12.dp)) { StreamingDotsCard() }
+                            }
+                        }
                     }
                     if (state.isStreaming || state.agentActions.isNotEmpty()) {
-                        item(key = "agent_telemetry") { AgentTelemetryCard(state) }
+                        item(key = "agent_telemetry") {
+                            Column(Modifier.padding(bottom = 12.dp)) { AgentTelemetryCard(state) }
+                        }
                     }
                     state.approval?.let { approval ->
                         item(key = "approval_${approval.id}") {
-                            ApprovalCard(approval, onApproval)
+                            Column(Modifier.padding(bottom = 12.dp)) {
+                                ApprovalCard(approval, onApproval)
+                            }
+                        }
+                    }
+                    if (!state.isStreaming && state.messages.lastOrNull()?.role == MessageRole.ASSISTANT) {
+                        item(key = "regenerate") {
+                            Row(
+                                Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.End
+                            ) {
+                                TextButton(onClick = onRegenerate) {
+                                    Icon(
+                                        Icons.Default.Refresh,
+                                        contentDescription = null,
+                                        tint = SubQAccent,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(
+                                        "Перегенерировать",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = SubQAccent
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -228,6 +315,63 @@ fun ChatUiState.bugMood(): BugMood {
     if (fences % 2 == 1) return BugMood.CODING
     if (streamingText.isBlank()) return BugMood.THINKING
     return BugMood.IDLE
+}
+
+/** Текст пользователя без служебного блока разбора изображения и офлайн-OCR. */
+private fun visibleUserText(text: String): String {
+    val marker = text.indexOf("[Разбор изображения")
+    val base = if (marker >= 0) text.substring(0, marker) else text
+    return base.lines()
+        .filterNot { it.trimStart().startsWith("Офлайн OCR") }
+        .joinToString("\n")
+        .trim()
+}
+
+/**
+ * Одна строка ленты: обычное сообщение или фрагмент длинного ответа ассистента.
+ * Длинный ответ режется на части, чтобы высота одного LayoutNode не превысила
+ * 18-битный лимит Constraints Jetpack Compose.
+ */
+private sealed interface ChatRow {
+    val key: String
+    val isTail: Boolean
+
+    data class Single(val message: UiMessage) : ChatRow {
+        override val key: String get() = "m${message.id}"
+        override val isTail: Boolean get() = true
+    }
+
+    data class AssistantPart(
+        val message: UiMessage,
+        val text: String,
+        val index: Int,
+        val count: Int
+    ) : ChatRow {
+        override val key: String get() = "m${message.id}#$index"
+        override val isTail: Boolean get() = index == count - 1
+        val first: Boolean get() = index == 0
+        val last: Boolean get() = index == count - 1
+    }
+}
+
+private fun buildChatRows(messages: List<UiMessage>): List<ChatRow> = buildList {
+    messages.forEach { message ->
+        if (message.role == MessageRole.ASSISTANT) {
+            val chunks = splitMarkdownChunks(message.content)
+            chunks.forEachIndexed { index, chunk ->
+                add(
+                    ChatRow.AssistantPart(
+                        message = message,
+                        text = chunk,
+                        index = index,
+                        count = chunks.size
+                    )
+                )
+            }
+        } else {
+            add(ChatRow.Single(message))
+        }
+    }
 }
 
 @Composable
@@ -292,7 +436,7 @@ private fun EmptyState() {
 @Composable
 private fun UserBubble(message: UiMessage) {
     val parsed = remember(message.content) { runCatching { JSONArray(message.content) }.getOrNull() }
-    val text = if (parsed != null) {
+    val rawText = if (parsed != null) {
         buildString {
             for (i in 0 until parsed.length()) {
                 val part = parsed.optJSONObject(i) ?: continue
@@ -302,6 +446,9 @@ private fun UserBubble(message: UiMessage) {
     } else {
         message.content
     }
+    // Служебный разбор фото уходит модели в контексте, но в пузыре показываем
+    // только чистый текст пользователя и пометку о прикреплённом изображении.
+    val text = remember(rawText) { visibleUserText(rawText) }
     val images = if (parsed != null) {
         (0 until parsed.length()).count { parsed.optJSONObject(it)?.optString("type") == "image_url" }
     } else {
@@ -336,31 +483,40 @@ private fun UserBubble(message: UiMessage) {
 @Composable
 private fun AssistantBubble(
     message: UiMessage,
-    onPreview: (code: String, language: String) -> Unit
+    onPreview: (code: String, language: String) -> Unit,
+    text: String = message.content,
+    first: Boolean = true,
+    last: Boolean = true
 ) {
     var reasoningOpen by remember { mutableStateOf(false) }
     // Лёгкая матовая карточка вместо стекла с blur: лента скроллится в 60 FPS на Helio G99.
     Surface(
         color = SubQSurface.copy(alpha = 0.78f),
-        shape = RoundedCornerShape(22.dp),
-        border = BorderStroke(1.dp, SubQBorder),
+        shape = RoundedCornerShape(
+            topStart = if (first) 22.dp else 2.dp,
+            topEnd = if (first) 22.dp else 2.dp,
+            bottomStart = if (last) 22.dp else 2.dp,
+            bottomEnd = if (last) 22.dp else 2.dp
+        ),
+        border = if (first || last) BorderStroke(1.dp, SubQBorder) else null,
         modifier = Modifier.fillMaxWidth()
     ) {
-        Column(Modifier.padding(14.dp)) {
-            SelectionContainer {
-                Column {
-                    if (message.reasoning.isNotBlank()) {
-                        ReasoningBlock(
-                            text = message.reasoning,
-                            expanded = reasoningOpen,
-                            onToggle = { reasoningOpen = !reasoningOpen }
-                        )
-                        Spacer(Modifier.height(10.dp))
-                    }
-                    MarkdownLite(message.content, onPreview = onPreview)
-                }
+        Column(
+            Modifier.padding(
+                horizontal = 14.dp,
+                vertical = if (first) 14.dp else 6.dp
+            )
+        ) {
+            if (first && message.reasoning.isNotBlank()) {
+                ReasoningBlock(
+                    text = message.reasoning,
+                    expanded = reasoningOpen,
+                    onToggle = { reasoningOpen = !reasoningOpen }
+                )
+                Spacer(Modifier.height(10.dp))
             }
-            if (message.content.isNotBlank()) {
+            SelectionContainer { MarkdownLite(text, onPreview = onPreview) }
+            if (last && message.content.isNotBlank()) {
                 Spacer(Modifier.height(10.dp))
                 CopyChip(
                     text = message.content,
@@ -566,11 +722,13 @@ private fun ToolCardView(
 }
 
 @Composable
-private fun StreamingBubble(
-    state: ChatUiState,
-    onPreview: (code: String, language: String) -> Unit
-) {
-    GlassCard(borderColor = SubQAccentDim) {
+private fun StreamingHead(state: ChatUiState) {
+    Surface(
+        color = SubQSurface.copy(alpha = 0.78f),
+        shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp, bottomStart = 2.dp, bottomEnd = 2.dp),
+        border = BorderStroke(1.dp, SubQAccentDim),
+        modifier = Modifier.fillMaxWidth()
+    ) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             if (state.streamingReasoning.isNotBlank()) {
                 Surface(
@@ -604,12 +762,48 @@ private fun StreamingBubble(
                     running = true
                 )
             }
-            if (state.streamingText.isNotBlank()) {
-                SelectionContainer { MarkdownLite(state.streamingText, onPreview = onPreview) }
-            } else if (state.streamingReasoning.isBlank() && state.streamingTools.isEmpty()) {
-                StreamingDots()
-            }
         }
+    }
+}
+
+@Composable
+private fun StreamingTextChunk(
+    text: String,
+    first: Boolean,
+    last: Boolean,
+    onPreview: (code: String, language: String) -> Unit
+) {
+    Surface(
+        color = SubQSurface.copy(alpha = 0.78f),
+        shape = RoundedCornerShape(
+            topStart = if (first) 22.dp else 2.dp,
+            topEnd = if (first) 22.dp else 2.dp,
+            bottomStart = if (last) 22.dp else 2.dp,
+            bottomEnd = if (last) 22.dp else 2.dp
+        ),
+        border = if (first || last) BorderStroke(1.dp, SubQAccentDim) else null,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            Modifier.padding(
+                horizontal = 14.dp,
+                vertical = if (first) 14.dp else 6.dp
+            )
+        ) {
+            SelectionContainer { MarkdownLite(text, onPreview = onPreview) }
+        }
+    }
+}
+
+@Composable
+private fun StreamingDotsCard() {
+    Surface(
+        color = SubQSurface.copy(alpha = 0.78f),
+        shape = RoundedCornerShape(22.dp),
+        border = BorderStroke(1.dp, SubQAccentDim),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Box(Modifier.padding(14.dp)) { StreamingDots() }
     }
 }
 

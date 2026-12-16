@@ -1,5 +1,6 @@
 package com.example.subq_code.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import android.content.Context
@@ -50,6 +51,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -137,7 +139,8 @@ fun SubQApp(viewModel: ChatViewModel = viewModel()) {
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     var showSettings by remember { mutableStateOf(false) }
     var showFiles by remember { mutableStateOf(false) }
-    var showVoiceChat by remember { mutableStateOf(false) }
+    // Голосовой чат переживает поворот экрана: иначе Activity пересоздаётся и режим теряется.
+    var showVoiceChat by rememberSaveable { mutableStateOf(false) }
     var showAttachMenu by remember { mutableStateOf(false) }
     var showModelPicker by remember { mutableStateOf(false) }
     var input by remember { mutableStateOf("") }
@@ -156,6 +159,10 @@ fun SubQApp(viewModel: ChatViewModel = viewModel()) {
     LaunchedEffect(showVoiceChat) {
         viewModel.setVoiceMode(showVoiceChat)
     }
+
+    // Системный «Назад» в голосовом чате закрывает только голосовой режим
+    // и возвращает в обычный чат, а не убивает приложение.
+    BackHandler(enabled = showVoiceChat) { showVoiceChat = false }
 
     val imagePicker = rememberLauncherForActivityResult(
         ActivityResultContracts.GetMultipleContents()
@@ -254,6 +261,7 @@ fun SubQApp(viewModel: ChatViewModel = viewModel()) {
                 onDismissError = { viewModel.dismissError() },
                 onDismissNotice = { viewModel.dismissNotice() },
                 onApproval = { viewModel.respondApproval(it) },
+                onRegenerate = { viewModel.regenerate() },
                 onPreview = { code, language -> preview = PreviewContent(code, language) }
             )
         }
