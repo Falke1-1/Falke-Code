@@ -174,7 +174,8 @@ object EdgeTts {
  */
 class VoiceSpeaker(
     context: Context,
-    private val openAiSpeech: (suspend (String, VoiceProfile) -> ByteArray?)? = null
+    private val openAiSpeech: (suspend (String, VoiceProfile) -> ByteArray?)? = null,
+    onReady: (() -> Unit)? = null
 ) {
     private val appContext = context.applicationContext
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -196,6 +197,9 @@ class VoiceSpeaker(
 
     val isSpeaking: Boolean get() = speakJob?.isActive == true
 
+    /** Системный TTS инициализирован: после поворота экрана это сигнал продолжить чтение. */
+    val isTtsReady: Boolean get() = systemTtsReady
+
     /** Русские системные голоса Google: имя из tts.voices и признак женского тембра. */
     fun russianSystemVoices(): List<Pair<String, Boolean>> = runCatching {
         systemTts?.voices.orEmpty()
@@ -210,6 +214,7 @@ class VoiceSpeaker(
             TextToSpeech(appContext) { status ->
                 if (status == TextToSpeech.SUCCESS) {
                     systemTtsReady = true
+                    onReady?.invoke()
                 } else {
                     systemTtsFailed = true
                     Log.w("SubQVoice", "Системный TTS недоступен: status=$status")

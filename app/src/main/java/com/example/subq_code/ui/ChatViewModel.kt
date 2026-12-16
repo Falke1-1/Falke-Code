@@ -195,6 +195,9 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     private val _voiceReplies = MutableSharedFlow<String>(extraBufferCapacity = 8)
     val voiceReplies: SharedFlow<String> = _voiceReplies.asSharedFlow()
 
+    /** Текущая озвучка голосового чата: переживает поворот экрана вместе с ViewModel. */
+    val voicePlayback = VoicePlaybackState()
+
     private val activeChatId = MutableStateFlow<Long?>(null)
     private var streamJob: Job? = null
     private var lastSentText = ""

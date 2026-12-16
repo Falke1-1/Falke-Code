@@ -1,6 +1,7 @@
 package com.example.subq_code.ui
 
 import android.Manifest
+import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -204,11 +205,118 @@ data class VoiceChatUi(
 )
 
 /**
+ * Состояние озвучки ответа ассистента. Лежит в ChatViewModel, поэтому переживает
+ * пересоздание Activity при повороте экрана: новый TextToSpeech после инициализации
+ * продолжает чтение с [currentChunkIndex], а не начинает реплику заново.
+ */
+class VoicePlaybackState {
+    var isSpeaking: Boolean = false
+        private set
+    var currentSpokenText: String = ""
+        private set
+    var chunks: List<String> = emptyList()
+        private set
+    var currentChunkIndex: Int = 0
+        private set
+
+    val hasUnreadChunks: Boolean
+        get() = isSpeaking && currentChunkIndex < chunks.size
+
+    fun currentChunk(): String = chunks.getOrElse(currentChunkIndex) { "" }
+
+    /** Новая реплика: режем текст на чанки и начинаем с первого. */
+    fun begin(text: String) {
+        currentSpokenText = text
+        chunks = splitSpeechChunks(stripCodeBlocksForSpeech(text))
+        currentChunkIndex = 0
+        isSpeaking = chunks.isNotEmpty()
+    }
+
+    /** Текущий чанк дочитан; false означает, что реплика закончилась. */
+    fun advance(): Boolean {
+        if (currentChunkIndex + 1 >= chunks.size) {
+            reset()
+            return false
+        }
+        currentChunkIndex++
+        return true
+    }
+
+    fun reset() {
+        isSpeaking = false
+        currentSpokenText = ""
+        chunks = emptyList()
+        currentChunkIndex = 0
+    }
+}
+
+private fun stripCodeBlocksForSpeech(text: String): String {
+    var s = text.replace(Regex("```[\\s\\S]*?```"), " Код уже в чате ")
+        .replace(Regex("~~~[\\s\\S]*?~~~"), " Код уже в чате ")
+    // Незакрытый блок кода: дальше идёт код, вслух его не читаем.
+    val stray = s.indexOf("```")
+    if (stray >= 0) s = s.take(stray)
+    return s
+}
+
+private fun splitSentences(text: String): List<String> {
+    val sentences = mutableListOf<String>()
+    val buffer = StringBuilder()
+    for ((index, ch) in text.withIndex()) {
+        buffer.append(ch)
+        val next = text.getOrNull(index + 1)
+        val boundary = when (ch) {
+            '\n' -> true
+            '.', '!', '?', '…', ';', ':' -> next == null || next.isWhitespace()
+            else -> false
+        }
+        if (boundary) {
+            sentences += buffer.toString()
+            buffer.clear()
+        }
+    }
+    if (buffer.isNotEmpty()) sentences += buffer.toString()
+    return sentences
+}
+
+/**
+ * Разбивает ответ на чанки для поштучной озвучки: границы по предложениям,
+ * чанк не длиннее [chunkChars], вслух не более [maxChars] суммарно (как раньше).
+ */
+internal fun splitSpeechChunks(
+    text: String,
+    chunkChars: Int = 200,
+    maxChars: Int = 600
+): List<String> {
+    val limited = StringBuilder()
+    for (sentence in splitSentences(text)) {
+        if (limited.length >= maxChars) break
+        val room = maxChars - limited.length
+        limited.append(sentence.trim().take(room)).append(' ')
+    }
+
+    val chunks = mutableListOf<String>()
+    val buffer = StringBuilder()
+    for (word in limited.toString().trim().split(' ')) {
+        if (word.isEmpty()) continue
+        if (buffer.isNotEmpty() && buffer.length + 1 + word.length > chunkChars) {
+            chunks += buffer.toString()
+            buffer.clear()
+        }
+        if (buffer.isNotEmpty()) buffer.append(' ')
+        buffer.append(word)
+    }
+    if (buffer.isNotEmpty()) chunks += buffer.toString()
+    return chunks
+}
+
+/**
  * Непрерывный разговорный цикл: слушаю → отправляю реплику → озвучиваю ответ → снова слушаю.
  * Ресурсы (SpeechRecognizer, MediaPlayer, TextToSpeech, AudioFocus) живут до release().
  */
 class VoiceChatController(
     context: Context,
+    private val playback: VoicePlaybackState,
     openAiSpeech: (suspend (String, VoiceProfile) -> ByteArray?)?,
     private val onUi: (VoiceChatUi) -> Unit,
     private val onUserUtterance: (String) -> Unit,
@@ -216,7 +324,9 @@ class VoiceChatController(
     private val onExit: () -> Unit
 ) {
     private val appContext = context.applicationContext
-    private val speaker = VoiceSpeaker(appContext, openAiSpeech)
+    private val speaker = VoiceSpeaker(appContext, openAiSpeech, onReady = { onSpeechEngineReady() })
+    /** Чтение прервано поворотом экрана и ждёт инициализации нового TextToSpeech. */
+    private var resumePending = false
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var recognizer: SpeechRecognizer? = null
     private var voice: VoiceProfile = VoiceCatalog.freeVoices.first()
@@ -231,14 +341,66 @@ class VoiceChatController(
         voice = initialVoice
         if (!SpeechRecognizer.isRecognitionAvailable(appContext)) {
             update { it.copy(error = "На телефоне нет сервиса распознавания речи") }
+        } else {
+            recognizer = runCatching { SpeechRecognizer.createSpeechRecognizer(appContext) }.getOrNull()
+            if (recognizer == null) update { it.copy(error = "Не удалось создать SpeechRecognizer") }
+        }
+        // После поворота экрана реплика ассистента была прервана: продолжаем её,
+        // а не начинаем слушать заново.
+        if (playback.hasUnreadChunks) {
+            update {
+                it.copy(phase = VoicePhase.SPEAKING, reply = playback.currentSpokenText.take(1200))
+            }
+            if (speaker.isTtsReady) {
+                speakCurrentChunk()
+            } else {
+                awaitSpeechEngine()
+            }
+        } else {
+            startListening()
+        }
+    }
+
+    /** Ждём инициализации нового TextToSpeech; страховка от вечного «Говорю…». */
+    private fun awaitSpeechEngine() {
+        resumePending = true
+        scope.launch {
+            delay(4000)
+            if (!released && resumePending) {
+                Log.w(VOICE_TAG, "TTS не инициализировался за 4 с, возвращаюсь к прослушиванию")
+                resumePending = false
+                playback.reset()
+                startListening()
+            }
+        }
+    }
+
+    private fun onSpeechEngineReady() {
+        if (released || !resumePending) return
+        resumePending = false
+        speakCurrentChunk()
+    }
+
+    /** Озвучивает текущий чанк; после последнего чанка возвращает штатный цикл. */
+    private fun speakCurrentChunk() {
+        if (released) return
+        val chunk = playback.currentChunk()
+        if (chunk.isBlank()) {
+            playback.reset()
+            startListening()
             return
         }
-        recognizer = runCatching { SpeechRecognizer.createSpeechRecognizer(appContext) }.getOrNull()
-        if (recognizer == null) {
-            update { it.copy(error = "Не удалось создать SpeechRecognizer") }
-            return
+        update {
+            it.copy(phase = VoicePhase.SPEAKING, reply = playback.currentSpokenText.take(1200))
         }
-        startListening()
+        speaker.speak(chunk, voice) {
+            if (!released) scope.launch { onChunkFinished() }
+        }
+    }
+
+    private fun onChunkFinished() {
+        if (released) return
+        if (playback.advance()) speakCurrentChunk() else startListening()
     }
 
     /** Русские системные голоса Google для шторки выбора движка. */
@@ -248,6 +410,7 @@ class VoiceChatController(
         voice = newVoice
         if (!preview || released) return
         if (ui.phase == VoicePhase.THINKING) return
+        playback.reset()
         speaker.stop()
         recognizer?.cancel()
         listening = false
@@ -258,7 +421,7 @@ class VoiceChatController(
         }
     }
 
-    /** Финальный ответ ассистента из ViewModel: озвучиваем и снова слушаем. */
+    /** Финальный ответ ассистента из ViewModel: озвучиваем по чанкам и снова слушаем. */
     fun onAssistantReply(reply: String) {
         if (released) return
         val clean = reply.trim()
@@ -266,10 +429,8 @@ class VoiceChatController(
             startListening()
             return
         }
-        update { it.copy(phase = VoicePhase.SPEAKING, reply = clean.take(1200)) }
-        speaker.speak(clean, voice) {
-            if (!released) startListening()
-        }
+        playback.begin(clean)
+        speakCurrentChunk()
     }
 
     /** Кнопка микрофона: слушать / остановить / перебить / отменить ожидание. */
@@ -277,6 +438,7 @@ class VoiceChatController(
         if (released) return
         when (ui.phase) {
             VoicePhase.SPEAKING -> {
+                playback.reset()
                 speaker.stop()
                 startListening()
             }
@@ -293,13 +455,15 @@ class VoiceChatController(
     fun bargeIn() {
         if (released) return
         if (ui.phase != VoicePhase.SPEAKING) return
+        playback.reset()
         speaker.stop()
         startListening()
     }
 
-    /** Пауза цикла на время полноэкранного просмотра артефакта. */
-    fun pause() {
+    /** Пауза цикла на время полноэкранного просмотра артефакта или ухода в фон. */
+    fun pause(preservePlayback: Boolean = false) {
         if (released) return
+        if (!preservePlayback) playback.reset()
         speaker.stop()
         recognizer?.cancel()
         listening = false
@@ -321,6 +485,7 @@ class VoiceChatController(
         val phrase = TICKLE_PHRASES.random()
         tickleBlockedUntil = now + 4000
         Log.d(VOICE_TAG, "Щекотка: «$phrase» голосом ${voice.name}")
+        playback.reset()
         recognizer?.cancel()
         listening = false
         update { it.copy(phase = VoicePhase.SPEAKING, reply = phrase) }
@@ -348,13 +513,16 @@ class VoiceChatController(
         update { it.copy(phase = VoicePhase.IDLE, partial = "", rms = 0f) }
     }
 
-    fun release() {
+    fun release(preservePlayback: Boolean = false) {
         if (released) return
         released = true
         runCatching { recognizer?.cancel() }
         runCatching { recognizer?.destroy() }
         recognizer = null
         speaker.release()
+        // При повороте экрана состояние озвучки остаётся в ViewModel:
+        // новый TextToSpeech продолжит чтение с текущего чанка.
+        if (!preservePlayback) playback.reset()
         scope.cancel()
     }
 
@@ -363,6 +531,7 @@ class VoiceChatController(
         if (released) return
         listening = false
         runCatching { recognizer?.cancel() }
+        playback.reset()
         speaker.stop()
         update { it.copy(phase = VoicePhase.IDLE, partial = "", rms = 0f) }
         release()
@@ -498,6 +667,7 @@ class VoiceChatController(
 @Composable
 fun VoiceChatScreen(
     state: ChatUiState,
+    playback: VoicePlaybackState,
     replies: Flow<String>,
     onClose: () -> Unit,
     onSelectVoice: (VoiceProfile) -> Unit,
@@ -519,6 +689,7 @@ fun VoiceChatScreen(
     val controller = remember {
         VoiceChatController(
             context = context,
+            playback = playback,
             openAiSpeech = { text, profile -> onSynthesize(text, profile) },
             onUi = { ui = it },
             onUserUtterance = { onUserUtterance(it) },
@@ -535,12 +706,24 @@ fun VoiceChatScreen(
         else ui = ui.copy(error = "Без микрофона голосовой чат недоступен")
     }
 
+    // Поворот экрана: Activity пересоздаётся, но озвучка не должна пропадать.
+    // Движок TTS освобождаем, а состояние чтения (isSpeaking, текст, индекс чанка)
+    // остаётся в ViewModel и подхватывается новым TextToSpeech.
     DisposableEffect(Unit) {
-        onDispose { controller.release() }
+        onDispose {
+            controller.release(
+                preservePlayback = (context as? Activity)?.isChangingConfigurations == true
+            )
+        }
     }
 
     // Сворачивание приложения: отпускаем микрофон, озвучку и AudioFocus, чтобы не жечь батарею в фоне.
-    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { controller.pause() }
+    // При повороте экрана это не сворачивание: состояние озвучки сохраняем.
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
+        controller.pause(
+            preservePlayback = (context as? Activity)?.isChangingConfigurations == true
+        )
+    }
 
     LaunchedEffect(Unit) {
         if (hasMic) {

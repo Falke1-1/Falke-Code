@@ -310,6 +310,7 @@ fun SubQApp(viewModel: ChatViewModel = viewModel()) {
     if (showVoiceChat) {
         VoiceChatScreen(
             state = state,
+            playback = viewModel.voicePlayback,
             replies = viewModel.voiceReplies,
             onClose = { showVoiceChat = false },
             onSelectVoice = { viewModel.selectVoice(it) },
