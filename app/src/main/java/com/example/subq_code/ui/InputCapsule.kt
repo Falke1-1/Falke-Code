@@ -233,6 +233,7 @@ fun InputCapsule(
     onSend: () -> Unit,
     onStop: () -> Unit
 ) {
+    val s = LocalAppStrings.current
     var isFocused by remember { mutableStateOf(false) }
     var showContextUsage by remember { mutableStateOf(false) }
     var contextPopupMounted by remember { mutableStateOf(false) }
@@ -250,7 +251,7 @@ fun InputCapsule(
     }
     val tokensLabel = formatTokenShort(contextTokens)
     val hasLimit = contextLimit > 0
-    val limitLabel = if (hasLimit) formatTokenShort(contextLimit) else "авто"
+    val limitLabel = if (hasLimit) formatTokenShort(contextLimit) else s.t("авто", "auto")
     Surface(color = Color.Transparent) {
         Column(
             Modifier
@@ -273,7 +274,7 @@ fun InputCapsule(
                         Spacer(Modifier.width(6.dp))
                     }
                     Text(
-                        text = status ?: "Генерация…",
+                        text = status ?: s.t("Генерация…", "Generating…"),
                         style = MaterialTheme.typography.labelSmall,
                         color = SubQAccent
                     )
@@ -297,9 +298,12 @@ fun InputCapsule(
                         Spacer(Modifier.width(8.dp))
                         Text(
                             text = if (hasLimit) {
-                                "Контекст ${formatContextPercent(contextPercent)} · $tokensLabel / $limitLabel"
+                                s.t(
+                                    "Контекст ${formatContextPercent(contextPercent)} · $tokensLabel / $limitLabel",
+                                    "Context ${formatContextPercent(contextPercent)} · $tokensLabel / $limitLabel"
+                                )
                             } else {
-                                "Контекст · $tokensLabel / $limitLabel"
+                                s.t("Контекст · $tokensLabel / $limitLabel", "Context · $tokensLabel / $limitLabel")
                             },
                             style = MaterialTheme.typography.labelSmall,
                             color = when {
@@ -369,7 +373,7 @@ fun InputCapsule(
                                 ) {
                                     Icon(
                                         Icons.Default.Close,
-                                        contentDescription = "Удалить",
+                                        contentDescription = s.t("Удалить", "Remove"),
                                         tint = SubQMuted,
                                         modifier = Modifier.size(14.dp)
                                     )
@@ -460,14 +464,14 @@ fun InputCapsule(
                                     .clip(CircleShape)
                                     .border(1.dp, SubQBorder, CircleShape)
                                     .clickable(
-                                        onClickLabel = "Прикрепить файл",
+                                        onClickLabel = s.t("Прикрепить файл", "Attach file"),
                                         onClick = onAttach
                                     ),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
                                     Icons.Default.Add,
-                                    contentDescription = "Прикрепить файл",
+                                    contentDescription = s.t("Прикрепить файл", "Attach file"),
                                     tint = SubQAccent,
                                     modifier = Modifier.size(24.dp)
                                 )
@@ -489,7 +493,7 @@ fun InputCapsule(
                                     Box {
                                         if (text.isEmpty()) {
                                             Text(
-                                                "Спросите SubQ Code…",
+                                                s.t("Спросите SubQ Code…", "Ask SubQ Code…"),
                                                 color = SubQMuted,
                                                 fontSize = 12.sp,
                                                 maxLines = 1,
@@ -518,7 +522,10 @@ fun InputCapsule(
                                             .background(SubQError, RoundedCornerShape(3.dp))
                                     )
                                 } else {
-                                    Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Отправить")
+                                    Icon(
+                                        Icons.AutoMirrored.Filled.Send,
+                                        contentDescription = s.t("Отправить", "Send")
+                                    )
                                 }
                             }
                         }

@@ -152,6 +152,20 @@ class SettingsStore(context: Context) {
             plain.edit().putString("active_project", value).apply()
         }
 
+    /** Язык интерфейса: "ru", "en" или "" (ещё не выбран — определяется автоматически). */
+    var appLanguage: String
+        get() = plain.getString("app_language", "").orEmpty()
+        set(value) {
+            plain.edit().putString("app_language", value).apply()
+        }
+
+    /** Пользователь выбрал язык вручную: автоопределение больше не перезаписывает выбор. */
+    var languageChosen: Boolean
+        get() = plain.getBoolean("language_chosen", false)
+        set(value) {
+            plain.edit().putBoolean("language_chosen", value).apply()
+        }
+
     /** Режим разрешений агента: "ask" (Спрашивать) или "full" (Полный доступ). */
     var permissionMode: String
         get() = plain.getString("permission_mode", "ask") ?: "ask"

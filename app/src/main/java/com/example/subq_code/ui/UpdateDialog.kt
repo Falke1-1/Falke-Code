@@ -53,6 +53,7 @@ fun UpdateDialog(
     onOpenLink: (String) -> Unit,
     onDismiss: () -> Unit
 ) {
+    val s = LocalAppStrings.current
     Dialog(onDismissRequest = onDismiss) {
         Surface(
             color = SubQGlassDense,
@@ -63,16 +64,26 @@ fun UpdateDialog(
             Column(Modifier.padding(20.dp)) {
                 when (state) {
                     is UpdateDialogState.Available -> {
-                        DialogHeading("Вышло обновление v${state.update.version}!")
+                        DialogHeading(
+                            s.t(
+                                "Вышло обновление v${state.update.version}!",
+                                "Update v${state.update.version} is available!"
+                            )
+                        )
                         Spacer(Modifier.height(4.dp))
                         Text(
-                            "У вас v$currentVersion · на GitHub ${state.update.tagName}",
+                            s.t(
+                                "У вас v$currentVersion · на GitHub ${state.update.tagName}",
+                                "You have v$currentVersion · GitHub has ${state.update.tagName}"
+                            ),
                             style = MaterialTheme.typography.bodySmall,
                             color = SubQMuted
                         )
                         Spacer(Modifier.height(14.dp))
                         Text(
-                            state.update.notes.ifBlank { "Список изменений не указан." },
+                            state.update.notes.ifBlank {
+                                s.t("Список изменений не указан.", "No changelog was provided.")
+                            },
                             style = MaterialTheme.typography.bodyMedium,
                             color = SubQText,
                             modifier = Modifier
@@ -90,7 +101,7 @@ fun UpdateDialog(
                             ),
                             shape = RoundedCornerShape(12.dp)
                         ) {
-                            Text("Скачать обновление")
+                            Text(s.t("Скачать обновление", "Download update"))
                         }
                         Spacer(Modifier.height(8.dp))
                         OutlinedButton(
@@ -98,15 +109,18 @@ fun UpdateDialog(
                             modifier = Modifier.fillMaxWidth(),
                             shape = RoundedCornerShape(12.dp)
                         ) {
-                            Text("Позже", color = SubQText)
+                            Text(s.t("Позже", "Later"), color = SubQText)
                         }
                     }
 
                     UpdateDialogState.UpToDate -> {
-                        DialogHeading("Обновлений нет")
+                        DialogHeading(s.t("Обновлений нет", "You're up to date"))
                         Spacer(Modifier.height(8.dp))
                         Text(
-                            "Установлена последняя версия v$currentVersion.",
+                            s.t(
+                                "Установлена последняя версия v$currentVersion.",
+                                "The latest version v$currentVersion is installed."
+                            ),
                             style = MaterialTheme.typography.bodyMedium,
                             color = SubQText
                         )
@@ -120,15 +134,21 @@ fun UpdateDialog(
                             ),
                             shape = RoundedCornerShape(12.dp)
                         ) {
-                            Text("Отлично")
+                            Text(s.t("Отлично", "Great"))
                         }
                     }
 
                     is UpdateDialogState.Failed -> {
-                        DialogHeading("Не удалось проверить обновления", error = true)
+                        DialogHeading(
+                            s.t("Не удалось проверить обновления", "Could not check for updates"),
+                            error = true
+                        )
                         Spacer(Modifier.height(8.dp))
                         Text(
-                            "${state.reason}\n\nПроверьте подключение к интернету и попробуйте ещё раз.",
+                            s.t(
+                                "${state.reason}\n\nПроверьте подключение к интернету и попробуйте ещё раз.",
+                                "${state.reason}\n\nCheck your internet connection and try again."
+                            ),
                             style = MaterialTheme.typography.bodyMedium,
                             color = SubQText
                         )
@@ -142,7 +162,7 @@ fun UpdateDialog(
                             ),
                             shape = RoundedCornerShape(12.dp)
                         ) {
-                            Text("Закрыть")
+                            Text(s.t("Закрыть", "Close"))
                         }
                     }
                 }

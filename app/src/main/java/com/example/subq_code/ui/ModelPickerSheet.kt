@@ -113,6 +113,7 @@ fun ModelPickerSheet(
         }
     }
 
+    val s = LocalAppStrings.current
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
@@ -139,9 +140,12 @@ fun ModelPickerSheet(
                 SubQLogo(size = 22.dp)
                 Spacer(Modifier.width(10.dp))
                 Column(Modifier.weight(1f)) {
-                    Text("Выбор модели", style = MaterialTheme.typography.titleLarge)
                     Text(
-                        "${state.provider.label} · ${state.modelId.ifBlank { "не выбрана" }}",
+                        s.t("Выбор модели", "Choose model"),
+                        style = MaterialTheme.typography.titleLarge
+                    )
+                    Text(
+                        "${state.provider.label} · ${state.modelId.ifBlank { s.t("не выбрана", "none selected") }}",
                         style = MaterialTheme.typography.labelSmall,
                         color = SubQMuted,
                         maxLines = 1,
@@ -152,7 +156,7 @@ fun ModelPickerSheet(
             }
             Spacer(Modifier.height(12.dp))
             Text(
-                "Быстрое переключение между провайдерами",
+                s.t("Быстрое переключение между провайдерами", "Quick switching between providers"),
                 style = MaterialTheme.typography.labelSmall,
                 color = SubQMuted
             )
@@ -201,7 +205,7 @@ fun ModelPickerSheet(
                 leadingIcon = {
                     Icon(Icons.Default.Search, contentDescription = null, tint = SubQMuted)
                 },
-                placeholder = { Text("Поиск по модели, ID или провайдеру") },
+                placeholder = { Text(s.t("Поиск по модели, ID или провайдеру", "Search by model, ID or provider")) },
                 shape = RoundedCornerShape(16.dp),
                 colors = modelFieldColors()
             )
@@ -213,7 +217,7 @@ fun ModelPickerSheet(
                 FilterChip(
                     selected = category == null,
                     onClick = { category = null },
-                    label = { Text("Все") },
+                    label = { Text(s.t("Все", "All")) },
                     colors = modelChipColors()
                 )
                 ModelCategory.entries.forEach { item ->
@@ -244,11 +248,14 @@ fun ModelPickerSheet(
                         Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
                     }
                     Spacer(Modifier.width(6.dp))
-                    Text("Обновить у ${state.provider.label}", style = MaterialTheme.typography.labelLarge)
+                    Text(
+                        s.t("Обновить у ${state.provider.label}", "Refresh ${state.provider.label}"),
+                        style = MaterialTheme.typography.labelLarge
+                    )
                 }
                 Spacer(Modifier.weight(1f))
                 Text(
-                    "${filtered.size} моделей",
+                    s.t("${filtered.size} моделей", "${filtered.size} models"),
                     style = MaterialTheme.typography.labelSmall,
                     color = SubQMuted
                 )
@@ -301,7 +308,7 @@ fun ModelPickerSheet(
                 if (filtered.isEmpty()) {
                     item(key = "empty") {
                         Text(
-                            "Ничего не найдено",
+                            s.t("Ничего не найдено", "Nothing found"),
                             style = MaterialTheme.typography.bodySmall,
                             color = SubQMuted,
                             modifier = Modifier.padding(8.dp)
@@ -315,7 +322,9 @@ fun ModelPickerSheet(
                 onValueChange = { manual = it },
                 modifier = Modifier.fillMaxWidth(),
                 singleLine = true,
-                label = { Text("Новая модель вручную · ${state.provider.label}") },
+                label = {
+                    Text(s.t("Новая модель вручную · ${state.provider.label}", "New manual model · ${state.provider.label}"))
+                },
                 placeholder = { Text("provider/model-id") },
                 shape = RoundedCornerShape(16.dp),
                 colors = modelFieldColors()
@@ -335,11 +344,11 @@ fun ModelPickerSheet(
                 ),
                 shape = RoundedCornerShape(14.dp)
             ) {
-                Text("Применить модель")
+                Text(s.t("Применить модель", "Apply model"))
             }
             Spacer(Modifier.height(4.dp))
             TextButton(onClick = onDismiss, modifier = Modifier.fillMaxWidth()) {
-                Text("Закрыть", color = SubQMuted)
+                Text(s.t("Закрыть", "Close"), color = SubQMuted)
             }
         }
     }

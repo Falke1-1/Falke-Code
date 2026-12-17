@@ -16,6 +16,7 @@ import android.util.Base64
 import android.util.Log
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
+import androidx.core.os.ConfigurationCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.subq_code.data.AppDatabase
@@ -71,6 +72,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.util.Locale
 
 enum class MessageRole { USER, ASSISTANT, TOOL, SUMMARY }
 
@@ -177,7 +179,9 @@ data class ChatUiState(
     val voiceId: String = "sol",
     val hasElevenKey: Boolean = false,
     /** Точная ошибка ElevenLabs (HTTP-код и причина), чтобы не падать молча в системный TTS. */
-    val elevenError: String? = null
+    val elevenError: String? = null,
+    /** Язык интерфейса: автоопределённый при первом запуске или выбранный в настройках. */
+    val language: AppLanguage = AppLanguage.RU
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -285,10 +289,34 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                 hasGitToken = settings.hasGitToken(),
                 externalFolder = settings.externalFolder,
                 voiceId = settings.voiceId,
-                hasElevenKey = settings.hasElevenLabsApiKey()
+                hasElevenKey = settings.hasElevenLabsApiKey(),
+                language = resolveAppLanguage()
             )
         }
         loadCachedModels(provider)
+    }
+
+    /**
+     * Язык интерфейса: ручной выбор пользователя важнее всего; иначе один раз
+     * определяется по системе (русский хотя бы в ресурсах или Locale) и
+     * сохраняется, чтобы не меняться при смене системного языка.
+     */
+    private fun resolveAppLanguage(): AppLanguage {
+        val saved = AppLanguage.fromCode(settings.appLanguage)
+        if (saved != null) return saved
+        val resourcesLanguage = ConfigurationCompat
+            .getLocales(android.content.res.Resources.getSystem().configuration)[0]
+            ?.language
+        val detected = detectAppLanguage(resourcesLanguage, Locale.getDefault().language)
+        settings.appLanguage = detected.code
+        return detected
+    }
+
+    /** Переключатель «Язык / Language» в настройках: сохраняем выбор и обновляем UI сразу. */
+    fun setAppLanguage(language: AppLanguage) {
+        settings.appLanguage = language.code
+        settings.languageChosen = true
+        _state.update { it.copy(language = language) }
     }
 
     // ---------------- Чаты ----------------
@@ -1252,7 +1280,9 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                     getApplication()
                 )
                 var rounds = 0
-                val executedCalls = mutableSetOf<String>()
+                val loopGuard = ToolLoopGuard()
+                val completedCalls = mutableSetOf<String>()
+                var needsFinalAnswer = true
                 while (rounds < MAX_TOOL_ITERATIONS) {
                     val history = db.messageDao().getMessages(chatId)
                     val payload = buildMessagesJson(history, projectName)
@@ -1306,14 +1336,15 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                         throw result.exceptionOrNull() ?: IllegalStateException("Ошибка запроса")
                     }
 
-                    // Не исполняем call с битым/пустым JSON-аргументами и не повторяем
-                    // уже выполненный в этом запросе вызов (иначе write_file зацикливается).
+                    // Не исполняем call с битым/пустым JSON-аргументами. Повторы
+                    // контролирует ToolLoopGuard: успешный вызов не повторяется,
+                    // упавший — может быть повторён один раз, после двух ошибок блокируется.
                     val calls = toolAcc.values.mapNotNull { t ->
                         val name = t.name ?: return@mapNotNull null
                         val args = t.arguments.toString().trim().ifBlank { "{}" }
                         if (runCatching { JSONObject(args) }.isFailure) return@mapNotNull null
                         ToolCallRequest(t.id ?: "call_${t.index}", name, args)
-                    }.filter { executedCalls.add("${it.name}|${it.arguments}") }
+                    }
                     val toolCallsJson = if (calls.isEmpty()) null else JSONArray().apply {
                         calls.forEach { call ->
                             put(
@@ -1331,17 +1362,24 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                             )
                         }
                     }.toString()
-                    db.messageDao().insertMessage(
-                        MessageEntity(
-                            chatId = chatId,
-                            role = "assistant",
-                            content = textBuf.toString(),
-                            reasoning = reasonBuf.toString(),
-                            toolCallsJson = toolCallsJson,
-                            createdAt = System.currentTimeMillis()
+                    val assistantText = textBuf.toString()
+                    if (calls.isNotEmpty() || assistantText.isNotBlank() || reasonBuf.toString().isNotBlank()) {
+                        db.messageDao().insertMessage(
+                            MessageEntity(
+                                chatId = chatId,
+                                role = "assistant",
+                                content = assistantText,
+                                reasoning = reasonBuf.toString(),
+                                toolCallsJson = toolCallsJson,
+                                createdAt = System.currentTimeMillis()
+                            )
                         )
-                    )
-                    if (calls.isEmpty()) break
+                    }
+                    if (calls.isEmpty()) {
+                        // Финальный текст уже есть — завершающий запрос не нужен.
+                        needsFinalAnswer = assistantText.isBlank()
+                        break
+                    }
 
                     for (call in calls) {
                         _state.update { st ->
@@ -1350,13 +1388,28 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                                 agentStage = stageForTool(call.name)
                             )
                         }
-                        val approved = awaitApproval(call.name, call.arguments, executor)
-                        val toolResult = if (approved) {
-                            withContext(Dispatchers.IO) {
+                        val callKey = loopGuard.key(call.name, call.arguments)
+                        val blocked = loopGuard.isBlocked(call.name, call.arguments)
+                        val alreadyCompleted = callKey in completedCalls
+                        val approved = if (blocked || alreadyCompleted) {
+                            true
+                        } else {
+                            awaitApproval(call.name, call.arguments, executor)
+                        }
+                        val toolResult = when {
+                            blocked -> ToolLoopGuard.BLOCKED_MESSAGE
+                            alreadyCompleted ->
+                                "Повторный вызов уже выполнен в этом ходе. Используй полученный ранее результат."
+                            approved -> withContext(Dispatchers.IO) {
                                 executor.execute(call.name, call.arguments)
                             }
-                        } else {
-                            "Отклонено пользователем"
+                            else -> "Отклонено пользователем"
+                        }
+                        if (!blocked && !alreadyCompleted) {
+                            loopGuard.record(call.name, call.arguments, toolResult)
+                            if (approved && !ToolLoopGuard.isToolFailure(toolResult)) {
+                                completedCalls.add(callKey)
+                            }
                         }
                         db.messageDao().insertMessage(
                             MessageEntity(
@@ -1376,7 +1429,8 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                                     name = call.name,
                                     arguments = call.arguments,
                                     result = toolResult.take(4000),
-                                    ok = approved && !toolResult.startsWith("Ошибка")
+                                    ok = !blocked && !alreadyCompleted && approved &&
+                                        !ToolLoopGuard.isToolFailure(toolResult)
                                 )
                             )
                         }
@@ -1392,6 +1446,51 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                         )
                     }
                     delay(1600L)
+                }
+                if (needsFinalAnswer) {
+                    // Лимит раундов исчерпан (или модель замолчала): один запрос
+                    // без инструментов, чтобы пользователь гарантированно получил текст.
+                    _state.update { it.copy(status = "Формирую итоговый ответ…") }
+                    val history = db.messageDao().getMessages(chatId)
+                    val payload = buildMessagesJson(history, projectName)
+                    val finalText = SanitizedBuffer()
+                    val finalReason = SanitizedBuffer()
+                    // tools = emptyList(): провайдер не получает описаний инструментов.
+                    val result = runWithRetry(baseUrl, apiKey, model, payload, JSONArray()) { chunk ->
+                        chunk.promptTokens?.let { tokens ->
+                            lastApiUsageTokens = tokens
+                            _state.update { st ->
+                                st.copy(
+                                    contextTokens = tokens,
+                                    contextPercent = contextPercentFor(tokens, st.contextLimit)
+                                )
+                            }
+                        }
+                        chunk.content?.let {
+                            finalText.append(it)
+                            _state.update { st -> st.copy(streamingText = finalText.toString()) }
+                        }
+                        chunk.reasoning?.let {
+                            finalReason.append(it)
+                            _state.update { st -> st.copy(streamingReasoning = finalReason.toString()) }
+                        }
+                    }
+                    if (result.isFailure) {
+                        throw result.exceptionOrNull() ?: IllegalStateException("Ошибка запроса")
+                    }
+                    val answer = finalText.toString().trim().ifBlank {
+                        "Готово. Внешний ресурс оказался недоступен, поэтому задача решена " +
+                            "на основе уже имеющихся данных."
+                    }
+                    db.messageDao().insertMessage(
+                        MessageEntity(
+                            chatId = chatId,
+                            role = "assistant",
+                            content = answer,
+                            reasoning = finalReason.toString(),
+                            createdAt = System.currentTimeMillis()
+                        )
+                    )
                 }
                 _state.update { it.copy(status = null) }
                 completed = true

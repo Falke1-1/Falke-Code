@@ -98,6 +98,7 @@ fun ChatScreen(
     onRegenerate: () -> Unit = {},
     onPreview: (code: String, language: String) -> Unit = { _, _ -> }
 ) {
+    val s = LocalAppStrings.current
     val listState = rememberLazyListState()
 
     LaunchedEffect(state.messages.size, state.streamingText.length, state.streamingReasoning.length) {
@@ -260,7 +261,7 @@ fun ChatScreen(
                                     )
                                     Spacer(Modifier.width(6.dp))
                                     Text(
-                                        "Перегенерировать",
+                                        s.t("Перегенерировать", "Regenerate"),
                                         style = MaterialTheme.typography.labelSmall,
                                         color = SubQAccent
                                     )
@@ -376,6 +377,7 @@ private fun buildChatRows(messages: List<UiMessage>): List<ChatRow> = buildList 
 
 @Composable
 private fun Banner(text: String, isError: Boolean, onDismiss: () -> Unit) {
+    val s = LocalAppStrings.current
     val color = if (isError) SubQError else SubQAccent
     Surface(
         color = color.copy(alpha = 0.10f),
@@ -396,7 +398,12 @@ private fun Banner(text: String, isError: Boolean, onDismiss: () -> Unit) {
                 modifier = Modifier.weight(1f)
             )
             IconButton(onClick = onDismiss, modifier = Modifier.minimumInteractiveComponentSize()) {
-                Icon(Icons.Default.Close, contentDescription = "Закрыть", tint = color, modifier = Modifier.size(14.dp))
+                Icon(
+                    Icons.Default.Close,
+                    contentDescription = s.t("Закрыть", "Close"),
+                    tint = color,
+                    modifier = Modifier.size(14.dp)
+                )
             }
         }
     }
@@ -404,6 +411,7 @@ private fun Banner(text: String, isError: Boolean, onDismiss: () -> Unit) {
 
 @Composable
 private fun EmptyState() {
+    val s = LocalAppStrings.current
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -415,7 +423,10 @@ private fun EmptyState() {
         Greeting()
         Spacer(Modifier.height(10.dp))
         Text(
-            "SubQ Code · мобильный ИИ-агент разработчика",
+            s.t(
+                "SubQ Code · мобильный ИИ-агент разработчика",
+                "SubQ Code · mobile AI coding agent"
+            ),
             style = MaterialTheme.typography.bodySmall,
             color = SubQMuted,
             textAlign = TextAlign.Center
@@ -424,7 +435,10 @@ private fun EmptyState() {
         VersionBadge()
         Spacer(Modifier.height(22.dp))
         Text(
-            "Спросите что-нибудь или попросите создать файлы проекта в песочнице.",
+            s.t(
+                "Спросите что-нибудь или попросите создать файлы проекта в песочнице.",
+                "Ask anything or request project files to be created in the sandbox."
+            ),
             style = MaterialTheme.typography.bodyMedium,
             color = SubQMuted,
             textAlign = TextAlign.Center,
@@ -529,6 +543,7 @@ private fun AssistantBubble(
 
 @Composable
 private fun SummaryBubble(message: UiMessage) {
+    val s = LocalAppStrings.current
     var expanded by remember { mutableStateOf(true) }
     Surface(
         color = SubQAccent.copy(alpha = 0.06f),
@@ -545,7 +560,7 @@ private fun SummaryBubble(message: UiMessage) {
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    "Контекст сжат · сводка",
+                    s.t("Контекст сжат · сводка", "Context compressed · summary"),
                     style = MaterialTheme.typography.labelLarge,
                     color = SubQAccent,
                     modifier = Modifier.weight(1f)
@@ -573,6 +588,7 @@ private fun SummaryBubble(message: UiMessage) {
 
 @Composable
 private fun ReasoningBlock(text: String, expanded: Boolean, onToggle: () -> Unit) {
+    val s = LocalAppStrings.current
     Surface(
         color = SubQSurfaceHigh,
         shape = RoundedCornerShape(12.dp),
@@ -588,7 +604,7 @@ private fun ReasoningBlock(text: String, expanded: Boolean, onToggle: () -> Unit
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    "Рассуждения",
+                    s.t("Рассуждения", "Reasoning"),
                     style = MaterialTheme.typography.labelLarge,
                     color = SubQAccent,
                     modifier = Modifier.weight(1f)
@@ -651,6 +667,7 @@ private fun ToolCardView(
     preview: PreviewContent? = null,
     onPreview: ((code: String, language: String) -> Unit)? = null
 ) {
+    val s = LocalAppStrings.current
     var expanded by remember { mutableStateOf(false) }
     Surface(
         color = SubQSurfaceHigh,
@@ -685,7 +702,7 @@ private fun ToolCardView(
                     Spacer(Modifier.width(6.dp))
                 }
                 Text(
-                    if (running) "выполняется" else "готово",
+                    if (running) s.t("выполняется", "running") else s.t("готово", "done"),
                     style = MaterialTheme.typography.labelSmall,
                     color = SubQMuted
                 )
@@ -723,6 +740,7 @@ private fun ToolCardView(
 
 @Composable
 private fun StreamingHead(state: ChatUiState) {
+    val s = LocalAppStrings.current
     Surface(
         color = SubQSurface.copy(alpha = 0.78f),
         shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp, bottomStart = 2.dp, bottomEnd = 2.dp),
@@ -738,7 +756,7 @@ private fun StreamingHead(state: ChatUiState) {
                 ) {
                     Column(Modifier.fillMaxWidth().padding(10.dp)) {
                         Text(
-                            "Рассуждения",
+                            s.t("Рассуждения", "Reasoning"),
                             style = MaterialTheme.typography.labelLarge,
                             color = SubQAccent
                         )
@@ -824,7 +842,11 @@ private fun StreamingDots() {
                 .background(SubQAccent, CircleShape)
         )
         Spacer(Modifier.width(8.dp))
-        Text("SubQ думает…", color = SubQMuted, style = MaterialTheme.typography.bodySmall)
+        Text(
+            LocalAppStrings.current.t("SubQ думает…", "SubQ is thinking…"),
+            color = SubQMuted,
+            style = MaterialTheme.typography.bodySmall
+        )
     }
 }
 
@@ -856,6 +878,7 @@ private fun rememberElapsed(state: ChatUiState): Long {
 
 @Composable
 private fun AgentTelemetryCard(state: ChatUiState) {
+    val s = LocalAppStrings.current
     var expanded by remember { mutableStateOf(false) }
     val elapsed = rememberElapsed(state)
     val actions = state.agentActions
@@ -865,11 +888,11 @@ private fun AgentTelemetryCard(state: ChatUiState) {
     val commands = actions.count { it.name == "run_shell" }
     val gitOps = actions.count { it.name.startsWith("git_") }
     val summary = buildList {
-        if (reads > 0) add("Файлы прочитаны $reads раз")
-        if (searches > 0) add("Поиск выполнен $searches раз")
-        if (edits > 0) add("Файлы изменены $edits раз")
-        if (commands > 0) add("Команды выполнены $commands раз")
-        if (gitOps > 0) add("Git-операции $gitOps раз")
+        if (reads > 0) add(s.t("Файлы прочитаны $reads раз", "Files read: $reads"))
+        if (searches > 0) add(s.t("Поиск выполнен $searches раз", "Searches: $searches"))
+        if (edits > 0) add(s.t("Файлы изменены $edits раз", "Files changed: $edits"))
+        if (commands > 0) add(s.t("Команды выполнены $commands раз", "Commands run: $commands"))
+        if (gitOps > 0) add(s.t("Git-операции $gitOps раз", "Git operations: $gitOps"))
     }.joinToString(" · ")
 
     GlassCard(borderColor = if (state.isStreaming) SubQAccentDim else SubQBorder) {
@@ -894,7 +917,10 @@ private fun AgentTelemetryCard(state: ChatUiState) {
                 }
                 Spacer(Modifier.width(8.dp))
                 Text(
-                    state.agentStage.ifBlank { if (state.isStreaming) "Думаю…" else "Задача завершена" },
+                    state.agentStage.ifBlank {
+                        if (state.isStreaming) s.t("Думаю…", "Thinking…")
+                        else s.t("Задача завершена", "Task complete")
+                    },
                     style = MaterialTheme.typography.labelLarge,
                     color = SubQText,
                     modifier = Modifier.weight(1f)
@@ -925,7 +951,7 @@ private fun AgentTelemetryCard(state: ChatUiState) {
                     )
                     Spacer(Modifier.width(4.dp))
                     Text(
-                        if (expanded) "Свернуть" else "Развернуть",
+                        if (expanded) s.t("Свернуть", "Collapse") else s.t("Развернуть", "Expand"),
                         style = MaterialTheme.typography.labelSmall,
                         color = SubQAccent
                     )
@@ -967,6 +993,7 @@ private fun AgentTelemetryCard(state: ChatUiState) {
 
 @Composable
 private fun ApprovalCard(request: ApprovalRequest, onDecision: (ApprovalDecision) -> Unit) {
+    val s = LocalAppStrings.current
     Surface(
         color = SubQSurfaceHigh,
         shape = RoundedCornerShape(16.dp),
@@ -986,7 +1013,7 @@ private fun ApprovalCard(request: ApprovalRequest, onDecision: (ApprovalDecision
                 )
                 Spacer(Modifier.width(8.dp))
                 Text(
-                    "Требуется подтверждение",
+                    s.t("Требуется подтверждение", "Confirmation required"),
                     style = MaterialTheme.typography.titleSmall,
                     color = SubQText,
                     modifier = Modifier.weight(1f)
@@ -1009,20 +1036,20 @@ private fun ApprovalCard(request: ApprovalRequest, onDecision: (ApprovalDecision
                 shape = RoundedCornerShape(12.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Text("Разрешить один раз")
+                Text(s.t("Разрешить один раз", "Allow once"))
             }
             OutlinedButton(
                 onClick = { onDecision(ApprovalDecision.CHAT) },
                 shape = RoundedCornerShape(12.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Text("Разрешить в этом чате", color = SubQAccent)
+                Text(s.t("Разрешить в этом чате", "Allow in this chat"), color = SubQAccent)
             }
             TextButton(
                 onClick = { onDecision(ApprovalDecision.DENY) },
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Text("Отклонить", color = SubQError)
+                Text(s.t("Отклонить", "Deny"), color = SubQError)
             }
         }
     }

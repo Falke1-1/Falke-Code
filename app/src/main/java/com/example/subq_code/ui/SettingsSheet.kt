@@ -70,8 +70,10 @@ fun SettingsSheet(
     onSelectVoice: (VoiceProfile) -> Unit = {},
     onPreviewVoice: (VoiceProfile) -> Unit = {},
     onSaveElevenKey: (String) -> Unit = {},
-    onSaveGit: (String, String, String, String) -> Unit = { _, _, _, _ -> }
+    onSaveGit: (String, String, String, String) -> Unit = { _, _, _, _ -> },
+    onSetLanguage: (AppLanguage) -> Unit = {}
 ) {
+    val s = LocalAppStrings.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val scrollState = rememberScrollState()
     var apiKey by remember { mutableStateOf("") }
@@ -133,8 +135,38 @@ fun SettingsSheet(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(12.dp)
             ) {
-                Text(if (checkingUpdates) "Проверяю обновления…" else "Проверить обновления")
+                Text(
+                    if (checkingUpdates) s.t("Проверяю обновления…", "Checking for updates…")
+                    else s.t("Проверить обновления", "Check for updates")
+                )
             }
+            Spacer(Modifier.height(18.dp))
+            Text(
+                s.t("Язык / Language", "Language / Язык"),
+                style = MaterialTheme.typography.titleMedium,
+                color = SubQText
+            )
+            Spacer(Modifier.height(6.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(
+                    selected = state.language == AppLanguage.RU,
+                    onClick = { onSetLanguage(AppLanguage.RU) },
+                    label = { Text("Русский") }
+                )
+                FilterChip(
+                    selected = state.language == AppLanguage.EN,
+                    onClick = { onSetLanguage(AppLanguage.EN) },
+                    label = { Text("English") }
+                )
+            }
+            Text(
+                s.t(
+                    "При первом запуске язык определяется по системе: русский → Русский, остальные → English.",
+                    "On first launch the language follows the system: Russian → Русский, everything else → English."
+                ),
+                style = MaterialTheme.typography.bodySmall,
+                color = SubQMuted
+            )
             Spacer(Modifier.height(16.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 ProviderProfile.entries.forEach { provider ->
