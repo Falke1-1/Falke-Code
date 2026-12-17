@@ -46,6 +46,7 @@ import androidx.compose.material3.rememberDrawerState
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -180,6 +181,7 @@ fun SubQApp(viewModel: ChatViewModel = viewModel()) {
         ActivityResultContracts.OpenDocumentTree()
     ) { uri -> if (uri != null) viewModel.connectExternalTree(uri) }
 
+    CompositionLocalProvider(LocalAppStrings provides AppStrings(state.language)) {
     ModalNavigationDrawer(
         drawerState = drawerState,
         scrimColor = SubQScrim,
@@ -304,7 +306,8 @@ fun SubQApp(viewModel: ChatViewModel = viewModel()) {
             onSaveElevenKey = { viewModel.saveElevenKey(it) },
             onSaveGit = { remote, token, name, email ->
                 viewModel.saveGitConfig(remote, token, name, email)
-            }
+            },
+            onSetLanguage = { viewModel.setAppLanguage(it) }
         )
     }
     if (showVoiceChat) {
@@ -383,6 +386,7 @@ fun SubQApp(viewModel: ChatViewModel = viewModel()) {
             onDismiss = { updateDialog = null }
         )
     }
+    }
 }
 
 @Composable
@@ -394,6 +398,7 @@ private fun TopBar(
     onTelegram: () -> Unit,
     onSettings: () -> Unit
 ) {
+    val s = LocalAppStrings.current
     Column(
         Modifier
             .fillMaxWidth()
@@ -411,7 +416,7 @@ private fun TopBar(
                         .padding(horizontal = 4.dp, vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    TopBarIcon(Icons.Default.Menu, "Чаты", onMenu)
+                    TopBarIcon(Icons.Default.Menu, s.t("Чаты", "Chats"), onMenu)
                     SubQLogo(size = 18.dp)
                     Spacer(Modifier.width(8.dp))
                     Column(Modifier.weight(1f)) {
@@ -447,9 +452,17 @@ private fun TopBar(
                             )
                         }
                     }
-                    TopBarIcon(FolderIcon, "Файлы проекта", onFiles)
-                    TopBarIcon(Icons.Default.Share, "Отправить папку в Telegram", onTelegram)
-                    TopBarIcon(Icons.Default.Settings, "Настройки провайдеров", onSettings)
+                    TopBarIcon(FolderIcon, s.t("Файлы проекта", "Project files"), onFiles)
+                    TopBarIcon(
+                        Icons.Default.Share,
+                        s.t("Отправить папку в Telegram", "Send folder to Telegram"),
+                        onTelegram
+                    )
+                    TopBarIcon(
+                        Icons.Default.Settings,
+                        s.t("Настройки провайдеров", "Provider settings"),
+                        onSettings
+                    )
                 }
             }
             TuiFrameBorder(
@@ -501,6 +514,7 @@ private fun AttachSheet(
     onImage: () -> Unit,
     onFile: () -> Unit
 ) {
+    val s = LocalAppStrings.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -517,21 +531,30 @@ private fun AttachSheet(
                 .padding(bottom = 22.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Text("Прикрепить к сообщению", style = MaterialTheme.typography.titleLarge)
             Text(
-                "Изображения уходят модели как изображения, текстовые и кодовые файлы — в контекст сообщения.",
+                s.t("Прикрепить к сообщению", "Attach to message"),
+                style = MaterialTheme.typography.titleLarge
+            )
+            Text(
+                s.t(
+                    "Изображения уходят модели как изображения, текстовые и кодовые файлы — в контекст сообщения.",
+                    "Images are sent to the model as images; text and code files go into the message context."
+                ),
                 style = MaterialTheme.typography.bodySmall,
                 color = SubQMuted
             )
             AttachOption(
-                title = "Фото / Скриншот",
-                subtitle = "Из галереи · PNG, JPG, WEBP",
+                title = s.t("Фото / Скриншот", "Photo / Screenshot"),
+                subtitle = s.t("Из галереи · PNG, JPG, WEBP", "From gallery · PNG, JPG, WEBP"),
                 icon = Icons.Default.Add,
                 onClick = onImage
             )
             AttachOption(
-                title = "Файл / Документ",
-                subtitle = "OpenDocument · .py, .kt, .html, .css, .js, .json, .txt, .md, .csv, .pdf и др.",
+                title = s.t("Файл / Документ", "File / Document"),
+                subtitle = s.t(
+                    "OpenDocument · .py, .kt, .html, .css, .js, .json, .txt, .md, .csv, .pdf и др.",
+                    "OpenDocument · .py, .kt, .html, .css, .js, .json, .txt, .md, .csv, .pdf and more"
+                ),
                 icon = Icons.Default.Create,
                 onClick = onFile
             )

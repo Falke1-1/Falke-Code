@@ -74,8 +74,30 @@ private fun dayPart(hour: Int): DayPart = when (hour) {
     else -> DayPart.NIGHT
 }
 
-private fun pickGreeting(part: DayPart, previous: String? = null): String {
-    val pool = GreetingLines
+private val GreetingLinesEn = listOf(
+    "Morning is a good time for a clean start. What are we building first?",
+    "What idea should we turn into code today?",
+    "Is there a task you just can't start? Let's do it together.",
+    "Code loves clarity. Shall we shape the task together?",
+    "One good question beats a hundred lines of guessing. What do we ask?",
+    "Don't rush, but keep moving. Where are we going?",
+    "Show me the place in the project that feels wrong.",
+    "Ideas arrive in any order. Shall we catch one?",
+    "Want a second opinion on your code? Just ask.",
+    "Anything is possible today. But one step at a time. Which one first?"
+)
+
+private fun pickGreeting(
+    part: DayPart,
+    previous: String? = null,
+    language: AppLanguage = AppLanguage.RU
+): String {
+    val source = if (language == AppLanguage.EN) {
+        GreetingLinesEn.map { GreetingLine(it) }
+    } else {
+        GreetingLines
+    }
+    val pool = source
         .filter { it.parts.isEmpty() || part in it.parts }
         .map { it.text }
     val candidates = pool.filter { it != previous }.ifEmpty { pool }
@@ -88,12 +110,14 @@ private fun pickGreeting(part: DayPart, previous: String? = null): String {
  */
 @Composable
 fun Greeting(modifier: Modifier = Modifier) {
+    val language = LocalAppStrings.current.language
     val part = remember { dayPart(Calendar.getInstance().get(Calendar.HOUR_OF_DAY)) }
-    var phrase by remember { mutableStateOf(pickGreeting(part)) }
+    var phrase by remember(language) { mutableStateOf(pickGreeting(part, language = language)) }
     var visible by remember { mutableStateOf(false) }
     val interaction = remember { MutableInteractionSource() }
 
     LaunchedEffect(Unit) { visible = true }
+    LaunchedEffect(language) { phrase = pickGreeting(part, phrase, language) }
 
     AnimatedVisibility(
         visible = visible,
@@ -117,8 +141,8 @@ fun Greeting(modifier: Modifier = Modifier) {
                     .clickable(
                         interactionSource = interaction,
                         indication = null,
-                        onClickLabel = "Сменить фразу"
-                    ) { phrase = pickGreeting(part, phrase) }
+                        onClickLabel = LocalAppStrings.current.t("Сменить фразу", "Change phrase")
+                    ) { phrase = pickGreeting(part, phrase, language) }
                     .padding(horizontal = 20.dp)
             )
         }

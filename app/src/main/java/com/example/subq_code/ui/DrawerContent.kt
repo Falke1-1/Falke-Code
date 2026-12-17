@@ -72,6 +72,7 @@ fun DrawerContent(
     onCreateProject: (String) -> Unit,
     onImportProject: () -> Unit
 ) {
+    val s = LocalAppStrings.current
     var showCreateProject by remember { mutableStateOf(false) }
 
     ModalDrawerSheet(
@@ -107,7 +108,7 @@ fun DrawerContent(
             ) {
                 Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(8.dp))
-                Text("Новый чат")
+                Text(s.t("Новый чат", "New chat"))
             }
             Button(
                 onClick = onDemo,
@@ -122,7 +123,7 @@ fun DrawerContent(
             ) {
                 Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(8.dp))
-                Text("Демо-тест чата")
+                Text(s.t("Демо-тест чата", "Demo chat"))
             }
             Spacer(Modifier.height(8.dp))
             // Стеклянная кнопка голосового чата.
@@ -142,13 +143,13 @@ fun DrawerContent(
                     VoiceMicIcon(tint = SubQAccent, iconSize = 18.dp)
                     Spacer(Modifier.width(8.dp))
                     Text(
-                        "Голосовой чат",
+                        s.t("Голосовой чат", "Voice chat"),
                         style = MaterialTheme.typography.labelLarge,
                         color = SubQAccent,
                         modifier = Modifier.weight(1f)
                     )
                     Text(
-                        "10 голосов",
+                        s.t("10 голосов", "10 voices"),
                         style = MaterialTheme.typography.labelSmall,
                         color = SubQMuted
                     )
@@ -161,10 +162,10 @@ fun DrawerContent(
                     .padding(horizontal = 20.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                SectionLabel("ПРОЕКТ", Modifier.weight(1f))
+                SectionLabel(s.t("ПРОЕКТ", "PROJECT"), Modifier.weight(1f))
                 Icon(
                     Icons.Default.Add,
-                    contentDescription = "Новая папка",
+                    contentDescription = s.t("Новая папка", "New folder"),
                     tint = SubQMuted,
                     modifier = Modifier
                         .size(18.dp)
@@ -173,7 +174,7 @@ fun DrawerContent(
                 Spacer(Modifier.width(14.dp))
                 Icon(
                     Icons.Default.Create,
-                    contentDescription = "Импорт папки с телефона",
+                    contentDescription = s.t("Импорт папки с телефона", "Import folder from phone"),
                     tint = SubQMuted,
                     modifier = Modifier
                         .size(18.dp)
@@ -201,7 +202,7 @@ fun DrawerContent(
                 }
             }
             Spacer(Modifier.height(18.dp))
-            SectionLabel("ЧАТЫ", Modifier.padding(horizontal = 20.dp))
+            SectionLabel(s.t("ЧАТЫ", "CHATS"), Modifier.padding(horizontal = 20.dp))
             Spacer(Modifier.height(6.dp))
             LazyColumn(Modifier.weight(1f)) {
                 items(state.chats, key = { it.id }) { chat ->
@@ -240,7 +241,7 @@ fun DrawerContent(
             }
             Column(Modifier.padding(16.dp)) {
                 Text(
-                    text = "${state.provider.label} · ${state.modelId.ifBlank { "модель не выбрана" }}",
+                    text = "${state.provider.label} · ${state.modelId.ifBlank { s.t("модель не выбрана", "no model selected") }}",
                     style = MaterialTheme.typography.labelSmall,
                     color = SubQMuted,
                     maxLines = 1,
@@ -248,7 +249,10 @@ fun DrawerContent(
                 )
                 Spacer(Modifier.height(2.dp))
                 Text(
-                    text = "SubQ Code $APP_VERSION · SubQ Bug · песочница",
+                    text = s.t(
+                        "SubQ Code $APP_VERSION · SubQ Bug · песочница",
+                        "SubQ Code $APP_VERSION · SubQ Bug · sandbox"
+                    ),
                     style = MaterialTheme.typography.bodySmall,
                     color = SubQMuted
                 )
@@ -260,12 +264,12 @@ fun DrawerContent(
         var name by remember { mutableStateOf("") }
         AlertDialog(
             onDismissRequest = { showCreateProject = false },
-            title = { Text("Новая папка проекта") },
+            title = { Text(s.t("Новая папка проекта", "New project folder")) },
             text = {
                 OutlinedTextField(
                     value = name,
                     onValueChange = { name = it },
-                    label = { Text("Имя проекта") },
+                    label = { Text(s.t("Имя проекта", "Project name")) },
                     singleLine = true
                 )
             },
@@ -276,10 +280,12 @@ fun DrawerContent(
                         name = ""
                         showCreateProject = false
                     }
-                }) { Text("Создать") }
+                }) { Text(s.t("Создать", "Create")) }
             },
             dismissButton = {
-                TextButton(onClick = { showCreateProject = false }) { Text("Отмена") }
+                TextButton(onClick = { showCreateProject = false }) {
+                    Text(s.t("Отмена", "Cancel"))
+                }
             },
             containerColor = SubQGlassDense,
             titleContentColor = SubQText,
