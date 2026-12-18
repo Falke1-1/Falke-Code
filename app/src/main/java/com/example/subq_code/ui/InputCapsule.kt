@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -37,8 +38,6 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -62,6 +61,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.SolidColor
@@ -71,6 +71,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -83,6 +84,7 @@ import com.example.subq_code.ui.theme.SubQAccent
 import com.example.subq_code.ui.theme.SubQBlack
 import com.example.subq_code.ui.theme.SubQBorder
 import com.example.subq_code.ui.theme.SubQError
+import com.example.subq_code.ui.theme.SubQGlassDense
 import com.example.subq_code.ui.theme.SubQMuted
 import com.example.subq_code.ui.theme.SubQNeonSoft
 import com.example.subq_code.ui.theme.SubQSurface
@@ -207,21 +209,63 @@ fun MatrixPixelSpinner(
     }
 }
 
-/** Компактный чип текущего режима с меню: Авто / Быстро / Глубокое мышление. */
+/** Вариант режима мышления для чипа и выпадающей карточки. */
+private data class ThinkingModeOption(
+    val mode: ThinkingMode,
+    val short: String,
+    val title: String,
+    val hint: String
+)
+
 @Composable
-private fun ThinkingModeSwitch(mode: ThinkingMode, onSelect: (ThinkingMode) -> Unit) {
+private fun thinkingModeOptions(): List<ThinkingModeOption> {
     val s = LocalAppStrings.current
-    var expanded by remember { mutableStateOf(false) }
-    val options = listOf(
-        Triple(ThinkingMode.AUTO, s.t("Авто", "Auto"), s.t("Авто", "Auto")),
-        Triple(ThinkingMode.FAST, s.t("Быстро", "Fast"), s.t("Быстро", "Fast")),
-        Triple(
+    return listOf(
+        ThinkingModeOption(
+            ThinkingMode.AUTO,
+            s.t("Авто", "Auto"),
+            s.t("Авто", "Auto"),
+            s.t(
+                "сам выбирает скорость под сложность задачи",
+                "picks speed to match the task"
+            )
+        ),
+        ThinkingModeOption(
+            ThinkingMode.FAST,
+            s.t("Быстро", "Fast"),
+            s.t("Быстро", "Fast"),
+            s.t(
+                "мгновенный ответ без лишних инструментов",
+                "instant answer without extra tools"
+            )
+        ),
+        ThinkingModeOption(
             ThinkingMode.DEEP,
             s.t("Глубокое", "Deep"),
-            s.t("Глубокое мышление", "Deep thinking")
+            s.t("Глубокое мышление", "Deep thinking"),
+            s.t("полный анализ и все инструменты", "full analysis with every tool")
         )
     )
-    val current = options.first { it.first == mode }.second
+}
+
+@Composable
+private fun ThinkingModeSwitch(mode: ThinkingMode, onSelect: (ThinkingMode) -> Unit) {
+    var expanded by remember { mutableStateOf(false) }
+    var menuMounted by remember { mutableStateOf(false) }
+    val menuProgress by animateFloatAsState(
+        targetValue = if (expanded) 1f else 0f,
+        animationSpec = spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMediumLow),
+        label = "thinkingModeMenu"
+    )
+    LaunchedEffect(expanded, menuProgress) {
+        if (expanded) {
+            menuMounted = true
+        } else if (menuProgress < 0.02f) {
+            menuMounted = false
+        }
+    }
+    val options = thinkingModeOptions()
+    val current = options.first { it.mode == mode }.short
     Box {
         Surface(
             color = SubQSurfaceHigh,
@@ -248,21 +292,106 @@ private fun ThinkingModeSwitch(mode: ThinkingMode, onSelect: (ThinkingMode) -> U
                 )
             }
         }
-        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-            options.forEach { (option, _, fullLabel) ->
-                DropdownMenuItem(
-                    text = {
-                        Text(
-                            text = fullLabel,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (option == mode) SubQAccent else SubQText
-                        )
-                    },
-                    onClick = {
-                        expanded = false
-                        onSelect(option)
+        if (menuMounted) {
+            Popup(
+                popupPositionProvider = remember { AboveAnchorPopupPositionProvider() },
+                onDismissRequest = { expanded = false },
+                properties = PopupProperties(focusable = true)
+            ) {
+                Box(
+                    Modifier.graphicsLayer {
+                        alpha = menuProgress
+                        val scale = 0.92f + 0.08f * menuProgress
+                        scaleX = scale
+                        scaleY = scale
+                        transformOrigin = TransformOrigin(0.5f, 1f)
                     }
+                ) {
+                    ThinkingModeMenu(
+                        title = LocalAppStrings.current.t("Режим мышления", "Thinking mode"),
+                        options = options,
+                        selected = mode,
+                        onSelect = {
+                            expanded = false
+                            onSelect(it)
+                        }
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** Стеклянная карточка выбора режима в стиле «Использование контекста». */
+@Composable
+private fun ThinkingModeMenu(
+    title: String,
+    options: List<ThinkingModeOption>,
+    selected: ThinkingMode,
+    onSelect: (ThinkingMode) -> Unit
+) {
+    Surface(
+        color = Color.Transparent,
+        shape = RoundedCornerShape(18.dp),
+        shadowElevation = 18.dp,
+        modifier = Modifier.width(300.dp)
+    ) {
+        Column(
+            Modifier
+                .clip(RoundedCornerShape(18.dp))
+                .background(SubQGlassDense)
+                .background(
+                    Brush.verticalGradient(
+                        listOf(
+                            Color.White.copy(alpha = 0.08f),
+                            Color.Transparent,
+                            Color.Black.copy(alpha = 0.14f)
+                        )
+                    )
                 )
+                .border(
+                    width = 1.dp,
+                    brush = Brush.verticalGradient(
+                        listOf(
+                            Color.White.copy(alpha = 0.24f),
+                            SubQBorder.copy(alpha = 0.85f)
+                        )
+                    ),
+                    shape = RoundedCornerShape(18.dp)
+                )
+                .padding(vertical = 14.dp)
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.labelLarge.copy(
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold
+                ),
+                color = SubQText,
+                modifier = Modifier.padding(horizontal = 16.dp)
+            )
+            Spacer(Modifier.height(8.dp))
+            options.forEach { option ->
+                val active = option.mode == selected
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .clickable { onSelect(option.mode) }
+                        .padding(horizontal = 16.dp, vertical = 8.dp)
+                ) {
+                    Text(
+                        text = option.title,
+                        style = MaterialTheme.typography.bodyMedium.copy(
+                            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal
+                        ),
+                        color = if (active) SubQAccent else SubQText
+                    )
+                    Text(
+                        text = option.hint,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = SubQMuted
+                    )
+                }
             }
         }
     }
