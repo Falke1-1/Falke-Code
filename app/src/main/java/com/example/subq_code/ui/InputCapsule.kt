@@ -37,6 +37,8 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -78,7 +80,6 @@ import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
 import com.example.subq_code.data.ThinkingMode
 import com.example.subq_code.ui.theme.SubQAccent
-import com.example.subq_code.ui.theme.SubQAccentSoft
 import com.example.subq_code.ui.theme.SubQBlack
 import com.example.subq_code.ui.theme.SubQBorder
 import com.example.subq_code.ui.theme.SubQError
@@ -206,35 +207,63 @@ fun MatrixPixelSpinner(
     }
 }
 
-/** Компактный текстовый переключатель режима: Авто / Быстро / Глубокое мышление. */
+/** Компактный чип текущего режима с меню: Авто / Быстро / Глубокое мышление. */
 @Composable
 private fun ThinkingModeSwitch(mode: ThinkingMode, onSelect: (ThinkingMode) -> Unit) {
     val s = LocalAppStrings.current
+    var expanded by remember { mutableStateOf(false) }
     val options = listOf(
-        ThinkingMode.AUTO to s.t("Авто", "Auto"),
-        ThinkingMode.FAST to s.t("Быстро", "Fast"),
-        ThinkingMode.DEEP to s.t("Глубокое мышление", "Deep thinking")
+        Triple(ThinkingMode.AUTO, s.t("Авто", "Auto"), s.t("Авто", "Auto")),
+        Triple(ThinkingMode.FAST, s.t("Быстро", "Fast"), s.t("Быстро", "Fast")),
+        Triple(
+            ThinkingMode.DEEP,
+            s.t("Глубокое", "Deep"),
+            s.t("Глубокое мышление", "Deep thinking")
+        )
     )
-    Row(
-        Modifier
-            .clip(RoundedCornerShape(6.dp))
-            .background(SubQSurfaceHigh)
-            .padding(1.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        options.forEach { (option, label) ->
-            val selected = option == mode
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelSmall,
-                color = if (selected) SubQAccent else SubQMuted,
-                maxLines = 1,
-                modifier = Modifier
-                    .clip(RoundedCornerShape(5.dp))
-                    .background(if (selected) SubQAccentSoft else Color.Transparent)
-                    .clickable { onSelect(option) }
-                    .padding(horizontal = 4.dp, vertical = 2.dp)
-            )
+    val current = options.first { it.first == mode }.second
+    Box {
+        Surface(
+            color = SubQSurfaceHigh,
+            shape = RoundedCornerShape(6.dp),
+            border = BorderStroke(1.dp, SubQBorder),
+            modifier = Modifier.clickable { expanded = true }
+        ) {
+            Row(
+                Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = current,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = SubQAccent,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(Modifier.width(4.dp))
+                Text(
+                    text = "▾",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = SubQMuted
+                )
+            }
+        }
+        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            options.forEach { (option, _, fullLabel) ->
+                DropdownMenuItem(
+                    text = {
+                        Text(
+                            text = fullLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (option == mode) SubQAccent else SubQText
+                        )
+                    },
+                    onClick = {
+                        expanded = false
+                        onSelect(option)
+                    }
+                )
+            }
         }
     }
 }
