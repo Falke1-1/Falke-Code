@@ -98,7 +98,7 @@ SubQ Code is a single-module, fully native Android app. There is no WebView-base
 | Persistence | Room (chats, messages, model cache), `EncryptedSharedPreferences` |
 | Networking | OkHttp with SSE streaming (`reasoning_content`, `tool_calls`, usage) |
 | Git | JGit 6.10 |
-| Vision / OCR | Multimodal API models + ML Kit Text Recognition 16.0.1 + Tesseract4Android 4.8 (rus+eng) |
+| Vision / OCR | Native direct multimodal image pipeline (EXIF/1568px JPEG) + offline fallback ML Kit 16.0.1 & Tesseract4Android 4.8 (rus+eng) |
 | Build | Gradle Kotlin DSL, Android Gradle Plugin 9, JDK 25 toolchain |
 
 ```text
