@@ -62,12 +62,34 @@ object ThinkingModeClassifier {
     }
 }
 
+/** Какие схемы инструментов уходят провайдеру в этом запросе. */
+enum class ToolScope {
+    /** Никаких инструментов: финальный ответ по уже собранным данным. */
+    NONE,
+
+    /** Только интернет: web_search и fetch_url. Файловые, Git, shell и офисные схемы не отправляются. */
+    LIGHT,
+
+    /** Полный набор инструментов. */
+    FULL;
+
+    val sendsWebSearch: Boolean get() = this != NONE
+}
+
+/**
+ * Инструменты Быстрого режима. Фото уходят обычным image_url в сообщении, поэтому
+ * мультимодальность от набора инструментов не зависит.
+ */
+val LIGHT_TOOL_NAMES: Set<String> = linkedSetOf("web_search", "fetch_url")
+
 /** Решение на один запрос: что отправить модели помимо неизменного системного префикса. */
 data class TurnPlan(
     val profile: RequestProfile,
-    val sendTools: Boolean,
+    val toolScope: ToolScope,
     val reasoningEffort: String
-)
+) {
+    val sendTools: Boolean get() = toolScope != ToolScope.NONE
+}
 
 /**
  * Планировщик запроса. Меняет только набор инструментов и reasoning_effort:
@@ -79,9 +101,36 @@ object TurnPlanner {
         val profile = ThinkingModeClassifier.resolve(mode, text, attachmentCount)
         return TurnPlan(
             profile = profile,
-            sendTools = profile != RequestProfile.FAST,
+            toolScope = if (profile == RequestProfile.FAST) ToolScope.LIGHT else ToolScope.FULL,
             reasoningEffort = profile.reasoningEffort
         )
+    }
+}
+
+/**
+ * Приписка в конец системного промпта: статичный префикс остаётся нетронутым,
+ * поэтому запрос по-прежнему попадает в Prefix Cache. Сообщает модели, какие
+ * инструменты реально переданы, и запрещает печатать сырые XML-теги вызова.
+ */
+object ThinkingModePrompt {
+    private const val RAW_TAG_RULE =
+        "НИКОГДА не выводи сырые XML/HTML-теги вызова инструментов (<web_search>, <query>, <tool_call>) " +
+            "обычным текстом ответа: инструмент вызывается только штатным механизмом. Если в истории " +
+            "диалога такие теги уже есть, их оставила другая модель — не повторяй их."
+
+    fun instruction(scope: ToolScope): String = when (scope) {
+        ToolScope.LIGHT ->
+            "Режим Быстрый: сейчас доступны только web_search (поиск в интернете) и fetch_url " +
+                "(чтение сайта); файловые, Git, shell и офисные инструменты отключены. " +
+                "На просьбу поискать в интернете вызывай web_search. $RAW_TAG_RULE"
+
+        ToolScope.FULL ->
+            "Режим Глубокое мышление: доступен полный набор инструментов (файлы, Git, терминал, " +
+                "интернет, офис). $RAW_TAG_RULE"
+
+        ToolScope.NONE ->
+            "Инструменты в этом запросе недоступны: отвечай готовым текстом по уже полученным " +
+                "результатам. $RAW_TAG_RULE"
     }
 }
 

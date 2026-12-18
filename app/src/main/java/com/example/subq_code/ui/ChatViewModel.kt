@@ -38,8 +38,12 @@ import com.example.subq_code.data.ProjectRepository
 import com.example.subq_code.data.ProviderProfile
 import com.example.subq_code.data.ReasoningEffortPolicy
 import com.example.subq_code.data.SettingsStore
+import com.example.subq_code.data.LIGHT_TOOL_NAMES
 import com.example.subq_code.data.ThinkingMode
+import com.example.subq_code.data.ThinkingModePrompt
+import com.example.subq_code.data.ToolScope
 import com.example.subq_code.data.TurnPlanner
+import com.example.subq_code.data.WebSearchTagParser
 import com.example.subq_code.data.StorageMount
 import com.example.subq_code.data.TesseractOcr
 import com.example.subq_code.data.VoiceCatalog
@@ -1355,9 +1359,19 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                     profileAttachments
                 )
                 val fullTools = executor.toolDefinitions()
-                // Быстро: схемы инструментов не отправляются, но системный промпт
-                // остаётся неизменным, чтобы запрос попадал в Prefix Cache.
-                val toolsForTurn = if (turnPlan.sendTools) fullTools else JSONArray()
+                // Быстро: тяжёлые схемы не отправляются, но интернет-инструменты остаются
+                // (фото уходят обычным image_url), иначе модель печатает вызов поиска сырым XML.
+                val toolsForTurn = when (turnPlan.toolScope) {
+                    ToolScope.FULL -> fullTools
+                    ToolScope.NONE -> JSONArray()
+                    ToolScope.LIGHT -> JSONArray().apply {
+                        for (i in 0 until fullTools.length()) {
+                            val item = fullTools.optJSONObject(i) ?: continue
+                            val name = item.optJSONObject("function")?.optString("name").orEmpty()
+                            if (name in LIGHT_TOOL_NAMES) put(item)
+                        }
+                    }
+                }
                 var rounds = 0
                 val loopGuard = ToolLoopGuard()
                 val completedCalls = mutableSetOf<String>()
@@ -1365,7 +1379,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                 var ocrFallbackDone = false
                 while (rounds < MAX_TOOL_ITERATIONS) {
                     val history = db.messageDao().getMessages(chatId)
-                    val payload = buildMessagesJson(history, projectName)
+                    val payload = buildMessagesJson(history, projectName, turnPlan.toolScope)
                     val toolAcc = sortedMapOf<Int, MutableToolCall>()
                     val textBuf = SanitizedBuffer()
                     val reasonBuf = SanitizedBuffer()
@@ -1390,13 +1404,19 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                                 else -> _state.value.agentStage
                             }
                             _state.update { st ->
-                                st.copy(streamingText = textBuf.toString(), agentStage = stage)
+                                st.copy(
+                                    streamingText = WebSearchTagParser.stripForDisplay(textBuf.toString()),
+                                    agentStage = stage
+                                )
                             }
                         }
                         chunk.reasoning?.let {
                             reasonBuf.append(it)
                             _state.update { st ->
-                                st.copy(streamingReasoning = reasonBuf.toString(), agentStage = "Думаю…")
+                                st.copy(
+                                    streamingReasoning = WebSearchTagParser.stripForDisplay(reasonBuf.toString()),
+                                    agentStage = "Думаю…"
+                                )
                             }
                         }
                         chunk.toolCall?.let { delta ->
@@ -1436,12 +1456,31 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                     // Не исполняем call с битым/пустым JSON-аргументами. Повторы
                     // контролирует ToolLoopGuard: успешный вызов не повторяется,
                     // упавший — может быть повторён один раз, после двух ошибок блокируется.
-                    val calls = toolAcc.values.mapNotNull { t ->
+                    val nativeCalls = toolAcc.values.mapNotNull { t ->
                         val name = t.name ?: return@mapNotNull null
                         val args = t.arguments.toString().trim().ifBlank { "{}" }
                         if (runCatching { JSONObject(args) }.isFailure) return@mapNotNull null
                         ToolCallRequest(t.id ?: "call_${t.index}", name, args)
                     }
+                    // Модель напечатала вызов поиска сырым XML вместо JSON tool_calls:
+                    // вынимаем запросы, выполняем их настоящим web_search и вырезаем теги.
+                    val contentParsed = WebSearchTagParser.parse(textBuf.toString())
+                    val reasoningParsed = WebSearchTagParser.parse(reasonBuf.toString())
+                    val xmlQueries = if (turnPlan.toolScope.sendsWebSearch) {
+                        (contentParsed.queries + reasoningParsed.queries)
+                            .distinctBy { it.lowercase() }
+                            .take(MAX_XML_WEB_SEARCH_CALLS)
+                    } else {
+                        emptyList()
+                    }
+                    val xmlCalls = xmlQueries.mapIndexed { index, query ->
+                        ToolCallRequest(
+                            "call_xml_${rounds}_$index",
+                            "web_search",
+                            JSONObject().put("query", query).toString()
+                        )
+                    }
+                    val calls = nativeCalls + xmlCalls
                     val toolCallsJson = if (calls.isEmpty()) null else JSONArray().apply {
                         calls.forEach { call ->
                             put(
@@ -1459,14 +1498,15 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                             )
                         }
                     }.toString()
-                    val assistantText = textBuf.toString()
-                    if (calls.isNotEmpty() || assistantText.isNotBlank() || reasonBuf.toString().isNotBlank()) {
+                    val assistantText = contentParsed.text.trim()
+                    val assistantReasoning = reasoningParsed.text.trim()
+                    if (calls.isNotEmpty() || assistantText.isNotBlank() || assistantReasoning.isNotBlank()) {
                         db.messageDao().insertMessage(
                             MessageEntity(
                                 chatId = chatId,
                                 role = "assistant",
                                 content = assistantText,
-                                reasoning = reasonBuf.toString(),
+                                reasoning = assistantReasoning,
                                 toolCallsJson = toolCallsJson,
                                 createdAt = System.currentTimeMillis()
                             )
@@ -1549,7 +1589,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                     // без инструментов, чтобы пользователь гарантированно получил текст.
                     _state.update { it.copy(status = "Формирую итоговый ответ…") }
                     val history = db.messageDao().getMessages(chatId)
-                    val payload = buildMessagesJson(history, projectName)
+                    val payload = buildMessagesJson(history, projectName, ToolScope.NONE)
                     val finalText = SanitizedBuffer()
                     val finalReason = SanitizedBuffer()
                     // tools = emptyList(): провайдер не получает описаний инструментов.
@@ -1565,17 +1605,21 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                         }
                         chunk.content?.let {
                             finalText.append(it)
-                            _state.update { st -> st.copy(streamingText = finalText.toString()) }
+                            _state.update { st ->
+                                st.copy(streamingText = WebSearchTagParser.stripForDisplay(finalText.toString()))
+                            }
                         }
                         chunk.reasoning?.let {
                             finalReason.append(it)
-                            _state.update { st -> st.copy(streamingReasoning = finalReason.toString()) }
+                            _state.update { st ->
+                                st.copy(streamingReasoning = WebSearchTagParser.stripForDisplay(finalReason.toString()))
+                            }
                         }
                     }
                     if (result.isFailure) {
                         throw result.exceptionOrNull() ?: IllegalStateException("Ошибка запроса")
                     }
-                    val answer = finalText.toString().trim().ifBlank {
+                    val answer = WebSearchTagParser.parse(finalText.toString()).text.trim().ifBlank {
                         "Готово. Внешний ресурс оказался недоступен, поэтому задача решена " +
                             "на основе уже имеющихся данных."
                     }
@@ -1584,7 +1628,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                             chatId = chatId,
                             role = "assistant",
                             content = answer,
-                            reasoning = finalReason.toString(),
+                            reasoning = WebSearchTagParser.parse(finalReason.toString()).text.trim(),
                             createdAt = System.currentTimeMillis()
                         )
                     )
@@ -1985,11 +2029,18 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private fun buildMessagesJson(history: List<MessageEntity>, projectName: String): JSONArray {
+    private fun buildMessagesJson(
+        history: List<MessageEntity>,
+        projectName: String,
+        toolScope: ToolScope? = null
+    ): JSONArray {
         val array = JSONArray()
+        val system = SYSTEM_PROMPT.replace("{project}", projectName).replace("{git_settings}", gitPromptBlock())
         array.put(JSONObject().apply {
             put("role", "system")
-            put("content", SYSTEM_PROMPT.replace("{project}", projectName).replace("{git_settings}", gitPromptBlock()))
+            // Режимная приписка стоит в самом конце: статичный префикс не меняется
+            // и по-прежнему попадает в Prefix Cache.
+            put("content", if (toolScope == null) system else system + "\n\n" + ThinkingModePrompt.instruction(toolScope))
         })
         history.filter { it.role == "summary" }.forEach { summary ->
             array.put(JSONObject().apply {
@@ -2014,7 +2065,9 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
 
                     "assistant" -> {
                         put("role", "assistant")
-                        put("content", message.content)
+                        // Сырые XML-теги из истории (от нестандартных моделей) не должны
+                        // подсказывать модели повторять их вместо настоящего вызова.
+                        put("content", WebSearchTagParser.stripOnly(message.content))
                         message.toolCallsJson?.let { put("tool_calls", JSONArray(it)) }
                     }
 
@@ -2142,6 +2195,9 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
 
         /** Сколько последовательных раундов вызовов инструментов допускается в одном ответе. */
         private const val MAX_TOOL_ITERATIONS = 30
+
+        /** Потолок поисков, вынутых из сырого XML одного ответа модели. */
+        private const val MAX_XML_WEB_SEARCH_CALLS = 3
 
         /** Голосовой режим: ответ будет озвучен, поэтому он короткий и разговорный. */
         private const val VOICE_MODE_INSTRUCTION =

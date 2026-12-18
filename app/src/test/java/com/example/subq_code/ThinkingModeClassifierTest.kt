@@ -3,6 +3,8 @@ package com.example.subq_code
 import com.example.subq_code.data.RequestProfile
 import com.example.subq_code.data.ThinkingMode
 import com.example.subq_code.data.ThinkingModeClassifier
+import com.example.subq_code.data.ThinkingModePrompt
+import com.example.subq_code.data.ToolScope
 import com.example.subq_code.data.TurnPlanner
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -10,25 +12,27 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * Режимы ответа: Быстро убирает схемы инструментов и просит low reasoning_effort,
- * Глубокое мышление оставляет полный набор и high, Авто классифицирует запрос.
- * Системный префикс планировщик не трогает по построению (TurnPlan хранит только
- * профиль, флаг инструментов и глубину), поэтому он остаётся прежним для Prefix Cache.
+ * Режимы ответа: Быстро оставляет только веб-инструменты и просит low reasoning_effort,
+ * Глубокое мышление даёт полный набор и high, Авто классифицирует запрос.
+ * Системный префикс планировщик не трогает по построению: режимная приписка
+ * добавляется в конец промпта, поэтому префикс остаётся прежним для Prefix Cache.
  */
 class ThinkingModeClassifierTest {
 
     @Test
-    fun fastModeDropsToolsAndUsesLowEffort() {
+    fun fastModeKeepsWebToolsAndUsesLowEffort() {
         val plan = TurnPlanner.plan(ThinkingMode.FAST, "```kotlin\nfun main() {}\n```", 2)
         assertEquals(RequestProfile.FAST, plan.profile)
-        assertFalse("в Быстром режиме схемы инструментов не отправляются", plan.sendTools)
+        assertEquals("в Быстром режиме остаются web_search и fetch_url", ToolScope.LIGHT, plan.toolScope)
+        assertTrue("веб-поиск должен быть доступен, иначе модель печатает сырой XML", plan.sendTools)
         assertEquals("low", plan.reasoningEffort)
     }
 
     @Test
-    fun deepModeKeepsToolsAndUsesHighEffort() {
+    fun deepModeKeepsAllToolsAndUsesHighEffort() {
         val plan = TurnPlanner.plan(ThinkingMode.DEEP, "Привет")
         assertEquals(RequestProfile.DEEP, plan.profile)
+        assertEquals(ToolScope.FULL, plan.toolScope)
         assertTrue(plan.sendTools)
         assertEquals("high", plan.reasoningEffort)
     }
@@ -66,6 +70,30 @@ class ThinkingModeClassifierTest {
     fun fastModeIgnoresTextClassification() {
         // Явный Быстро не переключается на Глубокое даже для кода.
         assertEquals(RequestProfile.FAST, ThinkingModeClassifier.resolve(ThinkingMode.FAST, "Gradle build error", 3))
+    }
+
+    @Test
+    fun autoSearchRequestStaysFastWithWebTools() {
+        val plan = TurnPlanner.plan(ThinkingMode.AUTO, "Поищи в инете DeepSeek V4")
+        assertEquals(RequestProfile.FAST, plan.profile)
+        assertEquals(ToolScope.LIGHT, plan.toolScope)
+    }
+
+    @Test
+    fun lightPromptListsAvailableToolsAndForbidsRawTags() {
+        val note = ThinkingModePrompt.instruction(ToolScope.LIGHT)
+        assertTrue(note.contains("web_search"))
+        assertTrue(note.contains("fetch_url"))
+        assertTrue(note.contains("<web_search>"))
+        assertTrue(note.contains("НИКОГДА"))
+        assertFalse(note.contains("доступен полный набор"))
+    }
+
+    @Test
+    fun finalAnswerPromptHasNoTools() {
+        val note = ThinkingModePrompt.instruction(ToolScope.NONE)
+        assertTrue(note.contains("недоступны"))
+        assertFalse(ToolScope.NONE.sendsWebSearch)
     }
 
     @Test
