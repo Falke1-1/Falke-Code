@@ -16,7 +16,7 @@
   <img alt="Platform" src="https://img.shields.io/badge/platform-Android-3DDC84?logo=android&logoColor=white"/>
   <img alt="Kotlin" src="https://img.shields.io/badge/Kotlin-2.2-7F52FF?logo=kotlin&logoColor=white"/>
   <img alt="Compose" src="https://img.shields.io/badge/UI-Jetpack%20Compose%20%C2%B7%20Material%203-4285F4"/>
-  <img alt="Version" src="https://img.shields.io/badge/version-v3.8.4-2BE6B0"/>
+  <img alt="Version" src="https://img.shields.io/badge/version-v3.8.5-2BE6B0"/>
 </p>
 
 ---
@@ -78,7 +78,8 @@ Most mobile coding assistants retrieve a few snippets with RAG and hope the answ
 | **Transparent reasoning** | Live SSE streaming of `reasoning_content` into a collapsible "Reasoning" block, separate from the answer. |
 | **20+ local tools** | File I/O (`read_file`, `write_file`, `edit_file`, `list_files`, `delete_file`), storage discovery, sandboxed `run_shell`, web search, URL fetch, app launch, NetBeans project generator. |
 | **Full Git via JGit** | `clone`, `init`, `status`, `diff`, `commit`, `log`, `push`, `pull`, `restore` — the agent reads saved Git settings instead of asking for the URL or token in chat. |
-| **Hybrid vision + OCR** | A photo goes directly to a multimodal model when available; otherwise SubQ Code searches every configured provider for a working vision model, and falls back to offline ML Kit OCR. Math is requested as strict LaTeX, diagrams are described in detail. |
+| **Direct vision + OCR** | A photo is prepared in the background (EXIF rotation, 1568 px, JPEG 85%) and sent straight to the selected multimodal model; offline ML Kit (Latin) + Tesseract (rus+eng) OCR is a silent fallback only when the model answers 400 that images are unsupported. |
+| **Auto / Fast / Deep thinking** | One-tap text switch by the model picker: Fast drops the tool schemas and asks for low reasoning effort while the system prefix stays unchanged for cache hits; Deep sends every tool with high effort; Auto classifies in under 1 ms. |
 | **Live artifacts** | Generated HTML/SVG opens in a full-screen WebView preview ("Смотреть ▶"). |
 | **USB OTG / SAF** | Read tasks and write results to external drives and SD cards through the Storage Access Framework. |
 | **Defense mode** | For educational Java/NetBeans work, answers include a compact "🎓 На защиту (кратко)" cheat-sheet of 2–3 sentences per task. |
@@ -96,7 +97,7 @@ SubQ Code is a single-module, fully native Android app. There is no WebView-base
 | Persistence | Room (chats, messages, model cache), `EncryptedSharedPreferences` |
 | Networking | OkHttp with SSE streaming (`reasoning_content`, `tool_calls`, usage) |
 | Git | JGit 6.10 |
-| Vision / OCR | Multimodal API models + ML Kit Text Recognition 16.0.1 |
+| Vision / OCR | Multimodal API models + ML Kit Text Recognition 16.0.1 + Tesseract4Android 4.8 (rus+eng) |
 | Build | Gradle Kotlin DSL, Android Gradle Plugin 9, JDK 25 toolchain |
 
 ```text
@@ -142,7 +143,7 @@ This validated long-context stability, tool-call reliability and memory behavior
 | **Use of long context** | Whole-repo work without RAG or chunking, dynamic `/models` limits, live token accounting, 80% auto-summarization and 95.1% prefix caching on a 4M-token window. |
 | **Technical execution** | Native Kotlin 2.2 / Compose app with Room, SSE streaming, JGit, ML Kit OCR, Keystore encryption, SandboxGuard, a 20+ tool executor and a custom Canvas mascot; validated over 10 hours and 3,000+ tool calls on a real device. |
 | **Usefulness** | A developer can clone, edit, build, commit and push a project entirely from a phone, including voice-only operation and camera parsing of math and diagrams. |
-| **Originality** | A mobile-first autonomous agent built around an ultra-long context instead of retrieval, with a hybrid cross-provider vision pipeline and a hardware-backed security model. |
+| **Originality** | A mobile-first autonomous agent built around an ultra-long context instead of retrieval, with direct multimodal photo input, a sub-millisecond mode classifier and a hardware-backed security model. |
 
 ## Build from source
 
@@ -168,7 +169,7 @@ API keys and Git credentials are entered in the app settings at runtime and stor
 
 ## Download
 
-The latest APK is published in [GitHub Releases](https://github.com/Falke1-1/SubQ-Code/releases/latest) (**v3.8.4**). Starting with v3.8.4, release APKs are signed with the developer's official release key (`CN=Falke1-1`); the key itself is not distributed with the source. Because v3.8.3 and earlier used a development key, upgrading from them requires uninstalling the old version once.
+The latest APK is published in [GitHub Releases](https://github.com/Falke1-1/SubQ-Code/releases/latest) (**v3.8.5**). Starting with v3.8.4, release APKs are signed with the developer's official release key (`CN=Falke1-1`); the key itself is not distributed with the source. Because v3.8.3 and earlier used a development key, upgrading from them requires uninstalling the old version once.
 
 ## Documentation and brand assets
 

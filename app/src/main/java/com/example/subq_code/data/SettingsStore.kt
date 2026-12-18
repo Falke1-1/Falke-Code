@@ -140,10 +140,11 @@ class SettingsStore(context: Context) {
         plain.edit().putString("base_url_${provider.id}", url.trim()).apply()
     }
 
-    var reasoningEffort: String
-        get() = plain.getString("reasoning_effort", "medium") ?: "medium"
+    /** Режим мышления: "auto" (по умолчанию), "fast" или "deep". */
+    var thinkingMode: String
+        get() = plain.getString("thinking_mode", "auto") ?: "auto"
         set(value) {
-            plain.edit().putString("reasoning_effort", value).apply()
+            plain.edit().putString("thinking_mode", value).apply()
         }
 
     var activeProject: String

@@ -25,8 +25,8 @@ android {
         applicationId = "com.example.subq_code"
         minSdk = 24
         targetSdk = 35
-        versionCode = 50
-        versionName = "3.8.4"
+        versionCode = 51
+        versionName = "3.8.5"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -92,6 +92,7 @@ dependencies {
     implementation(libs.jgit)
     implementation(libs.slf4j.nop)
     implementation(libs.mlkit.text.recognition)
+    implementation(libs.tesseract4android)
     testImplementation(libs.junit)
     androidTestImplementation(platform(libs.androidx.compose.bom))
     androidTestImplementation(libs.androidx.compose.ui.test.junit4)

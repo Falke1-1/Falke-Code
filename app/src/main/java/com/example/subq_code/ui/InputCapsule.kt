@@ -76,6 +76,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
+import com.example.subq_code.data.ThinkingMode
 import com.example.subq_code.ui.theme.SubQAccent
 import com.example.subq_code.ui.theme.SubQAccentSoft
 import com.example.subq_code.ui.theme.SubQBlack
@@ -205,6 +206,39 @@ fun MatrixPixelSpinner(
     }
 }
 
+/** Компактный текстовый переключатель режима: Авто / Быстро / Глубокое мышление. */
+@Composable
+private fun ThinkingModeSwitch(mode: ThinkingMode, onSelect: (ThinkingMode) -> Unit) {
+    val s = LocalAppStrings.current
+    val options = listOf(
+        ThinkingMode.AUTO to s.t("Авто", "Auto"),
+        ThinkingMode.FAST to s.t("Быстро", "Fast"),
+        ThinkingMode.DEEP to s.t("Глубокое мышление", "Deep thinking")
+    )
+    Row(
+        Modifier
+            .clip(RoundedCornerShape(6.dp))
+            .background(SubQSurfaceHigh)
+            .padding(1.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        options.forEach { (option, label) ->
+            val selected = option == mode
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = if (selected) SubQAccent else SubQMuted,
+                maxLines = 1,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(5.dp))
+                    .background(if (selected) SubQAccentSoft else Color.Transparent)
+                    .clickable { onSelect(option) }
+                    .padding(horizontal = 4.dp, vertical = 2.dp)
+            )
+        }
+    }
+}
+
 private fun shortModelLabel(id: String): String {
     if (id.isBlank()) return "модель"
     val short = id.substringAfterLast('/').ifBlank { id }
@@ -216,7 +250,7 @@ fun InputCapsule(
     text: String,
     onTextChange: (String) -> Unit,
     attachments: List<Attachment>,
-    effort: String,
+    thinkingMode: ThinkingMode,
     modelId: String,
     isStreaming: Boolean,
     status: String?,
@@ -228,7 +262,7 @@ fun InputCapsule(
     onCompress: () -> Unit,
     onAttach: () -> Unit,
     onRemoveAttachment: (Int) -> Unit,
-    onCycleEffort: () -> Unit,
+    onSelectThinkingMode: (ThinkingMode) -> Unit,
     onOpenModelPicker: () -> Unit,
     onSend: () -> Unit,
     onStop: () -> Unit
@@ -400,19 +434,10 @@ fun InputCapsule(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            Surface(
-                                color = SubQAccentSoft,
-                                shape = RoundedCornerShape(6.dp),
-                                modifier = Modifier
-                                    .clickable(onClick = onCycleEffort)
-                            ) {
-                                Text(
-                                    text = effortLabel(effort),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = SubQAccent,
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
-                                )
-                            }
+                            ThinkingModeSwitch(
+                                mode = thinkingMode,
+                                onSelect = onSelectThinkingMode
+                            )
                             Surface(
                                 color = SubQSurfaceHigh,
                                 shape = RoundedCornerShape(6.dp),

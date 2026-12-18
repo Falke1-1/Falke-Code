@@ -14,7 +14,7 @@ build/
 .externalNativeBuild
 .cxx
 local.properties
-.qwen/tmp/
+.qwen/
 .screenshots_archive/
 .idea/
 *.apk
