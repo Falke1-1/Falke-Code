@@ -16,7 +16,7 @@
   <img alt="Platform" src="https://img.shields.io/badge/platform-Android-3DDC84?logo=android&logoColor=white"/>
   <img alt="Kotlin" src="https://img.shields.io/badge/Kotlin-2.2-7F52FF?logo=kotlin&logoColor=white"/>
   <img alt="Compose" src="https://img.shields.io/badge/UI-Jetpack%20Compose%20%C2%B7%20Material%203-4285F4"/>
-  <img alt="Version" src="https://img.shields.io/badge/version-v3.8.5-2BE6B0"/>
+  <img alt="Version" src="https://img.shields.io/badge/version-v3.8.6-2BE6B0"/>
 </p>
 
 ---
@@ -79,7 +79,7 @@ Most mobile coding assistants retrieve a few snippets with RAG and hope the answ
 | **20+ local tools** | File I/O (`read_file`, `write_file`, `edit_file`, `list_files`, `delete_file`), storage discovery, sandboxed `run_shell`, web search, URL fetch, app launch, NetBeans project generator. |
 | **Full Git via JGit** | `clone`, `init`, `status`, `diff`, `commit`, `log`, `push`, `pull`, `restore` — the agent reads saved Git settings instead of asking for the URL or token in chat. |
 | **Direct vision + OCR** | A photo is prepared in the background (EXIF rotation, 1568 px, JPEG 85%) and sent straight to the selected multimodal model; offline ML Kit (Latin) + Tesseract (rus+eng) OCR is a silent fallback only when the model answers 400 that images are unsupported. |
-| **Auto / Fast / Deep thinking** | One-tap text switch by the model picker: Fast drops the tool schemas and asks for low reasoning effort while the system prefix stays unchanged for cache hits; Deep sends every tool with high effort; Auto classifies in under 1 ms. |
+| **Auto / Fast / Deep thinking** | One-tap text switch by the model picker: Fast keeps only the web tools (`web_search`, `fetch_url`) and asks for low reasoning effort while the system prefix stays unchanged for cache hits; Deep sends every tool with high effort; Auto classifies in under 1 ms. Raw `<web_search>` XML printed by non-standard models is turned into a real tool call and never shown in the bubble. |
 | **Faster first token** | The API connection is warmed up once in the background on entering a chat or switching provider (3 s timeout, errors ignored), and incoming SSE tokens are batched in a 32 ms window before `StateFlow` updates (~30 UI updates per second instead of hundreds). |
 | **Live artifacts** | Generated HTML/SVG opens in a full-screen WebView preview ("Смотреть ▶"). |
 | **USB OTG / SAF** | Read tasks and write results to external drives and SD cards through the Storage Access Framework. |
@@ -99,7 +99,7 @@ SubQ Code is a single-module, fully native Android app. There is no WebView-base
 | Networking | OkHttp with SSE streaming (`reasoning_content`, `tool_calls`, usage), coalesced into 32 ms UI updates |
 | Git | JGit 6.10 |
 | Vision / OCR | Native direct multimodal image pipeline (EXIF/1568px JPEG) + offline fallback ML Kit 16.0.1 & Tesseract4Android 4.8 (rus+eng) |
-| Thinking modes | On-device classifier: Auto / Fast / Deep, per-turn tool filtering and `reasoning_effort` with a 400-driven per-model fallback |
+| Thinking modes | On-device classifier: Auto / Fast / Deep, per-turn tool filtering (Fast keeps the web tools), a mode note appended after the stable prefix, `reasoning_effort` with a 400-driven per-model fallback, and a parser that converts raw `<web_search>` XML into real tool calls |
 | Build | Gradle Kotlin DSL, Android Gradle Plugin 9, JDK 25 toolchain |
 
 All image work is native and on-device: photos are decoded, EXIF-rotated, scaled to 1568 px and JPEG-compressed locally before sending, and the OCR fallback (ML Kit for Latin, Tesseract for Cyrillic) runs entirely offline on the phone. No third-party vision service is called and the selected model is never substituted.
@@ -124,7 +124,7 @@ The 4M-token window is treated as a first-class engineering resource, not a mark
 4. **Automatic summarization at 80%.** When the dialogue approaches the window limit, SubQ Code compresses older turns into a structured summary while preserving the task, decisions, file paths and open questions, then continues seamlessly.
 5. **Prefix caching.** The stable system prompt and tool schema prefix are reused across turns, which measured a **95.1% prefix cache hit rate** during the stress test — long context without paying full price for it on every call.
 6. **Streaming tool loop.** Reasoning, answer text and tool calls arrive over one SSE connection and are appended back into the same context, so the agent never restarts from scratch. Text deltas are coalesced in a 32 ms window before the UI state updates, while tool calls, usage and completion chunks pass through immediately.
-7. **Fast turns without losing the cache.** The Auto / Fast / Deep switch shapes each turn on the device: Fast omits the tool schemas and asks for low reasoning effort, Deep sends every tool with high effort, and Auto classifies the message in under 1 ms. The system prompt prefix is never rewritten, so every mode still hits the prefix cache.
+7. **Fast turns without losing the cache.** The Auto / Fast / Deep switch shapes each turn on the device: Fast keeps only the web tools and asks for low reasoning effort, Deep sends every tool with high effort, and Auto classifies the message in under 1 ms. The system prompt prefix is never rewritten (the mode note is appended at its end), so every mode still hits the prefix cache. If a model prints a tool call as raw `<web_search>` XML, the client extracts the query, runs the real tool and strips the tags.
 
 ## Real-device validation
 
@@ -174,7 +174,7 @@ API keys and Git credentials are entered in the app settings at runtime and stor
 
 ## Download
 
-The latest APK is published in [GitHub Releases](https://github.com/Falke1-1/SubQ-Code/releases/latest) (**v3.8.5**). Starting with v3.8.4, release APKs are signed with the developer's official release key (`CN=Falke1-1`); the key itself is not distributed with the source. Because v3.8.3 and earlier used a development key, upgrading from them requires uninstalling the old version once.
+The latest APK is published in [GitHub Releases](https://github.com/Falke1-1/SubQ-Code/releases/latest) (**v3.8.6**). Starting with v3.8.4, release APKs are signed with the developer's official release key (`CN=Falke1-1`); the key itself is not distributed with the source. Because v3.8.3 and earlier used a development key, upgrading from them requires uninstalling the old version once.
 
 ## Documentation and brand assets
 
