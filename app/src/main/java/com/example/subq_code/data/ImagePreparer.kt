@@ -7,74 +7,69 @@ import android.graphics.Matrix
 import android.media.ExifInterface
 import android.net.Uri
 import android.util.Base64
+import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 
-/** Готовое к отправке изображение: уже повёрнуто по EXIF и уменьшено до 1600px. */
+/** Готовое к отправке изображение: уже повёрнуто по EXIF, уменьшено и сжато в JPEG. */
 data class PreparedImage(
     val base64: String,
     val mimeType: String,
     val width: Int,
     val height: Int
-)
+) {
+    val dataUri: String get() = "data:$mimeType;base64,$base64"
+}
 
 /**
- * Подготовка фото и скриншотов к распознаванию: правильная ориентация EXIF,
- * уменьшение до 1600px по длинной стороне и сжатие без «мыла», чтобы
- * многоэтажные дроби, степени и подписи на чертежах оставались читаемыми.
+ * Подготовка фото к прямой мультимодальной отправке: правильная ориентация EXIF,
+ * уменьшение до 1568px по длинной стороне и JPEG 85% — баланс читаемости формул,
+ * таблиц и текста с размером base64, который держится в памяти.
  */
 object ImagePreparer {
 
-    const val MAX_EDGE = 1600
-    private const val JPEG_QUALITY = 95
+    const val MAX_EDGE = 1568
+    private const val JPEG_QUALITY = 85
 
-    fun prepare(
-        resolver: ContentResolver,
-        uri: Uri,
-        sourceMime: String = "image/png"
-    ): PreparedImage? {
+    fun prepare(resolver: ContentResolver, uri: Uri): PreparedImage? {
+        val bytes = resolver.openInputStream(uri)?.use { it.readBytes() } ?: return null
+        return prepare(bytes)
+    }
+
+    /** Тяжёлая часть (декодирование, поворот, масштаб, JPEG) выполняется на Dispatchers.Default. */
+    fun prepare(bytes: ByteArray): PreparedImage? {
+        if (bytes.isEmpty()) return null
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
         if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
 
         val options = BitmapFactory.Options().apply {
             inSampleSize = sampleSizeFor(bounds.outWidth, bounds.outHeight)
             inPreferredConfig = Bitmap.Config.ARGB_8888
         }
-        val decoded = resolver.openInputStream(uri)
-            ?.use { BitmapFactory.decodeStream(it, null, options) }
-            ?: return null
+        val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options) ?: return null
 
-        val orientation = resolver.openInputStream(uri)?.use { stream ->
-            runCatching {
-                ExifInterface(stream).getAttributeInt(
-                    ExifInterface.TAG_ORIENTATION,
-                    ExifInterface.ORIENTATION_NORMAL
-                )
-            }.getOrDefault(ExifInterface.ORIENTATION_NORMAL)
-        } ?: ExifInterface.ORIENTATION_NORMAL
+        val orientation = runCatching {
+            ExifInterface(ByteArrayInputStream(bytes)).getAttributeInt(
+                ExifInterface.TAG_ORIENTATION,
+                ExifInterface.ORIENTATION_NORMAL
+            )
+        }.getOrDefault(ExifInterface.ORIENTATION_NORMAL)
 
         val oriented = applyOrientation(decoded, orientation)
         if (oriented !== decoded) decoded.recycle()
         val scaled = fitWithin(oriented, MAX_EDGE)
         if (scaled !== oriented) oriented.recycle()
 
-        // Скриншоты и чертежи остаются PNG (без JPEG-артефактов у мелких подписей),
-        // фотографии сжимаются в JPEG высокого качества.
-        val keepPng = sourceMime.equals("image/png", ignoreCase = true)
         val out = ByteArrayOutputStream()
-        if (keepPng) {
-            scaled.compress(Bitmap.CompressFormat.PNG, 100, out)
-        } else {
-            scaled.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, out)
-        }
+        scaled.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, out)
         val width = scaled.width
         val height = scaled.height
         scaled.recycle()
-        val bytes = out.toByteArray()
-        if (bytes.isEmpty()) return null
+        val jpeg = out.toByteArray()
+        if (jpeg.isEmpty()) return null
         return PreparedImage(
-            base64 = Base64.encodeToString(bytes, Base64.NO_WRAP),
-            mimeType = if (keepPng) "image/png" else "image/jpeg",
+            base64 = Base64.encodeToString(jpeg, Base64.NO_WRAP),
+            mimeType = "image/jpeg",
             width = width,
             height = height
         )

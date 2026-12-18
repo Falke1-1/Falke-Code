@@ -74,8 +74,31 @@ class LlmClient {
         .readTimeout(20, TimeUnit.SECONDS)
         .build()
 
+    /** Прогрев TLS-соединения: короткий таймаут, чтобы не тратить батарею. */
+    private val warmUpClient = client.newBuilder()
+        .connectTimeout(3, TimeUnit.SECONDS)
+        .readTimeout(3, TimeUnit.SECONDS)
+        .writeTimeout(3, TimeUnit.SECONDS)
+        .build()
+
     fun cancel() {
         activeCall?.cancel()
+    }
+
+    /**
+     * Однократный фоновый прогрев соединения с активным API-хостом. Все ошибки
+     * глушатся: прогрев не должен влиять ни на чат, ни на UI.
+     */
+    suspend fun warmUp(baseUrl: String) = withContext(Dispatchers.IO) {
+        runCatching {
+            val request = Request.Builder()
+                .url(endpoint(baseUrl))
+                .head()
+                .header("User-Agent", USER_AGENT)
+                .build()
+            warmUpClient.newCall(request).execute().use { }
+        }
+        Unit
     }
 
     /**
@@ -197,9 +220,11 @@ class LlmClient {
         model: String,
         messages: JSONArray,
         tools: JSONArray?,
-        reasoningEffort: String,
+        reasoningEffort: String?,
         onChunk: (StreamChunk) -> Unit
     ): Result<Unit> = withContext(Dispatchers.IO) {
+        val batcher = SseChunkBatcher(sink = onChunk)
+        fun emitChunk(chunk: StreamChunk) = batcher.accept(chunk)
         try {
             val url = endpoint(baseUrl)
             val body = JSONObject().apply {
@@ -208,7 +233,9 @@ class LlmClient {
                 put("stream", true)
                 put("temperature", temperatureFor(model))
                 if (tools != null && tools.length() > 0) put("tools", tools)
-                put("reasoning_effort", reasoningEffort.lowercase())
+                reasoningEffort?.takeIf { it.isNotBlank() }?.let {
+                    put("reasoning_effort", it.lowercase())
+                }
             }
             val request = Request.Builder()
                 .url(url)
@@ -243,9 +270,9 @@ class LlmClient {
                             retryable = false
                         )
                     }
-                    emitMessageContent(message, onChunk)
-                    obj?.let { parseUsage(it)?.let(onChunk) }
-                    onChunk(StreamChunk(done = true))
+                    emitMessageContent(message) { emitChunk(it) }
+                    obj?.let { parseUsage(it)?.let { usage -> emitChunk(usage) } }
+                    emitChunk(StreamChunk(done = true))
                     return@use
                 }
                 val source = response.body?.source() ?: throw IOException("Пустой ответ сервера")
@@ -256,11 +283,11 @@ class LlmClient {
                     val data = line.removePrefix("data:").trim()
                     if (data.isEmpty()) continue
                     if (data == "[DONE]") {
-                        onChunk(StreamChunk(done = true))
+                        emitChunk(StreamChunk(done = true))
                         break
                     }
                     val obj = runCatching { JSONObject(data) }.getOrNull() ?: continue
-                    parseChunk(obj)?.let(onChunk)
+                    parseChunk(obj)?.let { emitChunk(it) }
                 }
             }
             Result.success(Unit)
@@ -279,6 +306,7 @@ class LlmClient {
         } catch (e: Exception) {
             Result.failure(e)
         } finally {
+            batcher.flush()
             activeCall = null
         }
     }

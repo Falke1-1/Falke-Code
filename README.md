@@ -16,12 +16,12 @@
   <img alt="Platform" src="https://img.shields.io/badge/platform-Android-3DDC84?logo=android&logoColor=white"/>
   <img alt="Kotlin" src="https://img.shields.io/badge/Kotlin-2.2-7F52FF?logo=kotlin&logoColor=white"/>
   <img alt="Compose" src="https://img.shields.io/badge/UI-Jetpack%20Compose%20%C2%B7%20Material%203-4285F4"/>
-  <img alt="Version" src="https://img.shields.io/badge/version-v3.8.4-2BE6B0"/>
+  <img alt="Version" src="https://img.shields.io/badge/version-v3.8.5-2BE6B0"/>
 </p>
 
 ---
 
-SubQ Code is a native Android application that turns a phone into a real coding agent, not a chat viewer. It runs a full agent loop on-device: it reads and edits project files, executes sandboxed shell commands, works with USB OTG and SD-card storage, commits and pushes through JGit, listens and speaks in a hands-free voice loop, and parses math, diagrams and tables from camera photos.
+SubQ Code is a native Android application that turns a phone into a real coding agent, not a chat viewer. It runs a full agent loop on-device: it reads and edits project files, executes sandboxed shell commands, works with USB OTG and SD-card storage, commits and pushes through JGit, listens and speaks in a hands-free voice loop, and sends camera photos directly to the selected multimodal model, with fully on-device OCR as a fallback.
 
 It is powered by the **SubQ API** and the **SubQ Savant 1.4** model with an **ultra-long 4M-token context window** — large enough to hold entire repositories, build logs and long multi-turn sessions without losing the thread.
 
@@ -78,7 +78,9 @@ Most mobile coding assistants retrieve a few snippets with RAG and hope the answ
 | **Transparent reasoning** | Live SSE streaming of `reasoning_content` into a collapsible "Reasoning" block, separate from the answer. |
 | **20+ local tools** | File I/O (`read_file`, `write_file`, `edit_file`, `list_files`, `delete_file`), storage discovery, sandboxed `run_shell`, web search, URL fetch, app launch, NetBeans project generator. |
 | **Full Git via JGit** | `clone`, `init`, `status`, `diff`, `commit`, `log`, `push`, `pull`, `restore` — the agent reads saved Git settings instead of asking for the URL or token in chat. |
-| **Hybrid vision + OCR** | A photo goes directly to a multimodal model when available; otherwise SubQ Code searches every configured provider for a working vision model, and falls back to offline ML Kit OCR. Math is requested as strict LaTeX, diagrams are described in detail. |
+| **Direct vision + OCR** | A photo is prepared in the background (EXIF rotation, 1568 px, JPEG 85%) and sent straight to the selected multimodal model; offline ML Kit (Latin) + Tesseract (rus+eng) OCR is a silent fallback only when the model answers 400 that images are unsupported. |
+| **Auto / Fast / Deep thinking** | One-tap text switch by the model picker: Fast drops the tool schemas and asks for low reasoning effort while the system prefix stays unchanged for cache hits; Deep sends every tool with high effort; Auto classifies in under 1 ms. |
+| **Faster first token** | The API connection is warmed up once in the background on entering a chat or switching provider (3 s timeout, errors ignored), and incoming SSE tokens are batched in a 32 ms window before `StateFlow` updates (~30 UI updates per second instead of hundreds). |
 | **Live artifacts** | Generated HTML/SVG opens in a full-screen WebView preview ("Смотреть ▶"). |
 | **USB OTG / SAF** | Read tasks and write results to external drives and SD cards through the Storage Access Framework. |
 | **Defense mode** | For educational Java/NetBeans work, answers include a compact "🎓 На защиту (кратко)" cheat-sheet of 2–3 sentences per task. |
@@ -94,10 +96,13 @@ SubQ Code is a single-module, fully native Android app. There is no WebView-base
 | UI | Jetpack Compose, Material 3 |
 | State | MVVM + `StateFlow` (`AndroidViewModel`) |
 | Persistence | Room (chats, messages, model cache), `EncryptedSharedPreferences` |
-| Networking | OkHttp with SSE streaming (`reasoning_content`, `tool_calls`, usage) |
+| Networking | OkHttp with SSE streaming (`reasoning_content`, `tool_calls`, usage), coalesced into 32 ms UI updates |
 | Git | JGit 6.10 |
-| Vision / OCR | Multimodal API models + ML Kit Text Recognition 16.0.1 |
+| Vision / OCR | Native direct multimodal image pipeline (EXIF/1568px JPEG) + offline fallback ML Kit 16.0.1 & Tesseract4Android 4.8 (rus+eng) |
+| Thinking modes | On-device classifier: Auto / Fast / Deep, per-turn tool filtering and `reasoning_effort` with a 400-driven per-model fallback |
 | Build | Gradle Kotlin DSL, Android Gradle Plugin 9, JDK 25 toolchain |
+
+All image work is native and on-device: photos are decoded, EXIF-rotated, scaled to 1568 px and JPEG-compressed locally before sending, and the OCR fallback (ML Kit for Latin, Tesseract for Cyrillic) runs entirely offline on the phone. No third-party vision service is called and the selected model is never substituted.
 
 ```text
 app/src/main/java/com/example/subq_code/
@@ -118,7 +123,8 @@ The 4M-token window is treated as a first-class engineering resource, not a mark
 3. **Live token meter.** The composer shows context usage in real time (exact API usage tokens when available, a local estimate otherwise), including the base64/image overhead. Tapping the chip opens a detailed usage popover.
 4. **Automatic summarization at 80%.** When the dialogue approaches the window limit, SubQ Code compresses older turns into a structured summary while preserving the task, decisions, file paths and open questions, then continues seamlessly.
 5. **Prefix caching.** The stable system prompt and tool schema prefix are reused across turns, which measured a **95.1% prefix cache hit rate** during the stress test — long context without paying full price for it on every call.
-6. **Streaming tool loop.** Reasoning, answer text and tool calls arrive over one SSE connection and are appended back into the same context, so the agent never restarts from scratch.
+6. **Streaming tool loop.** Reasoning, answer text and tool calls arrive over one SSE connection and are appended back into the same context, so the agent never restarts from scratch. Text deltas are coalesced in a 32 ms window before the UI state updates, while tool calls, usage and completion chunks pass through immediately.
+7. **Fast turns without losing the cache.** The Auto / Fast / Deep switch shapes each turn on the device: Fast omits the tool schemas and asks for low reasoning effort, Deep sends every tool with high effort, and Auto classifies the message in under 1 ms. The system prompt prefix is never rewritten, so every mode still hits the prefix cache.
 
 ## Real-device validation
 
@@ -140,9 +146,9 @@ This validated long-context stability, tool-call reliability and memory behavior
 | Criterion | How SubQ Code addresses it |
 | --- | --- |
 | **Use of long context** | Whole-repo work without RAG or chunking, dynamic `/models` limits, live token accounting, 80% auto-summarization and 95.1% prefix caching on a 4M-token window. |
-| **Technical execution** | Native Kotlin 2.2 / Compose app with Room, SSE streaming, JGit, ML Kit OCR, Keystore encryption, SandboxGuard, a 20+ tool executor and a custom Canvas mascot; validated over 10 hours and 3,000+ tool calls on a real device. |
+| **Technical execution** | Native Kotlin 2.2 / Compose app with Room, SSE streaming batched into 32 ms UI updates, JGit, a direct multimodal photo pipeline with on-device ML Kit + Tesseract OCR fallback, a sub-millisecond thinking-mode classifier, Keystore encryption, SandboxGuard, a 20+ tool executor and a custom Canvas mascot; validated over 10 hours and 3,000+ tool calls on a real device. |
 | **Usefulness** | A developer can clone, edit, build, commit and push a project entirely from a phone, including voice-only operation and camera parsing of math and diagrams. |
-| **Originality** | A mobile-first autonomous agent built around an ultra-long context instead of retrieval, with a hybrid cross-provider vision pipeline and a hardware-backed security model. |
+| **Originality** | A mobile-first autonomous agent built around an ultra-long context instead of retrieval, with direct multimodal photo input, a sub-millisecond mode classifier and a hardware-backed security model. |
 
 ## Build from source
 
@@ -168,7 +174,7 @@ API keys and Git credentials are entered in the app settings at runtime and stor
 
 ## Download
 
-The latest APK is published in [GitHub Releases](https://github.com/Falke1-1/SubQ-Code/releases/latest) (**v3.8.4**). Starting with v3.8.4, release APKs are signed with the developer's official release key (`CN=Falke1-1`); the key itself is not distributed with the source. Because v3.8.3 and earlier used a development key, upgrading from them requires uninstalling the old version once.
+The latest APK is published in [GitHub Releases](https://github.com/Falke1-1/SubQ-Code/releases/latest) (**v3.8.5**). Starting with v3.8.4, release APKs are signed with the developer's official release key (`CN=Falke1-1`); the key itself is not distributed with the source. Because v3.8.3 and earlier used a development key, upgrading from them requires uninstalling the old version once.
 
 ## Documentation and brand assets
 

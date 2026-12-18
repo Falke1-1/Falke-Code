@@ -69,8 +69,8 @@ import com.example.subq_code.ui.theme.SubQSurfaceHigh
 import com.example.subq_code.ui.theme.SubQText
 import com.example.subq_code.ui.theme.SubQYellow
 
-const val APP_VERSION = "3.8.4"
-const val APP_VERSION_LABEL = "v3.8.4 · Personal"
+const val APP_VERSION = "3.8.5"
+const val APP_VERSION_LABEL = "v3.8.5 · Personal"
 
 /**
  * Стеклянная панель в стиле iOS Liquid Glass: полупрозрачная подложка,
@@ -187,12 +187,6 @@ fun VersionBadge(modifier: Modifier = Modifier, compact: Boolean = false) {
             )
         )
     }
-}
-
-fun effortLabel(effort: String): String = when (effort.lowercase()) {
-    "low" -> "Low"
-    "high" -> "High"
-    else -> "Medium"
 }
 
 /**

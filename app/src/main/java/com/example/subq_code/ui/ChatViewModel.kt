@@ -22,10 +22,13 @@ import androidx.lifecycle.viewModelScope
 import com.example.subq_code.data.AppDatabase
 import com.example.subq_code.data.CachedModelEntity
 import com.example.subq_code.data.ChatEntity
+import com.example.subq_code.data.DirectImagePayloadBuilder
 import com.example.subq_code.data.ExternalStorage
 import com.example.subq_code.data.FileNode
 import com.example.subq_code.data.GitManager
 import com.example.subq_code.data.GitState
+import com.example.subq_code.data.ImageFallbackPolicy
+import com.example.subq_code.data.ImagePayloadCache
 import com.example.subq_code.data.ImagePreparer
 import com.example.subq_code.data.MessageEntity
 import com.example.subq_code.data.OcrReader
@@ -33,8 +36,12 @@ import com.example.subq_code.data.ElevenLabsClient
 import com.example.subq_code.data.ModelCatalog
 import com.example.subq_code.data.ProjectRepository
 import com.example.subq_code.data.ProviderProfile
+import com.example.subq_code.data.ReasoningEffortPolicy
 import com.example.subq_code.data.SettingsStore
+import com.example.subq_code.data.ThinkingMode
+import com.example.subq_code.data.TurnPlanner
 import com.example.subq_code.data.StorageMount
+import com.example.subq_code.data.TesseractOcr
 import com.example.subq_code.data.VoiceCatalog
 import com.example.subq_code.data.VoiceEngineKind
 import com.example.subq_code.data.VoiceProfile
@@ -72,6 +79,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.net.URI
 import java.util.Locale
 
 enum class MessageRole { USER, ASSISTANT, TOOL, SUMMARY }
@@ -89,10 +97,11 @@ data class UiMessage(
 data class Attachment(
     val name: String,
     val mimeType: String,
-    val base64: String = "",
+    /** Ключ в ImagePayloadCache: сам base64 живёт вне UI-состояния и очищается после отправки. */
+    val cacheKey: String? = null,
     val textContent: String? = null
 ) {
-    val isImage: Boolean get() = base64.isNotEmpty() && mimeType.startsWith("image/")
+    val isImage: Boolean get() = !cacheKey.isNullOrBlank()
     val isText: Boolean get() = textContent != null
     val kindLabel: String get() = when {
         isImage -> "IMG"
@@ -145,7 +154,7 @@ data class ChatUiState(
     val isCompressing: Boolean = false,
     val provider: ProviderProfile = ProviderProfile.SUBQ,
     val modelId: String = "",
-    val effort: String = "medium",
+    val thinkingMode: ThinkingMode = ThinkingMode.AUTO,
     val projectName: String = "",
     val projects: List<String> = emptyList(),
     val projectFiles: List<FileNode> = emptyList(),
@@ -192,6 +201,9 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     private val projects = ProjectRepository(app)
     private val llm = LlmClient()
     private val gate = RequestGate()
+    private val imageCache = ImagePayloadCache()
+    private val warmedHosts = mutableSetOf<String>()
+    private val reasoningUnsupportedModels = mutableSetOf<String>()
 
     private val _state = MutableStateFlow(ChatUiState())
     val state: StateFlow<ChatUiState> = _state.asStateFlow()
@@ -278,7 +290,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                 modelId = modelId,
                 contextLimit = limit,
                 contextPercent = contextPercentFor(it.contextTokens, limit),
-                effort = settings.reasoningEffort,
+                thinkingMode = ThinkingMode.fromId(settings.thinkingMode),
                 baseUrl = settings.baseUrl(provider),
                 hasApiKey = settings.hasApiKey(provider),
                 permissionMode = settings.permissionMode,
@@ -294,6 +306,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             )
         }
         loadCachedModels(provider)
+        warmUpConnection(settings.baseUrl(provider))
     }
 
     /**
@@ -317,6 +330,15 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         settings.appLanguage = language.code
         settings.languageChosen = true
         _state.update { it.copy(language = language) }
+    }
+
+    /** Однократный прогрев TLS для активного хоста: вход в чат или смена провайдера. */
+    private fun warmUpConnection(baseUrl: String) {
+        val host = runCatching { URI(baseUrl).host }.getOrNull().orEmpty()
+        if (host.isBlank() || !warmedHosts.add(host)) return
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { llm.warmUp(baseUrl) }
+        }
     }
 
     // ---------------- Чаты ----------------
@@ -367,6 +389,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         activeChatId.value = id
         lastApiUsageTokens = null
         chatApprovals.clear()
+        warmUpConnection(settings.baseUrl(settings.provider))
         viewModelScope.launch {
             val chat = db.chatDao().getChat(id)
             _state.update {
@@ -485,6 +508,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             )
         }
         loadCachedModels(provider)
+        warmUpConnection(settings.baseUrl(provider))
     }
 
     fun saveProviderConfig(provider: ProviderProfile, apiKey: String, modelId: String, baseUrl: String) {
@@ -506,6 +530,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                 notice = "Настройки ${provider.label} сохранены"
             )
         }
+        warmUpConnection(settings.baseUrl(provider))
     }
 
     /** Реальный лимит: сохранённый из API для этого провайдера, иначе каталог/эвристика, иначе 0 («Авто»). */
@@ -584,7 +609,10 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                 notice = "Модель: $id · ${provider.label}"
             )
         }
-        if (provider != current) loadCachedModels(provider)
+        if (provider != current) {
+            loadCachedModels(provider)
+            warmUpConnection(settings.baseUrl(provider))
+        }
     }
 
     fun refreshModels() {
@@ -646,14 +674,9 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun cycleEffort() {
-        val next = when (_state.value.effort) {
-            "low" -> "medium"
-            "medium" -> "high"
-            else -> "low"
-        }
-        settings.reasoningEffort = next
-        _state.update { it.copy(effort = next) }
+    fun setThinkingMode(mode: ThinkingMode) {
+        settings.thinkingMode = mode.id
+        _state.update { it.copy(thinkingMode = mode) }
     }
 
     fun dismissError() {
@@ -961,19 +984,43 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         if (uris.isEmpty()) return
         viewModelScope.launch(Dispatchers.IO) {
             val resolver = getApplication<Application>().contentResolver
-            val items = uris.mapNotNull { uri ->
-                runCatching {
-                    val mime = resolver.getType(uri) ?: "image/png"
-                    val name = queryName(uri) ?: "image_${System.currentTimeMillis()}.png"
-                    val prepared = ImagePreparer.prepare(resolver, uri, mime) ?: return@runCatching null
-                    Attachment(name, prepared.mimeType, prepared.base64)
-                }.getOrNull()
+            val items = mutableListOf<Attachment>()
+            uris.forEach { uri ->
+                try {
+                    prepareImageAttachment(resolver, uri)?.let(items::add)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    // Битое фото не должно ломать остальные вложения.
+                }
             }
-            _state.update { it.copy(attachments = it.attachments + items) }
+            if (items.isNotEmpty()) {
+                _state.update { it.copy(attachments = it.attachments + items) }
+            }
         }
     }
 
+    /**
+     * Готовит фото сразу при выборе: чтение URI на IO, поворот/масштаб/JPEG на
+     * Default, затем base64 кладётся в ImagePayloadCache. Кнопка «Отправить»
+     * уже не выполняет тяжёлую работу.
+     */
+    private suspend fun prepareImageAttachment(resolver: ContentResolver, uri: Uri): Attachment? {
+        val (name, bytes) = withContext(Dispatchers.IO) {
+            val displayName = queryName(uri) ?: "image_${System.currentTimeMillis()}.jpg"
+            val data = resolver.openInputStream(uri)?.use { it.readBytes() }
+            displayName to data
+        }
+        if (bytes == null || bytes.isEmpty()) return null
+        val prepared = withContext(Dispatchers.Default) { ImagePreparer.prepare(bytes) } ?: return null
+        val key = "img_${System.nanoTime()}"
+        imageCache.put(key, prepared.dataUri)
+        return Attachment(name, prepared.mimeType, cacheKey = key)
+    }
+
     fun removeAttachment(index: Int) {
+        val removed = _state.value.attachments.getOrNull(index)
+        removed?.cacheKey?.let(imageCache::remove)
         _state.update { it.copy(attachments = it.attachments.filterIndexed { i, _ -> i != index }) }
     }
 
@@ -984,15 +1031,13 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             var remaining = MAX_ATTACHMENT_CHARS
             var skipped = 0
             val items = mutableListOf<Attachment>()
-            uris.forEach { uri ->
-                runCatching {
+            for (uri in uris) {
+                try {
                     val mime = resolver.getType(uri) ?: "application/octet-stream"
                     val name = queryName(uri) ?: "file_${System.currentTimeMillis()}"
                     when {
                         mime.startsWith("image/") -> {
-                            ImagePreparer.prepare(resolver, uri, mime)?.let { prepared ->
-                                items += Attachment(name, prepared.mimeType, prepared.base64)
-                            }
+                            prepareImageAttachment(resolver, uri)?.let(items::add)
                         }
 
                         mime == "application/pdf" -> {
@@ -1028,6 +1073,10 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
 
                         else -> skipped++
                     }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    skipped++
                 }
             }
             withContext(Dispatchers.Main) {
@@ -1065,10 +1114,16 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                                 page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
                                 val out = ByteArrayOutputStream()
                                 bitmap.compress(Bitmap.CompressFormat.JPEG, 70, out)
+                                val key = "pdf_${System.nanoTime()}_$i"
+                                imageCache.put(
+                                    key,
+                                    "data:image/jpeg;base64," +
+                                        Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
+                                )
                                 result += Attachment(
                                     name = "$name · стр.${i + 1}",
                                     mimeType = "image/jpeg",
-                                    base64 = Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
+                                    cacheKey = key
                                 )
                             } finally {
                                 bitmap.recycle()
@@ -1238,13 +1293,18 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                     return@launch
                 }
             }
+            val imagePayloads = attachments.mapNotNull { attachment ->
+                attachment.cacheKey?.let { key -> imageCache.get(key)?.let { key to it } }
+            }.toMap()
             if (insertUser) {
-                // Фото разбирается уже здесь: для мультимодальной модели уходит напрямую,
-                // для текстовой — через vision-модель или офлайн OCR в текст запроса.
-                val userContent = buildUserContent(userText, attachments, provider, baseUrl, apiKey, model)
+                // Фото всегда уходит выбранной модели напрямую; офлайн OCR включается
+                // только если провайдер ответил 400 «изображения не поддерживаются».
+                val userContent = buildUserContent(userText, attachments, imagePayloads)
                 db.messageDao().insertMessage(
                     MessageEntity(chatId = chatId, role = "user", content = userContent, createdAt = now)
                 )
+                // Кэш подготовленных base64 больше не нужен: payload уже в сообщении.
+                imageCache.removeAll(imagePayloads.keys)
                 val currentTitle = _state.value.activeChatTitle
                 if (currentTitle.isBlank() || currentTitle == "Новый чат") {
                     val title = autoTitleFor(userText, attachments)
@@ -1279,19 +1339,40 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                     mounts,
                     getApplication()
                 )
+                val profileText = userText.ifBlank {
+                    _state.value.messages.lastOrNull { it.role == MessageRole.USER }?.content.orEmpty()
+                }
+                val profileAttachments = if (attachments.isNotEmpty()) {
+                    attachments.size
+                } else if (profileText.contains("\"image_url\"")) {
+                    1
+                } else {
+                    0
+                }
+                val turnPlan = TurnPlanner.plan(
+                    _state.value.thinkingMode,
+                    profileText,
+                    profileAttachments
+                )
+                val fullTools = executor.toolDefinitions()
+                // Быстро: схемы инструментов не отправляются, но системный промпт
+                // остаётся неизменным, чтобы запрос попадал в Prefix Cache.
+                val toolsForTurn = if (turnPlan.sendTools) fullTools else JSONArray()
                 var rounds = 0
                 val loopGuard = ToolLoopGuard()
                 val completedCalls = mutableSetOf<String>()
                 var needsFinalAnswer = true
+                var ocrFallbackDone = false
                 while (rounds < MAX_TOOL_ITERATIONS) {
                     val history = db.messageDao().getMessages(chatId)
                     val payload = buildMessagesJson(history, projectName)
-                    val toolsJson = executor.toolDefinitions()
                     val toolAcc = sortedMapOf<Int, MutableToolCall>()
                     val textBuf = SanitizedBuffer()
                     val reasonBuf = SanitizedBuffer()
 
-                    val result = runWithRetry(baseUrl, apiKey, model, payload, toolsJson) { chunk ->
+                    val result = runWithRetry(
+                        baseUrl, apiKey, model, payload, toolsForTurn, turnPlan.reasoningEffort
+                    ) { chunk ->
                         chunk.promptTokens?.let { tokens ->
                             lastApiUsageTokens = tokens
                             _state.update { st ->
@@ -1333,7 +1414,23 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                         }
                     }
                     if (result.isFailure) {
-                        throw result.exceptionOrNull() ?: IllegalStateException("Ошибка запроса")
+                        val error = result.exceptionOrNull() ?: IllegalStateException("Ошибка запроса")
+                        val http = error as? LlmHttpException
+                        if (!ocrFallbackDone && http != null &&
+                            ImageFallbackPolicy.shouldUseOcr(http.code, http.message) &&
+                            replaceLastUserImageWithOcr(chatId)
+                        ) {
+                            ocrFallbackDone = true
+                            _state.update {
+                                it.copy(
+                                    status = "Модель не приняла фото · офлайн OCR…",
+                                    streamingText = "",
+                                    streamingReasoning = ""
+                                )
+                            }
+                            continue
+                        }
+                        throw error
                     }
 
                     // Не исполняем call с битым/пустым JSON-аргументами. Повторы
@@ -1456,7 +1553,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                     val finalText = SanitizedBuffer()
                     val finalReason = SanitizedBuffer()
                     // tools = emptyList(): провайдер не получает описаний инструментов.
-                    val result = runWithRetry(baseUrl, apiKey, model, payload, JSONArray()) { chunk ->
+                    val result = runWithRetry(baseUrl, apiKey, model, payload, JSONArray(), null) { chunk ->
                         chunk.promptTokens?.let { tokens ->
                             lastApiUsageTokens = tokens
                             _state.update { st ->
@@ -1698,7 +1795,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                 )
             }
             val summary = StringBuilder()
-            val result = runWithRetry(baseUrl, apiKey, model, payload, null) { chunk ->
+            val result = runWithRetry(baseUrl, apiKey, model, payload, null, null) { chunk ->
                 chunk.content?.let { summary.append(it) }
             }
             if (result.isFailure) {
@@ -1753,10 +1850,13 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         model: String,
         messages: JSONArray,
         tools: JSONArray?,
+        reasoningEffort: String?,
         onChunk: (StreamChunk) -> Unit
     ): Result<Unit> {
         val delays = listOf(2_000L, 5_000L, 12_000L)
         var attempt = 0
+        // Модель, единожды ответившая 400 на reasoning_effort, больше его не получает.
+        var effort = if (model in reasoningUnsupportedModels) null else reasoningEffort
         while (true) {
             gate.acquire()
             var emitted = false
@@ -1766,7 +1866,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                 model = model,
                 messages = messages,
                 tools = tools,
-                reasoningEffort = _state.value.effort
+                reasoningEffort = effort
             ) { chunk ->
                 emitted = true
                 onChunk(chunk)
@@ -1778,6 +1878,13 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             val error = result.exceptionOrNull()
             val http = error as? LlmHttpException
             gate.onFailure()
+            if (http != null && effort != null &&
+                ReasoningEffortPolicy.isUnsupported(http.code, http.message)
+            ) {
+                reasoningUnsupportedModels += model
+                effort = null
+                continue
+            }
             if (http != null && http.retryable && !emitted && attempt < delays.size) {
                 val wait = http.retryAfterMs ?: delays[attempt]
                 attempt++
@@ -1792,172 +1899,87 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /**
-     * Собирает содержимое запроса. Мультимодальная модель получает изображение
-     * напрямую; текстовой модели фото сначала переводится в текст vision-моделью
-     * (если она есть в списке провайдера) или офлайн OCR ML Kit.
+     * Собирает содержимое запроса: фото всегда уходит выбранной модели напрямую
+     * стандартным мультимодальным content-массивом. Сторонние vision-модели не
+     * ищутся и текущий провайдер не подменяется.
      */
-    private suspend fun buildUserContent(
+    private fun buildUserContent(
         text: String,
         attachments: List<Attachment>,
-        provider: ProviderProfile,
-        baseUrl: String,
-        apiKey: String,
-        model: String
+        imagePayloads: Map<String, String>
     ): String {
         val textFiles = attachments.mapNotNull { attachment ->
-            attachment.textContent?.let { content -> "Файл ${attachment.name}:\n```\n$content\n```" }
+            attachment.textContent?.let { content -> attachment.name to content }
         }
-        val images = attachments.filter { it.isImage }
-        val extra = StringBuilder()
-        val directImages = mutableListOf<Attachment>()
-        if (images.isNotEmpty()) {
-            if (ModelCatalog.supportsVision(provider, model)) {
-                directImages += images
-            } else {
-                images.forEachIndexed { index, image ->
-                    _state.update {
-                        it.copy(status = "Разбираю изображение ${index + 1}/${images.size}…")
-                    }
-                    val analysis = analyzeImage(image, model)
-                    extra.append("\n\n[Разбор изображения «${image.name}»]")
-                    if (analysis.isBlank()) {
-                        extra.append("\nНе удалось распознать изображение.")
+        val imageDataUris = attachments.mapNotNull { attachment ->
+            attachment.cacheKey?.let { imagePayloads[it] }
+        }
+        val payload = DirectImagePayloadBuilder.build(text, textFiles, imageDataUris)
+        if (!payload.hasImages) return payload.text
+        return JSONArray().apply {
+            if (payload.text.isNotBlank()) {
+                put(JSONObject().apply {
+                    put("type", "text")
+                    put("text", payload.text)
+                })
+            }
+            payload.imageDataUris.forEach { uri ->
+                put(JSONObject().apply {
+                    put("type", "image_url")
+                    put("image_url", JSONObject().apply { put("url", uri) })
+                })
+            }
+        }.toString()
+    }
+
+    /**
+     * Запасной путь на случай 400 «изображения не поддерживаются»: один раз
+     * распознаём фото последнего вопроса офлайн (ML Kit OCR) и заменяем
+     * мультимодальное сообщение текстом, чтобы запрос мог пройти.
+     */
+    private suspend fun replaceLastUserImageWithOcr(chatId: Long): Boolean {
+        val lastUser = db.messageDao().getMessages(chatId).lastOrNull { it.role == "user" }
+            ?: return false
+        val array = runCatching { JSONArray(lastUser.content) }.getOrNull() ?: return false
+        val texts = mutableListOf<String>()
+        val ocrBlocks = mutableListOf<String>()
+        for (i in 0 until array.length()) {
+            val item = array.optJSONObject(i) ?: continue
+            when (item.optString("type")) {
+                "text" -> item.optString("text").takeIf { it.isNotBlank() }?.let(texts::add)
+                "image_url" -> {
+                    val url = item.optJSONObject("image_url")?.optString("url").orEmpty()
+                    val base64 = url.substringAfter("base64,", "")
+                    if (base64.isBlank()) continue
+                    val ocr = withContext(Dispatchers.IO) { readWithOcr(base64) }
+                    ocrBlocks += if (ocr.isBlank()) {
+                        "[Изображение: текст не распознан]"
                     } else {
-                        extra.append('\n').append(analysis)
+                        "[Текст с изображения, офлайн OCR]\n$ocr"
                     }
                 }
             }
         }
-        val combined = (listOf(text) + textFiles + listOf(extra.toString().trim()))
-            .filter { it.isNotBlank() }
-            .joinToString("\n\n")
-        if (directImages.isEmpty()) return combined
-        val array = JSONArray()
-        if (combined.isNotBlank()) {
-            array.put(JSONObject().apply {
-                put("type", "text")
-                put("text", combined)
-            })
-        }
-        directImages.forEach { attachment ->
-            array.put(JSONObject().apply {
-                put("type", "image_url")
-                put("image_url", JSONObject().apply {
-                    put("url", "data:${attachment.mimeType};base64,${attachment.base64}")
-                })
-            })
-        }
-        return array.toString()
-    }
-
-    private data class VisionTarget(
-        val provider: ProviderProfile,
-        val model: String,
-        val baseUrl: String,
-        val apiKey: String
-    )
-
-    private suspend fun analyzeImage(image: Attachment, currentModel: String): String {
-        describeWithVisionModel(image, currentModel)?.let { return it }
-        return readWithOcr(image)
+        if (ocrBlocks.isEmpty()) return false
+        db.messageDao().updateMessageContent(lastUser.id, (texts + ocrBlocks).joinToString("\n\n"))
+        return true
     }
 
     /**
-     * Кросс-провайдерный разбор фото: пробуем vision-модели всех настроенных
-     * провайдеров (SubQ, Polza.ai, Custom и добавленных позже), пока одна не
-     * ответит. Для кириллицы это важнее офлайн OCR ML Kit, который знает
-     * только латиницу.
+     * Офлайн OCR ML Kit + Tesseract. ML Kit быстрее и точнее для латиницы, но не
+     * знает кириллицу, поэтому русский результат Tesseract имеет приоритет.
      */
-    private suspend fun describeWithVisionModel(
-        image: Attachment,
-        currentModel: String
-    ): String? {
-        var targets = knownVisionTargets(currentModel)
-        if (targets.isEmpty()) {
-            _state.update { it.copy(status = "Ищу vision-модель для фото…") }
-            targets = discoverVisionTargets(currentModel)
-        }
-        if (targets.isEmpty()) return null
-        for (target in targets.take(MAX_VISION_ATTEMPTS)) {
-            _state.update {
-                it.copy(
-                    status = "Распознаю фото: ${target.provider.label} · " +
-                        "${target.model.substringAfterLast('/')}…"
-                )
-            }
-            requestVision(image, target)?.let { return it }
-        }
-        return null
-    }
-
-    /** Кандидаты из кэша моделей каждого провайдера, выбранных моделей и каталога. */
-    private suspend fun knownVisionTargets(currentModel: String): List<VisionTarget> {
-        val targets = mutableListOf<VisionTarget>()
-        ProviderProfile.entries.forEach { provider ->
-            val apiKey = settings.apiKey(provider).trim()
-            val baseUrl = settings.baseUrl(provider).trim()
-            val customNoKey =
-                provider == ProviderProfile.CUSTOM && apiKey.isBlank() && baseUrl.isNotBlank()
-            if (baseUrl.isBlank() || (apiKey.isBlank() && !customNoKey)) return@forEach
-            val cached = runCatching {
-                db.modelCacheDao().getModels(provider.id).map { it.modelId }
-            }.getOrDefault(emptyList())
-            val ids = cached + settings.selectedModel(provider) + provider.quickModels +
-                provider.defaultModel + ModelCatalog.forProvider(provider).map { it.id }
-            ModelCatalog.visionModels(provider, ids, exclude = currentModel).forEach { model ->
-                targets += VisionTarget(provider, model, baseUrl, apiKey)
-            }
-        }
-        return targets.distinctBy { it.provider.id to it.model }
-    }
-
-    /** Живой поиск по /models, если ни в одном кэше vision-модели не нашлось. */
-    private suspend fun discoverVisionTargets(currentModel: String): List<VisionTarget> {
-        val targets = mutableListOf<VisionTarget>()
-        ProviderProfile.entries.forEach { provider ->
-            val apiKey = settings.apiKey(provider).trim()
-            if (apiKey.isBlank()) return@forEach
-            val baseUrl = settings.baseUrl(provider).trim()
-            if (baseUrl.isBlank()) return@forEach
-            val ids = llm.listModels(baseUrl, apiKey).getOrNull()?.map { it.id } ?: return@forEach
-            ModelCatalog.visionModels(provider, ids, exclude = currentModel).forEach { model ->
-                targets += VisionTarget(provider, model, baseUrl, apiKey)
-            }
-        }
-        return targets.distinctBy { it.provider.id to it.model }
-    }
-
-    private suspend fun requestVision(image: Attachment, target: VisionTarget): String? {
-        val messages = JSONArray().put(JSONObject().apply {
-            put("role", "user")
-            put("content", JSONArray().apply {
-                put(JSONObject().apply {
-                    put("type", "text")
-                    put("text", VISION_READ_PROMPT)
-                })
-                put(JSONObject().apply {
-                    put("type", "image_url")
-                    put("image_url", JSONObject().apply {
-                        put("url", "data:${image.mimeType};base64,${image.base64}")
-                    })
-                })
-            })
-        })
-        val answer = StringBuilder()
-        val result = llm.streamChat(
-            target.baseUrl, target.apiKey, target.model, messages, null, "low"
-        ) { chunk ->
-            chunk.content?.let { answer.append(it) }
-        }
-        return if (result.isSuccess) answer.toString().trim().takeIf { it.isNotEmpty() } else null
-    }
-
-    /** Офлайн-запасной путь: ML Kit OCR с сохранением блоков и строк. */
-    private suspend fun readWithOcr(image: Attachment): String {
-        val bitmap = withContext(Dispatchers.IO) { ImagePreparer.decode(image.base64) } ?: return ""
+    private suspend fun readWithOcr(base64: String): String {
+        val bitmap = ImagePreparer.decode(base64) ?: return ""
         return try {
-            val raw = OcrReader.read(bitmap)
-            if (raw.isBlank()) "" else "Офлайн OCR (ML Kit, блоки и строки сохранены):\n$raw"
+            val mlkit = OcrReader.read(bitmap)
+            val tesseract = TesseractOcr.read(getApplication(), bitmap)
+            val raw = when {
+                tesseract.any { it in '\u0400'..'\u04FF' } -> tesseract
+                mlkit.isNotBlank() -> mlkit
+                else -> tesseract
+            }
+            if (raw.isBlank()) "" else "Офлайн OCR (ML Kit + Tesseract, блоки и строки сохранены):\n$raw"
         } finally {
             bitmap.recycle()
         }
@@ -2120,15 +2142,6 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
 
         /** Сколько последовательных раундов вызовов инструментов допускается в одном ответе. */
         private const val MAX_TOOL_ITERATIONS = 30
-
-        /** Сколько vision-моделей разных провайдеров пробуем за один разбор фото. */
-        private const val MAX_VISION_ATTEMPTS = 4
-
-        /** Промпт vision-модели: текст, формулы в LaTeX и подробное описание фигур. */
-        private const val VISION_READ_PROMPT =
-            "Перепиши весь текст с картинки, все математические формулы и многоэтажные дроби " +
-                "запиши в строгом LaTeX, а все геометрические фигуры, графики, схемы и таблицы " +
-                "подробно опиши со всеми числами и обозначениями"
 
         /** Голосовой режим: ответ будет озвучен, поэтому он короткий и разговорный. */
         private const val VOICE_MODE_INSTRUCTION =

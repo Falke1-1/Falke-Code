@@ -235,7 +235,7 @@ fun SubQApp(viewModel: ChatViewModel = viewModel()) {
                     text = input,
                     onTextChange = { input = it },
                     attachments = state.attachments,
-                    effort = state.effort,
+                    thinkingMode = state.thinkingMode,
                     modelId = state.modelId,
                     isStreaming = state.isStreaming,
                     status = state.status,
@@ -247,7 +247,7 @@ fun SubQApp(viewModel: ChatViewModel = viewModel()) {
                     onCompress = { viewModel.compressContext() },
                     onAttach = { showAttachMenu = true },
                     onRemoveAttachment = { viewModel.removeAttachment(it) },
-                    onCycleEffort = { viewModel.cycleEffort() },
+                    onSelectThinkingMode = { viewModel.setThinkingMode(it) },
                     onOpenModelPicker = { showModelPicker = true },
                     onSend = {
                         viewModel.send(input)

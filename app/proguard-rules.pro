@@ -75,6 +75,11 @@
 -dontwarn com.google.mlkit.**
 -dontwarn com.google.android.gms.**
 
+# ---- Tesseract (OCR, JNI) ----
+-keep class com.googlecode.tesseract.android.** { *; }
+-keep class com.googlecode.leptonica.android.** { *; }
+-dontwarn com.googlecode.**
+
 # ---- Прочее ----
 -dontwarn org.conscrypt.**
 -dontwarn org.bouncycastle.**
