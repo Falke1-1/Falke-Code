@@ -80,6 +80,7 @@ Most mobile coding assistants retrieve a few snippets with RAG and hope the answ
 | **Full Git via JGit** | `clone`, `init`, `status`, `diff`, `commit`, `log`, `push`, `pull`, `restore` — the agent reads saved Git settings instead of asking for the URL or token in chat. |
 | **Direct vision + OCR** | A photo is prepared in the background (EXIF rotation, 1568 px, JPEG 85%) and sent straight to the selected multimodal model; offline ML Kit (Latin) + Tesseract (rus+eng) OCR is a silent fallback only when the model answers 400 that images are unsupported. |
 | **Auto / Fast / Deep thinking** | One-tap text switch by the model picker: Fast drops the tool schemas and asks for low reasoning effort while the system prefix stays unchanged for cache hits; Deep sends every tool with high effort; Auto classifies in under 1 ms. |
+| **Faster first token** | The API connection is warmed up once in the background on entering a chat or switching provider (3 s timeout, errors ignored), and incoming SSE tokens are batched in a 32 ms window before `StateFlow` updates (~30 UI updates per second instead of hundreds). |
 | **Live artifacts** | Generated HTML/SVG opens in a full-screen WebView preview ("Смотреть ▶"). |
 | **USB OTG / SAF** | Read tasks and write results to external drives and SD cards through the Storage Access Framework. |
 | **Defense mode** | For educational Java/NetBeans work, answers include a compact "🎓 На защиту (кратко)" cheat-sheet of 2–3 sentences per task. |
