@@ -140,6 +140,7 @@ fun SubQApp(viewModel: ChatViewModel = viewModel()) {
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     var showSettings by remember { mutableStateOf(false) }
     var showFiles by remember { mutableStateOf(false) }
+    var showUsage by remember { mutableStateOf(false) }
     // Голосовой чат переживает поворот экрана: иначе Activity пересоздаётся и режим теряется.
     var showVoiceChat by rememberSaveable { mutableStateOf(false) }
     var showAttachMenu by remember { mutableStateOf(false) }
@@ -200,6 +201,10 @@ fun SubQApp(viewModel: ChatViewModel = viewModel()) {
                     showVoiceChat = true
                     scope.launch { drawerState.close() }
                 },
+                onUsage = {
+                    showUsage = true
+                    scope.launch { drawerState.close() }
+                },
                 onSelectChat = { id ->
                     viewModel.selectChat(id)
                     scope.launch { drawerState.close() }
@@ -242,6 +247,7 @@ fun SubQApp(viewModel: ChatViewModel = viewModel()) {
                     contextTokens = state.contextTokens,
                     contextPercent = state.contextPercent,
                     contextLimit = state.contextLimit,
+                    contextLayers = state.contextLayers,
                     bugMood = state.bugMood(),
                     isCompressing = state.isCompressing,
                     onCompress = { viewModel.compressContext() },
@@ -249,6 +255,8 @@ fun SubQApp(viewModel: ChatViewModel = viewModel()) {
                     onRemoveAttachment = { viewModel.removeAttachment(it) },
                     onSelectThinkingMode = { viewModel.setThinkingMode(it) },
                     onOpenModelPicker = { showModelPicker = true },
+                    onOpenUsage = { showUsage = true },
+                    focusRequestAt = state.focusInputAt,
                     onSend = {
                         viewModel.send(input)
                         input = ""
@@ -263,6 +271,9 @@ fun SubQApp(viewModel: ChatViewModel = viewModel()) {
                 onDismissError = { viewModel.dismissError() },
                 onDismissNotice = { viewModel.dismissNotice() },
                 onApproval = { viewModel.respondApproval(it) },
+                onAskUser = { selected, custom -> viewModel.respondAskUser(selected, custom) },
+                onSkipAskUser = { viewModel.skipAskUser() },
+                onLoopGuard = { viewModel.respondLoopGuard(it) },
                 onRegenerate = { viewModel.regenerate() },
                 onPreview = { code, language -> preview = PreviewContent(code, language) }
             )
@@ -307,6 +318,11 @@ fun SubQApp(viewModel: ChatViewModel = viewModel()) {
             onSaveGit = { remote, token, name, email ->
                 viewModel.saveGitConfig(remote, token, name, email)
             },
+            onSaveMcp = { id, name, url, transport, header, token ->
+                viewModel.saveMcpServer(id, name, url, transport, header, token)
+            },
+            onDeleteMcp = { viewModel.deleteMcpServer(it) },
+            onToggleMcp = { id, enabled -> viewModel.setMcpServerEnabled(id, enabled) },
             onSetLanguage = { viewModel.setAppLanguage(it) }
         )
     }
@@ -322,6 +338,28 @@ fun SubQApp(viewModel: ChatViewModel = viewModel()) {
             onApproval = { viewModel.respondApproval(it) },
             onSynthesize = { text, voice -> viewModel.synthesizeSpeech(text, voice) }
         )
+    }
+    if (showUsage) {
+        val usageSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = { showUsage = false },
+            sheetState = usageSheetState,
+            containerColor = SubQGlass,
+            contentColor = SubQText,
+            dragHandle = { BottomSheetHandle() }
+        ) {
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 12.dp, vertical = 6.dp)
+            ) {
+                UsagePanel(
+                    samples = state.telemetrySamples,
+                    onDismiss = { showUsage = false }
+                )
+            }
+        }
     }
     if (showFiles) {
         FilesSheet(

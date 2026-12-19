@@ -36,6 +36,8 @@ data class StreamChunk(
     val toolCall: ToolCallDelta? = null,
     val done: Boolean = false,
     val promptTokens: Int? = null,
+    val cachedTokens: Int? = null,
+    val completionTokens: Int? = null,
     val totalTokens: Int? = null
 )
 
@@ -362,9 +364,29 @@ class LlmClient {
         } else {
             0
         }
+        val completion = if (usage.has("completion_tokens") && !usage.isNull("completion_tokens")) {
+            usage.optInt("completion_tokens", 0)
+        } else {
+            0
+        }
+        // Prefix Cache провайдеры отдают по-разному: OpenAI-совместимые через
+        // prompt_tokens_details.cached_tokens, часть шлюзов плоским cached_tokens
+        // или cache_read_input_tokens.
+        val details = usage.optJSONObject("prompt_tokens_details")
+        val cached = when {
+            details != null && details.has("cached_tokens") && !details.isNull("cached_tokens") ->
+                details.optInt("cached_tokens", 0)
+            usage.has("cached_tokens") && !usage.isNull("cached_tokens") ->
+                usage.optInt("cached_tokens", 0)
+            usage.has("cache_read_input_tokens") && !usage.isNull("cache_read_input_tokens") ->
+                usage.optInt("cache_read_input_tokens", 0)
+            else -> 0
+        }
         if (prompt <= 0 && total <= 0) return null
         return StreamChunk(
             promptTokens = prompt.takeIf { it > 0 },
+            cachedTokens = cached.takeIf { it > 0 },
+            completionTokens = completion.takeIf { it > 0 },
             totalTokens = total.takeIf { it > 0 }
         )
     }
@@ -399,6 +421,8 @@ class LlmClient {
                 reasoning = reasoning,
                 toolCall = toolDelta,
                 promptTokens = usageChunk?.promptTokens,
+                cachedTokens = usageChunk?.cachedTokens,
+                completionTokens = usageChunk?.completionTokens,
                 totalTokens = usageChunk?.totalTokens
             )
         }

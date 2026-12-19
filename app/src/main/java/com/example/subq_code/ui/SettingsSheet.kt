@@ -71,6 +71,10 @@ fun SettingsSheet(
     onPreviewVoice: (VoiceProfile) -> Unit = {},
     onSaveElevenKey: (String) -> Unit = {},
     onSaveGit: (String, String, String, String) -> Unit = { _, _, _, _ -> },
+    onSaveMcp: (Long?, String, String, String, String, String) -> Unit =
+        { _, _, _, _, _, _ -> },
+    onDeleteMcp: (Long) -> Unit = {},
+    onToggleMcp: (Long, Boolean) -> Unit = { _, _ -> },
     onSetLanguage: (AppLanguage) -> Unit = {}
 ) {
     val s = LocalAppStrings.current
@@ -84,6 +88,11 @@ fun SettingsSheet(
     var gitToken by remember { mutableStateOf("") }
     var gitAuthor by remember { mutableStateOf(state.gitAuthorName) }
     var gitEmail by remember { mutableStateOf(state.gitAuthorEmail) }
+    var mcpName by remember { mutableStateOf("") }
+    var mcpUrl by remember { mutableStateOf("") }
+    var mcpToken by remember { mutableStateOf("") }
+    var mcpAuthHeader by remember { mutableStateOf("Authorization") }
+    var mcpTransport by remember { mutableStateOf("http") }
 
     LaunchedEffect(state.provider.id) {
         apiKey = ""
@@ -439,6 +448,151 @@ fun SettingsSheet(
             Spacer(Modifier.height(6.dp))
             Text(
                 "JGit работает полностью на телефоне: коммиты локально, push/pull в облако. Токен хранится в EncryptedSharedPreferences.",
+                style = MaterialTheme.typography.bodySmall,
+                color = SubQMuted
+            )
+            Spacer(Modifier.height(22.dp))
+            Text("MCP-серверы", style = MaterialTheme.typography.titleMedium, color = SubQText)
+            Spacer(Modifier.height(4.dp))
+            Text(
+                "Удалённые MCP-серверы (Streamable HTTP / SSE). Инструменты подключаются на старт " +
+                    "хода и передаются модели только в режиме «Глубокое», чтобы не ломать Prefix Cache " +
+                    "в быстром ответе. Жёсткий таймаут: 30 с.",
+                style = MaterialTheme.typography.bodySmall,
+                color = SubQMuted
+            )
+            Spacer(Modifier.height(8.dp))
+            if (state.mcpServers.isEmpty()) {
+                Text(
+                    "Пока нет серверов. Добавьте URL и токен ниже.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = SubQMuted
+                )
+            } else {
+                state.mcpServers.forEach { server ->
+                    Surface(
+                        color = SubQSurfaceHigh.copy(alpha = 0.7f),
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.dp, SubQBorder),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 3.dp)
+                    ) {
+                        Row(
+                            Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    server.name,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = SubQText,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    "${server.transport.uppercase()} · ${server.url}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = SubQMuted,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Text(
+                                if (server.enabled) "вкл" else "выкл",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = if (server.enabled) SubQAccent else SubQMuted,
+                                modifier = Modifier
+                                    .clickable { onToggleMcp(server.id, !server.enabled) }
+                                    .padding(horizontal = 8.dp, vertical = 6.dp)
+                            )
+                            Text(
+                                "✕",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = SubQError,
+                                modifier = Modifier
+                                    .clickable { onDeleteMcp(server.id) }
+                                    .padding(8.dp)
+                            )
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            OutlinedTextField(
+                value = mcpName,
+                onValueChange = { mcpName = it },
+                label = { Text("Имя сервера (namespace mcp__<имя>__)") },
+                placeholder = { Text("github") },
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true,
+                colors = subqFieldColors()
+            )
+            Spacer(Modifier.height(10.dp))
+            OutlinedTextField(
+                value = mcpUrl,
+                onValueChange = { mcpUrl = it },
+                label = { Text("URL MCP-сервера") },
+                placeholder = { Text("https://mcp.example.com/mcp") },
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true,
+                colors = subqFieldColors()
+            )
+            Spacer(Modifier.height(10.dp))
+            OutlinedTextField(
+                value = mcpToken,
+                onValueChange = { mcpToken = it },
+                label = { Text("Токен / значение заголовка") },
+                placeholder = { Text("Bearer … или ghp_…") },
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true,
+                visualTransformation = PasswordVisualTransformation(),
+                colors = subqFieldColors()
+            )
+            Spacer(Modifier.height(10.dp))
+            OutlinedTextField(
+                value = mcpAuthHeader,
+                onValueChange = { mcpAuthHeader = it },
+                label = { Text("Заголовок авторизации") },
+                placeholder = { Text("Authorization") },
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true,
+                colors = subqFieldColors()
+            )
+            Spacer(Modifier.height(8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(
+                    selected = mcpTransport == "http",
+                    onClick = { mcpTransport = "http" },
+                    label = { Text("HTTP") }
+                )
+                FilterChip(
+                    selected = mcpTransport == "sse",
+                    onClick = { mcpTransport = "sse" },
+                    label = { Text("SSE") }
+                )
+            }
+            Spacer(Modifier.height(8.dp))
+            Button(
+                onClick = {
+                    onSaveMcp(null, mcpName, mcpUrl, mcpTransport, mcpAuthHeader, mcpToken)
+                    mcpName = ""
+                    mcpUrl = ""
+                    mcpToken = ""
+                },
+                modifier = Modifier.fillMaxWidth(),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = SubQAccent,
+                    contentColor = SubQBlack
+                ),
+                shape = RoundedCornerShape(12.dp)
+            ) {
+                Text("Добавить MCP-сервер")
+            }
+            Spacer(Modifier.height(6.dp))
+            Text(
+                "Токен шифруется Android Keystore (AES256-GCM) и никогда не пишется в логи или промпт. " +
+                    "Изменяющие MCP-инструменты подтверждаются карточкой.",
                 style = MaterialTheme.typography.bodySmall,
                 color = SubQMuted
             )

@@ -2,11 +2,17 @@ package com.example.subq_code.data
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
 import android.util.Log
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
+import com.example.subq_code.mcp.McpNaming
+import com.example.subq_code.mcp.McpSecrets
 import java.io.File
 import java.security.KeyStore
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
 
 enum class ProviderProfile(
     val id: String,
@@ -237,7 +243,51 @@ class SettingsStore(context: Context) {
 
     fun hasGitToken(): Boolean = gitToken().isNotEmpty()
 
+    // ---------------- MCP-серверы ----------------
+
+    /**
+     * Токен/значение заголовка авторизации MCP-сервера. Шифруется AES256-GCM
+     * ключом из Android Keystore; в prefs лежит только шифротекст. Никогда не
+     * попадает в Room, логи или промпт.
+     */
+    fun mcpToken(serverName: String): String = runCatching {
+        val stored = plain.getString(McpNaming.secretKey(serverName), "").orEmpty()
+        if (stored.isEmpty()) "" else cleanSecret(McpSecrets.decrypt(stored, mcpKey()).orEmpty())
+    }.getOrDefault("")
+
+    fun setMcpToken(serverName: String, token: String) {
+        val key = McpNaming.secretKey(serverName)
+        val cleaned = cleanSecret(token)
+        runCatching {
+            if (cleaned.isEmpty()) plain.edit().remove(key).apply()
+            else plain.edit().putString(key, McpSecrets.encrypt(cleaned, mcpKey())).apply()
+        }.onFailure { Log.w(TAG, "Не удалось сохранить MCP-токен в Keystore", it) }
+    }
+
+    fun hasMcpToken(serverName: String): Boolean = mcpToken(serverName).isNotEmpty()
+
+    private fun mcpKey(): SecretKey {
+        val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
+        if (keyStore.containsAlias(MCP_KEY_ALIAS)) {
+            (keyStore.getEntry(MCP_KEY_ALIAS, null) as? KeyStore.SecretKeyEntry)?.let { return it.secretKey }
+        }
+        val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEYSTORE)
+        generator.init(
+            KeyGenParameterSpec.Builder(
+                MCP_KEY_ALIAS,
+                KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
+            )
+                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                .setKeySize(256)
+                .build()
+        )
+        return generator.generateKey()
+    }
+
     private companion object {
         const val TAG = "SubQSettings"
+        const val ANDROID_KEYSTORE = "AndroidKeyStore"
+        const val MCP_KEY_ALIAS = "subq_mcp_token_key"
     }
 }

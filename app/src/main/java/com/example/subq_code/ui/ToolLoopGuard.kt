@@ -1,16 +1,43 @@
 package com.example.subq_code.ui
 
+import java.security.MessageDigest
+
+/** Один вызов инструмента в скользящем окне Loop Guard. */
+data class LoopGuardEntry(
+    val toolName: String,
+    val argsHash: String,
+    val errorSignature: String? = null
+)
+
+enum class LoopGuardReason { REPEATED_ARGS, REPEATED_ERROR }
+
+/** Решение Loop Guard: продолжать или мягко приостановить агента. */
+sealed class LoopGuardDecision {
+    data object Continue : LoopGuardDecision()
+
+    data class Pause(
+        val reason: LoopGuardReason,
+        val toolName: String,
+        val errorText: String
+    ) : LoopGuardDecision()
+}
+
 /**
  * Защита от зацикливания агента на одном и том же недоступном ресурсе.
  *
  * Ключ вызова — имя инструмента + нормализованные JSON-аргументы (порядок
  * ключей и пробелы не важны). После двух ошибок подряд повторный вызов
  * блокируется, а модели возвращается понятное объяснение.
+ *
+ * С v3.9.0 дополнительно ведётся скользящее окно последних вызовов хода:
+ * одинаковый инструмент с одинаковыми аргументами (SHA-256 канонического JSON)
+ * или одинаковая ошибка три раза подряд автоматически приостанавливают агента.
  */
 class ToolLoopGuard(
     private val maxConsecutiveFailures: Int = MAX_CONSECUTIVE_FAILURES
 ) {
     private val failures = mutableMapOf<String, Int>()
+    private val window = ArrayDeque<LoopGuardEntry>()
 
     fun key(name: String, arguments: String): String =
         "${name.trim().lowercase()}|${normalizeArguments(arguments)}"
@@ -36,10 +63,57 @@ class ToolLoopGuard(
         return false
     }
 
-    fun reset() = failures.clear()
+    fun reset() {
+        failures.clear()
+        window.clear()
+    }
+
+    /** Последние вызовы хода (не больше WINDOW_SIZE), старые первыми. */
+    fun window(): List<LoopGuardEntry> = window.toList()
+
+    /**
+     * Регистрирует вызов в окне и решает, не пора ли приостановить агента.
+     * Старая блокировка по счётчику ошибок продолжает работать отдельно.
+     */
+    fun observe(name: String, arguments: String, result: String): LoopGuardDecision {
+        val entry = LoopGuardEntry(
+            toolName = name.trim().lowercase(),
+            argsHash = sha256(normalizeArguments(arguments)),
+            errorSignature = if (isToolFailure(result)) errorSignature(result) else null
+        )
+        window.addLast(entry)
+        while (window.size > WINDOW_SIZE) window.removeFirst()
+
+        val lastThree = window.toList().takeLast(PAUSE_AFTER)
+        if (lastThree.size == PAUSE_AFTER &&
+            lastThree.all { it.toolName == entry.toolName && it.argsHash == entry.argsHash }
+        ) {
+            return LoopGuardDecision.Pause(
+                reason = LoopGuardReason.REPEATED_ARGS,
+                toolName = entry.toolName,
+                errorText = result.trim()
+            )
+        }
+        val signature = entry.errorSignature
+        if (signature != null &&
+            lastThree.size == PAUSE_AFTER &&
+            lastThree.all { it.errorSignature == signature }
+        ) {
+            return LoopGuardDecision.Pause(
+                reason = LoopGuardReason.REPEATED_ERROR,
+                toolName = entry.toolName,
+                errorText = result.trim()
+            )
+        }
+        return LoopGuardDecision.Continue
+    }
 
     companion object {
         const val MAX_CONSECUTIVE_FAILURES = 2
+
+        /** Окно последних вызовов хода и порог одинаковых повторов для паузы. */
+        const val WINDOW_SIZE = 5
+        const val PAUSE_AFTER = 3
 
         const val BLOCKED_MESSAGE =
             "ОШИБКА: Повторный вызов заблокирован (ссылка или ресурс недоступны). " +
@@ -58,6 +132,20 @@ class ToolLoopGuard(
             val text = raw.trim()
             return runCatching { JsonCanonicalizer(text).canonical() }
                 .getOrElse { text.replace(Regex("\\s+"), " ") }
+        }
+
+        /** Подпись ошибки: первая непустая строка без лишних пробелов, в нижнем регистре. */
+        fun errorSignature(result: String): String =
+            result.lineSequence()
+                .map { it.trim() }
+                .firstOrNull { it.isNotEmpty() }
+                .orEmpty()
+                .replace(Regex("\\s+"), " ")
+                .lowercase()
+
+        fun sha256(text: String): String {
+            val digest = MessageDigest.getInstance("SHA-256").digest(text.toByteArray(Charsets.UTF_8))
+            return digest.joinToString("") { (it.toInt() and 0xff).toString(16).padStart(2, '0') }
         }
     }
 

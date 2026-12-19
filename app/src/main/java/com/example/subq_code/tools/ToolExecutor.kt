@@ -1215,6 +1215,67 @@ class ToolExecutor(
         put(tool("git_push", "Отправить коммиты на удалённый сервер (pull --rebase, затем push)", JSONObject(), emptyList()))
         put(tool("git_pull", "Загрузить изменения из удалённого репозитория", JSONObject(), emptyList()))
         put(tool("git_restore", "Откатить рабочее дерево к последнему коммиту", JSONObject(), emptyList()))
+        put(
+            tool(
+                "ask_user",
+                "Уточнить у пользователя, если задача неоднозначна или есть 2–4 архитектурных/логических " +
+                    "варианта. Показывает карточку с вопросом, вариантами (одиночный или множественный выбор) " +
+                    "и полем своего комментария. Ответ придёт в tool_result. Не задавай тривиальных вопросов " +
+                    "и не вызывай чаще одного раза за ход.",
+                JSONObject().apply {
+                    put(
+                        "questions",
+                        JSONObject().apply {
+                            put("type", "array")
+                            put("description", "1–4 вопроса")
+                            put(
+                                "items",
+                                JSONObject().apply {
+                                    put("type", "object")
+                                    put(
+                                        "properties",
+                                        JSONObject().apply {
+                                            put("question", stringProperty("Текст вопроса"))
+                                            put("header", stringProperty("Короткий заголовок, до 12 символов"))
+                                            put(
+                                                "options",
+                                                JSONObject().apply {
+                                                    put("type", "array")
+                                                    put("description", "2–4 варианта ответа")
+                                                    put(
+                                                        "items",
+                                                        JSONObject().apply {
+                                                            put("type", "object")
+                                                            put(
+                                                                "properties",
+                                                                JSONObject().apply {
+                                                                    put("label", stringProperty("Вариант ответа"))
+                                                                    put("description", stringProperty("Короткое пояснение"))
+                                                                }
+                                                            )
+                                                            put("required", JSONArray().put("label"))
+                                                        }
+                                                    )
+                                                }
+                                            )
+                                            put(
+                                                "multiSelect",
+                                                JSONObject().apply {
+                                                    put("type", "boolean")
+                                                    put("description", "Можно выбрать несколько вариантов")
+                                                }
+                                            )
+                                        }
+                                    )
+                                    put("required", JSONArray().put("question").put("options"))
+                                }
+                            )
+                        }
+                    )
+                },
+                listOf("questions")
+            )
+        )
     }
 
     private fun stringProperty(description: String): JSONObject = JSONObject().apply {
