@@ -16,7 +16,7 @@
   <img alt="Platform" src="https://img.shields.io/badge/platform-Android-3DDC84?logo=android&logoColor=white"/>
   <img alt="Kotlin" src="https://img.shields.io/badge/Kotlin-2.2-7F52FF?logo=kotlin&logoColor=white"/>
   <img alt="Compose" src="https://img.shields.io/badge/UI-Jetpack%20Compose%20%C2%B7%20Material%203-4285F4"/>
-  <img alt="Version" src="https://img.shields.io/badge/version-v3.8.6-2BE6B0"/>
+  <img alt="Version" src="https://img.shields.io/badge/version-v3.9.0-2BE6B0"/>
 </p>
 
 ---
@@ -84,7 +84,10 @@ Most mobile coding assistants retrieve a few snippets with RAG and hope the answ
 | **Live artifacts** | Generated HTML/SVG opens in a full-screen WebView preview ("Смотреть ▶"). |
 | **USB OTG / SAF** | Read tasks and write results to external drives and SD cards through the Storage Access Framework. |
 | **Defense mode** | For educational Java/NetBeans work, answers include a compact "🎓 На защиту (кратко)" cheat-sheet of 2–3 sentences per task. |
-| **Hardware-backed security** | API keys and GitHub PATs are encrypted with AES256-GCM through the Android Keystore; risky actions require explicit approval cards. |
+| **Hardware-backed security** | API keys, GitHub PATs and remote MCP tokens are encrypted with AES256-GCM through the Android Keystore; risky actions require explicit approval cards. |
+| **Remote MCP servers** | Streamable HTTP / SSE over HTTPS with Room-persisted server list, namespaced tools (`mcp__server__tool`), a fixed deterministically sorted tool list per session, a hard 30 s timeout and Deep-mode-only schemas to protect the prefix cache. |
+| **Usage & speed panel** | Per-request telemetry persisted in Room (30-day retention): cache / uncached input / output tokens, TTFT, output tok/s, nearest-rank P50/P95, API vs tool time, per-model stats and a Canvas trend graph with 5 min / 15 min / 1 hour / All periods. |
+| **Clarify and stay in control** | In Deep mode the agent can ask structured questions with `ask_user` (single/multi choice plus a free-form comment), and a loop guard pauses the turn after 3 identical tool calls or 3 identical errors with Continue / Hint / Stop. |
 
 ## Architecture
 
@@ -174,7 +177,7 @@ API keys and Git credentials are entered in the app settings at runtime and stor
 
 ## Download
 
-The latest APK is published in [GitHub Releases](https://github.com/Falke1-1/SubQ-Code/releases/latest) (**v3.8.6**). Starting with v3.8.4, release APKs are signed with the developer's official release key (`CN=Falke1-1`); the key itself is not distributed with the source. Because v3.8.3 and earlier used a development key, upgrading from them requires uninstalling the old version once.
+The latest APK is published in [GitHub Releases](https://github.com/Falke1-1/SubQ-Code/releases/latest) (**v3.9.0**). Starting with v3.8.4, release APKs are signed with the developer's official release key (`CN=Falke1-1`); the key itself is not distributed with the source. Because v3.8.3 and earlier used a development key, upgrading from them requires uninstalling the old version once.
 
 ## Documentation and brand assets
 
