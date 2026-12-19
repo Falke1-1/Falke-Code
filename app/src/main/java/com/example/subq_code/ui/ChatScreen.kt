@@ -49,6 +49,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -59,6 +60,7 @@ import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -95,6 +97,9 @@ fun ChatScreen(
     onDismissError: () -> Unit,
     onDismissNotice: () -> Unit,
     onApproval: (ApprovalDecision) -> Unit = {},
+    onAskUser: (Map<Int, Set<String>>, Map<Int, String>) -> Unit = { _, _ -> },
+    onSkipAskUser: () -> Unit = {},
+    onLoopGuard: (LoopGuardAction) -> Unit = {},
     onRegenerate: () -> Unit = {},
     onPreview: (code: String, language: String) -> Unit = { _, _ -> }
 ) {
@@ -243,6 +248,20 @@ fun ChatScreen(
                         item(key = "approval_${approval.id}") {
                             Column(Modifier.padding(bottom = 12.dp)) {
                                 ApprovalCard(approval, onApproval)
+                            }
+                        }
+                    }
+                    state.askUser?.let { request ->
+                        item(key = "ask_user_${request.callId}") {
+                            Column(Modifier.padding(bottom = 12.dp)) {
+                                AskUserCard(request, onAskUser, onSkipAskUser)
+                            }
+                        }
+                    }
+                    state.loopGuardPause?.let { pause ->
+                        item(key = "loop_guard_${pause.id}") {
+                            Column(Modifier.padding(bottom = 12.dp)) {
+                                LoopGuardCard(pause, onLoopGuard)
                             }
                         }
                     }
@@ -1050,6 +1069,235 @@ private fun ApprovalCard(request: ApprovalRequest, onDecision: (ApprovalDecision
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Text(s.t("Отклонить", "Deny"), color = SubQError)
+            }
+        }
+    }
+}
+
+/** Карточка ask_user: вопрос, 2–4 варианта (одиночный или множественный) и своё поле. */
+@Composable
+private fun AskUserCard(
+    request: AskUserRequest,
+    onAnswer: (Map<Int, Set<String>>, Map<Int, String>) -> Unit,
+    onSkip: () -> Unit
+) {
+    val s = LocalAppStrings.current
+    val selections = remember(request.callId) { mutableStateMapOf<Int, Set<String>>() }
+    val comments = remember(request.callId) { mutableStateMapOf<Int, String>() }
+    Surface(
+        color = SubQSurfaceHigh,
+        shape = RoundedCornerShape(16.dp),
+        border = BorderStroke(1.dp, SubQAccentDim),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    "?",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = SubQAccent
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    s.t("Уточнение", "Clarification"),
+                    style = MaterialTheme.typography.titleSmall,
+                    color = SubQText,
+                    modifier = Modifier.weight(1f)
+                )
+                Text(
+                    s.t("агент ждёт", "agent is waiting"),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = SubQMuted
+                )
+            }
+            request.questions.forEachIndexed { index, question ->
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = question.header.ifBlank { s.t("Вопрос ${index + 1}", "Question ${index + 1}") },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = SubQAccent
+                    )
+                    Text(
+                        text = question.question,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = SubQText
+                    )
+                    question.options.forEach { option ->
+                        val selected = selections[index]?.contains(option.label) == true
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(if (selected) SubQAccentSoft else SubQSurface)
+                                .border(
+                                    1.dp,
+                                    if (selected) SubQAccentDim else SubQBorder,
+                                    RoundedCornerShape(10.dp)
+                                )
+                                .clickable {
+                                    val current = selections[index].orEmpty()
+                                    selections[index] = when {
+                                        question.multiSelect ->
+                                            if (selected) current - option.label else current + option.label
+                                        selected -> emptySet()
+                                        else -> setOf(option.label)
+                                    }
+                                }
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(
+                                Modifier
+                                    .size(16.dp)
+                                    .clip(if (question.multiSelect) RoundedCornerShape(4.dp) else CircleShape)
+                                    .border(
+                                        1.dp,
+                                        if (selected) SubQAccent else SubQMuted,
+                                        if (question.multiSelect) RoundedCornerShape(4.dp) else CircleShape
+                                    ),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                if (selected) {
+                                    Box(
+                                        Modifier
+                                            .size(8.dp)
+                                            .background(
+                                                SubQAccent,
+                                                if (question.multiSelect) RoundedCornerShape(2.dp) else CircleShape
+                                            )
+                                    )
+                                }
+                            }
+                            Spacer(Modifier.width(8.dp))
+                            Column {
+                                Text(
+                                    text = option.label,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = SubQText
+                                )
+                                if (option.description.isNotBlank()) {
+                                    Text(
+                                        text = option.description,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = SubQMuted
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    OutlinedTextField(
+                        value = comments[index].orEmpty(),
+                        onValueChange = { comments[index] = it },
+                        placeholder = {
+                            Text(
+                                s.t("Уточнить детали…", "Add details…"),
+                                color = SubQMuted,
+                                fontSize = 12.sp
+                            )
+                        },
+                        textStyle = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Button(
+                    onClick = { onAnswer(selections.toMap(), comments.toMap()) },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = SubQAccent,
+                        contentColor = SubQBlack
+                    ),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Text(s.t("Ответить", "Answer"))
+                }
+                Spacer(Modifier.weight(1f))
+                TextButton(onClick = onSkip) {
+                    Text(s.t("Пропустить", "Skip"), color = SubQMuted)
+                }
+            }
+        }
+    }
+}
+
+/** Пауза Loop Guard: одинаковые вызовы или одна и та же ошибка трижды подряд. */
+@Composable
+private fun LoopGuardCard(pause: LoopGuardPause, onAction: (LoopGuardAction) -> Unit) {
+    val s = LocalAppStrings.current
+    Surface(
+        color = SubQSurfaceHigh,
+        shape = RoundedCornerShape(16.dp),
+        border = BorderStroke(1.dp, SubQAccentDim),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("⏸", style = MaterialTheme.typography.titleSmall, color = SubQAccent)
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    s.t("Защита от цикла", "Loop guard"),
+                    style = MaterialTheme.typography.titleSmall,
+                    color = SubQText,
+                    modifier = Modifier.weight(1f)
+                )
+                Text(
+                    pause.toolName,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = SubQMuted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Text(
+                text = if (pause.reason == LoopGuardReason.REPEATED_ARGS) {
+                    s.t(
+                        "Агент трижды подряд вызвал один и тот же инструмент с одинаковыми аргументами.",
+                        "The agent called the same tool with identical arguments three times in a row."
+                    )
+                } else {
+                    s.t(
+                        "Одна и та же ошибка повторилась три раза подряд.",
+                        "The same error repeated three times in a row."
+                    )
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = SubQMuted
+            )
+            Text(
+                text = pause.errorText.take(600),
+                fontFamily = CodeFontFamily,
+                fontSize = 10.sp,
+                color = SubQText
+            )
+            Button(
+                onClick = { onAction(LoopGuardAction.CONTINUE) },
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = SubQAccent,
+                    contentColor = SubQBlack
+                ),
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(s.t("Продолжить ещё 3 попытки", "Continue 3 more attempts"))
+            }
+            OutlinedButton(
+                onClick = { onAction(LoopGuardAction.HINT) },
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(s.t("Дать подсказку", "Give a hint"), color = SubQAccent)
+            }
+            TextButton(
+                onClick = { onAction(LoopGuardAction.STOP) },
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(s.t("Остановить агента", "Stop agent"), color = SubQError)
             }
         }
     }

@@ -48,3 +48,52 @@ data class CachedModelEntity(
     val cachedAt: Long,
     val contextLength: Int = 0
 )
+
+/**
+ * Детальная телеметрия одного запроса к модели: токены (включая попадание в
+ * Prefix Cache), скорости, TTFT и время API против времени инструментов.
+ * Таблица не связана внешним ключом с чатами: удаление чата не должно стирать
+ * статистику расхода и времени.
+ */
+@Entity(tableName = "request_telemetry")
+data class RequestTelemetryEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val chatId: Long? = null,
+    val createdAt: Long,
+    val providerId: String,
+    val model: String,
+    val inputTokens: Int = 0,
+    val cachedTokens: Int = 0,
+    val outputTokens: Int = 0,
+    /** Скорость вывода: выходные токены / время генерации после первого токена. */
+    val outputTps: Double = 0.0,
+    /** Эффективная скорость: выходные токены / (TTFT + генерация). */
+    val effectiveTps: Double = 0.0,
+    val ttftMs: Long = 0,
+    val generationMs: Long = 0,
+    val apiMs: Long = 0,
+    val toolMs: Long = 0,
+    val toolCalls: Int = 0,
+    val toolFailures: Int = 0,
+    val status: String = "ok"
+)
+
+/**
+ * Удалённый MCP-сервер. Токен и заголовки авторизации здесь НЕ хранятся:
+ * они лежат в EncryptedSharedPreferences под ключом имени сервера.
+ */
+@Entity(
+    tableName = "mcp_servers",
+    indices = [Index(value = ["name"], unique = true)]
+)
+data class McpServerEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val name: String,
+    val url: String,
+    /** "http" (Streamable HTTP) или "sse" (legacy SSE). */
+    val transport: String = "http",
+    /** Имя заголовка авторизации, например Authorization или X-Api-Key. */
+    val authHeader: String = "Authorization",
+    val enabled: Boolean = true,
+    val createdAt: Long
+)

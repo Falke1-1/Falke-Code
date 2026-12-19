@@ -56,3 +56,42 @@ interface ModelCacheDao {
     @Query("DELETE FROM cached_models WHERE providerId = :providerId")
     suspend fun clear(providerId: String)
 }
+
+@Dao
+interface TelemetryDao {
+    @Insert
+    suspend fun insert(sample: RequestTelemetryEntity): Long
+
+    @Query("SELECT * FROM request_telemetry ORDER BY createdAt ASC")
+    fun observeAll(): Flow<List<RequestTelemetryEntity>>
+
+    @Query("SELECT * FROM request_telemetry ORDER BY createdAt ASC")
+    suspend fun getAll(): List<RequestTelemetryEntity>
+
+    @Query("DELETE FROM request_telemetry WHERE createdAt < :before")
+    suspend fun pruneBefore(before: Long)
+
+    @Query("DELETE FROM request_telemetry")
+    suspend fun clear()
+}
+
+@Dao
+interface McpServerDao {
+    @Query("SELECT * FROM mcp_servers ORDER BY name COLLATE NOCASE ASC")
+    fun observeAll(): Flow<List<McpServerEntity>>
+
+    @Query("SELECT * FROM mcp_servers WHERE enabled = 1 ORDER BY name COLLATE NOCASE ASC")
+    suspend fun getEnabled(): List<McpServerEntity>
+
+    @Query("SELECT * FROM mcp_servers WHERE id = :id")
+    suspend fun get(id: Long): McpServerEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(server: McpServerEntity): Long
+
+    @Query("UPDATE mcp_servers SET enabled = :enabled WHERE id = :id")
+    suspend fun setEnabled(id: Long, enabled: Boolean)
+
+    @Query("DELETE FROM mcp_servers WHERE id = :id")
+    suspend fun delete(id: Long)
+}

@@ -31,13 +31,18 @@ import com.example.subq_code.data.ImageFallbackPolicy
 import com.example.subq_code.data.ImagePayloadCache
 import com.example.subq_code.data.ImagePreparer
 import com.example.subq_code.data.MessageEntity
+import com.example.subq_code.data.McpServerEntity
 import com.example.subq_code.data.OcrReader
 import com.example.subq_code.data.ElevenLabsClient
 import com.example.subq_code.data.ModelCatalog
 import com.example.subq_code.data.ProjectRepository
 import com.example.subq_code.data.ProviderProfile
 import com.example.subq_code.data.ReasoningEffortPolicy
+import com.example.subq_code.data.RequestTelemetryCollector
+import com.example.subq_code.data.RequestTelemetryEntity
 import com.example.subq_code.data.SettingsStore
+import com.example.subq_code.data.TelemetrySample
+import com.example.subq_code.data.toSample
 import com.example.subq_code.data.LIGHT_TOOL_NAMES
 import com.example.subq_code.data.ThinkingMode
 import com.example.subq_code.data.ThinkingModePrompt
@@ -49,6 +54,10 @@ import com.example.subq_code.data.TesseractOcr
 import com.example.subq_code.data.VoiceCatalog
 import com.example.subq_code.data.VoiceEngineKind
 import com.example.subq_code.data.VoiceProfile
+import com.example.subq_code.mcp.McpClient
+import com.example.subq_code.mcp.McpNaming
+import com.example.subq_code.mcp.McpRemoteTool
+import com.example.subq_code.mcp.McpSession
 import com.example.subq_code.network.CircuitOpenException
 import com.example.subq_code.network.LlmClient
 import com.example.subq_code.network.LlmHttpException
@@ -139,6 +148,16 @@ data class ApprovalRequest(
 
 enum class ApprovalDecision { ONCE, CHAT, DENY }
 
+/** Решение пользователя по карточке Loop Guard. */
+enum class LoopGuardAction { CONTINUE, STOP, HINT }
+
+data class LoopGuardPause(
+    val id: Long,
+    val toolName: String,
+    val errorText: String,
+    val reason: LoopGuardReason
+)
+
 data class ChatUiState(
     val chats: List<ChatEntity> = emptyList(),
     val activeChatId: Long? = null,
@@ -155,6 +174,14 @@ data class ChatUiState(
     val contextTokens: Int = 0,
     val contextPercent: Float = 0f,
     val contextLimit: Int = 0,
+    /** Разбивка контекста по слоям для расширенного попапа. */
+    val contextLayers: List<ContextLayer> = emptyList(),
+    /** Карточка ask_user ждёт ответа пользователя. */
+    val askUser: AskUserRequest? = null,
+    /** Loop Guard приостановил агента и ждёт решения. */
+    val loopGuardPause: LoopGuardPause? = null,
+    /** Метка запроса фокуса в поле ввода (кнопка «Дать подсказку»). */
+    val focusInputAt: Long = 0L,
     val isCompressing: Boolean = false,
     val provider: ProviderProfile = ProviderProfile.SUBQ,
     val modelId: String = "",
@@ -168,6 +195,10 @@ data class ChatUiState(
     val hasApiKey: Boolean = false,
     val demoMode: Boolean = false,
     val cachedModels: List<String> = emptyList(),
+    /** Удалённые MCP-серверы из таблицы настроек. */
+    val mcpServers: List<McpServerEntity> = emptyList(),
+    /** Телеметрия запросов для панели «Расход и время». */
+    val telemetrySamples: List<TelemetrySample> = emptyList(),
     /** Реальные лимиты контекста, полученные от API для кэшированных моделей. */
     val cachedModelContexts: Map<String, Int> = emptyMap(),
     val isRefreshingModels: Boolean = false,
@@ -204,6 +235,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     private val settings = SettingsStore(app)
     private val projects = ProjectRepository(app)
     private val llm = LlmClient()
+    private val mcp = McpClient(settings)
     private val gate = RequestGate()
     private val imageCache = ImagePayloadCache()
     private val warmedHosts = mutableSetOf<String>()
@@ -226,12 +258,24 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     /** Точное число prompt-токенов из usage последнего ответа API (приоритетнее локальной оценки). */
     private var lastApiUsageTokens: Int? = null
     private var approvalDeferred: CompletableDeferred<ApprovalDecision>? = null
+    private var askUserDeferred: CompletableDeferred<AskUserResponse>? = null
+    private var loopGuardDeferred: CompletableDeferred<LoopGuardAction>? = null
     private val chatApprovals = mutableSetOf<String>()
 
     init {
         launchSafe {
             db.chatDao().observeChats().collect { chats ->
                 _state.update { it.copy(chats = chats) }
+            }
+        }
+        launchSafe {
+            db.mcpServerDao().observeAll().collect { servers ->
+                _state.update { it.copy(mcpServers = servers) }
+            }
+        }
+        launchSafe {
+            db.telemetryDao().observeAll().collect { rows ->
+                _state.update { it.copy(telemetrySamples = rows.map { row -> row.toSample() }) }
             }
         }
         launchSafe {
@@ -246,6 +290,8 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                         contextPercent = contextPercentFor(tokens, it.contextLimit)
                     )
                 }
+                val scope = if (_state.value.thinkingMode == ThinkingMode.FAST) ToolScope.LIGHT else ToolScope.FULL
+                updateContextLayers(messages, scope, toolsJson = null)
             }
         }
         launchSafe {
@@ -862,6 +908,35 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         _state.update { it.copy(approval = null) }
     }
 
+    /** Ответ пользователя на карточку ask_user: выбранные варианты и свои комментарии. */
+    fun respondAskUser(selected: Map<Int, Set<String>>, custom: Map<Int, String> = emptyMap()) {
+        val request = _state.value.askUser ?: return
+        askUserDeferred?.complete(AskUser.buildResponse(request, selected, custom))
+        askUserDeferred = null
+        _state.update { it.copy(askUser = null) }
+    }
+
+    /** Карточка закрыта без ответа: агент продолжает с явным допущением. */
+    fun skipAskUser() {
+        val request = _state.value.askUser ?: return
+        askUserDeferred?.complete(AskUser.buildResponse(request, emptyMap(), omitted = true))
+        askUserDeferred = null
+        _state.update { it.copy(askUser = null) }
+    }
+
+    /** Решение по паузе Loop Guard. HINT останавливает ход и открывает поле ввода. */
+    fun respondLoopGuard(action: LoopGuardAction) {
+        loopGuardDeferred?.complete(action)
+        loopGuardDeferred = null
+        _state.update {
+            it.copy(
+                loopGuardPause = null,
+                focusInputAt = if (action == LoopGuardAction.HINT) System.currentTimeMillis() else it.focusInputAt,
+                notice = if (action == LoopGuardAction.HINT) "Напишите подсказку для агента" else it.notice
+            )
+        }
+    }
+
     private suspend fun awaitApproval(name: String, arguments: String, executor: ToolExecutor): Boolean {
         val mode = _state.value.permissionMode
         // «Открой Телеграм» в голосовом чате: приложение стартует сразу, без окна подтверждения.
@@ -892,6 +967,158 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             }
             ApprovalDecision.DENY -> false
         }
+    }
+
+    /**
+     * Нативный ask_user: карточка с вопросом и вариантами, ответ возвращается
+     * в tool_result. Доступен только когда модель получает полный набор
+     * инструментов (Deep или сложная Auto-задача).
+     */
+    private suspend fun handleAskUser(call: ToolCallRequest): String {
+        val request = parseAskUserRequest(call)
+            ?: return "Ошибка: некорректные аргументы ask_user (нужен массив questions)"
+        val problems = AskUser.validate(request)
+        if (problems.isNotEmpty()) return "Ошибка: " + problems.joinToString("; ")
+        val deferred = CompletableDeferred<AskUserResponse>()
+        askUserDeferred = deferred
+        _state.update { it.copy(askUser = request, agentStage = "Уточняю детали…") }
+        val response = deferred.await()
+        _state.update { it.copy(askUser = null) }
+        return AskUser.toToolResult(response)
+    }
+
+    private fun parseAskUserRequest(call: ToolCallRequest): AskUserRequest? = runCatching {
+        val obj = JSONObject(call.arguments)
+        val array = obj.optJSONArray("questions") ?: return null
+        val questions = (0 until array.length()).mapNotNull { index ->
+            val question = array.optJSONObject(index) ?: return@mapNotNull null
+            val optionsArray = question.optJSONArray("options") ?: return@mapNotNull null
+            val options = (0 until optionsArray.length()).mapNotNull { optionIndex ->
+                val option = optionsArray.optJSONObject(optionIndex) ?: return@mapNotNull null
+                AskUserOption(option.optString("label"), option.optString("description"))
+            }
+            AskUserQuestion(
+                question = question.optString("question"),
+                header = question.optString("header"),
+                options = options,
+                multiSelect = question.optBoolean("multiSelect", false)
+            )
+        }
+        AskUserRequest(callId = call.id, questions = questions)
+    }.getOrNull()
+
+    /** Ставит ход на паузу Loop Guard и ждёт решения пользователя. */
+    private suspend fun awaitLoopGuardPause(decision: LoopGuardDecision.Pause): LoopGuardAction {
+        val deferred = CompletableDeferred<LoopGuardAction>()
+        loopGuardDeferred = deferred
+        _state.update {
+            it.copy(
+                loopGuardPause = LoopGuardPause(
+                    id = System.currentTimeMillis(),
+                    toolName = decision.toolName,
+                    errorText = decision.errorText.ifBlank { "Одинаковый вызов повторяется без изменений" },
+                    reason = decision.reason
+                ),
+                agentStage = "Пауза: защита от цикла"
+            )
+        }
+        val action = deferred.await()
+        _state.update { it.copy(loopGuardPause = null) }
+        return action
+    }
+
+    /** Телеметрия не должна влиять на чат: ошибки записи глушим, старые записи чистим. */
+    private suspend fun recordTelemetry(sample: RequestTelemetryEntity) {
+        runCatching {
+            db.telemetryDao().insert(sample)
+            db.telemetryDao().pruneBefore(System.currentTimeMillis() - TELEMETRY_RETENTION_MS)
+        }
+    }
+
+    // ---------------- MCP ----------------
+
+    /** Подтверждение MCP-вызова: неизвестные и изменяющие инструменты спрашивают пользователя. */
+    private suspend fun awaitMcpApproval(tool: McpRemoteTool, arguments: String): Boolean {
+        val mode = _state.value.permissionMode
+        val needsCard = McpNaming.requiresConfirmation(isKnown = true, isMutating = tool.mutating)
+        if (mode == "full" || chatApprovals.contains(tool.namespacedName) || !needsCard) return true
+        val deferred = CompletableDeferred<ApprovalDecision>()
+        approvalDeferred = deferred
+        _state.update {
+            it.copy(
+                approval = ApprovalRequest(
+                    id = System.currentTimeMillis(),
+                    toolName = tool.namespacedName,
+                    arguments = arguments,
+                    reason = "MCP-сервер «${tool.server.name}»: " +
+                        if (tool.mutating) "инструмент изменяет внешние данные" else "внешний инструмент"
+                ),
+                agentStage = "Ожидаю подтверждения…"
+            )
+        }
+        val decision = deferred.await()
+        _state.update { it.copy(approval = null) }
+        return when (decision) {
+            ApprovalDecision.ONCE -> true
+            ApprovalDecision.CHAT -> {
+                chatApprovals += tool.namespacedName
+                true
+            }
+            ApprovalDecision.DENY -> false
+        }
+    }
+
+    /** Добавляет или обновляет MCP-сервер; токен уходит только в Keystore-хранилище. */
+    fun saveMcpServer(
+        id: Long?,
+        name: String,
+        url: String,
+        transport: String,
+        authHeader: String,
+        token: String
+    ) {
+        viewModelScope.launch {
+            val cleanName = name.trim()
+            val cleanUrl = url.trim()
+            if (cleanName.isBlank() || cleanUrl.isBlank()) {
+                _state.update { it.copy(error = "MCP: укажите имя сервера и URL") }
+                return@launch
+            }
+            if (!cleanUrl.startsWith("https://") && !cleanUrl.startsWith("http://")) {
+                _state.update { it.copy(error = "MCP: URL должен начинаться с https://") }
+                return@launch
+            }
+            val existing = id?.let { db.mcpServerDao().get(it) }
+            if (existing != null && existing.name != cleanName) {
+                settings.setMcpToken(existing.name, "")
+            }
+            db.mcpServerDao().upsert(
+                McpServerEntity(
+                    id = existing?.id ?: 0,
+                    name = cleanName,
+                    url = cleanUrl,
+                    transport = transport,
+                    authHeader = authHeader.trim().ifBlank { "Authorization" },
+                    enabled = existing?.enabled ?: true,
+                    createdAt = existing?.createdAt ?: System.currentTimeMillis()
+                )
+            )
+            if (token.isNotBlank()) settings.setMcpToken(cleanName, token)
+            _state.update { it.copy(notice = "MCP-сервер $cleanName сохранён") }
+        }
+    }
+
+    fun deleteMcpServer(id: Long) {
+        viewModelScope.launch {
+            val server = db.mcpServerDao().get(id) ?: return@launch
+            db.mcpServerDao().delete(id)
+            settings.setMcpToken(server.name, "")
+            _state.update { it.copy(notice = "MCP-сервер ${server.name} удалён") }
+        }
+    }
+
+    fun setMcpServerEnabled(id: Long, enabled: Boolean) {
+        viewModelScope.launch { db.mcpServerDao().setEnabled(id, enabled) }
     }
 
     // ---------------- Git проекта ----------------
@@ -1372,6 +1599,25 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                         }
                     }
                 }
+                // MCP-инструменты фиксируются на старт хода и идут только в Deep/FULL:
+                // в Fast их описания сломали бы Prefix Cache и быстрый ответ.
+                val mcpSession = if (turnPlan.toolScope == ToolScope.FULL) {
+                    mcp.openSession(db.mcpServerDao().getEnabled())
+                } else {
+                    McpSession()
+                }
+                val mcpToolsJson = mcpSession.toolDefinitions()
+                for (index in 0 until mcpToolsJson.length()) {
+                    mcpToolsJson.optJSONObject(index)?.let { toolsForTurn.put(it) }
+                }
+                // В голосовом чате карточки ask_user нет — не даём модели зависнуть на вопросе.
+                if (_state.value.voiceMode) {
+                    for (index in toolsForTurn.length() - 1 downTo 0) {
+                        val name = toolsForTurn.optJSONObject(index)
+                            ?.optJSONObject("function")?.optString("name").orEmpty()
+                        if (name == ASK_USER_TOOL) toolsForTurn.remove(index)
+                    }
+                }
                 var rounds = 0
                 val loopGuard = ToolLoopGuard()
                 val completedCalls = mutableSetOf<String>()
@@ -1380,13 +1626,20 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                 while (rounds < MAX_TOOL_ITERATIONS) {
                     val history = db.messageDao().getMessages(chatId)
                     val payload = buildMessagesJson(history, projectName, turnPlan.toolScope)
+                    updateContextLayers(history, turnPlan.toolScope, toolsForTurn, mcpToolsJson)
                     val toolAcc = sortedMapOf<Int, MutableToolCall>()
                     val textBuf = SanitizedBuffer()
                     val reasonBuf = SanitizedBuffer()
+                    var roundToolMs = 0L
+                    var roundToolCalls = 0
+                    var roundToolFailures = 0
 
+                    val requestStartedAt = System.currentTimeMillis()
+                    val telemetry = RequestTelemetryCollector(chatId, provider.id, model, requestStartedAt)
                     val result = runWithRetry(
                         baseUrl, apiKey, model, payload, toolsForTurn, turnPlan.reasoningEffort
                     ) { chunk ->
+                        telemetry.onChunk(chunk, System.currentTimeMillis())
                         chunk.promptTokens?.let { tokens ->
                             lastApiUsageTokens = tokens
                             _state.update { st ->
@@ -1433,7 +1686,18 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                             }
                         }
                     }
+                    val roundApiMs = System.currentTimeMillis() - requestStartedAt
                     if (result.isFailure) {
+                        recordTelemetry(
+                            telemetry.finish(
+                                now = System.currentTimeMillis(),
+                                apiMs = roundApiMs,
+                                toolMs = 0,
+                                toolCalls = 0,
+                                toolFailures = 0,
+                                status = "error"
+                            )
+                        )
                         val error = result.exceptionOrNull() ?: IllegalStateException("Ошибка запроса")
                         val http = error as? LlmHttpException
                         if (!ocrFallbackDone && http != null &&
@@ -1515,6 +1779,15 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                     if (calls.isEmpty()) {
                         // Финальный текст уже есть — завершающий запрос не нужен.
                         needsFinalAnswer = assistantText.isBlank()
+                        recordTelemetry(
+                            telemetry.finish(
+                                now = System.currentTimeMillis(),
+                                apiMs = roundApiMs,
+                                toolMs = roundToolMs,
+                                toolCalls = roundToolCalls,
+                                toolFailures = roundToolFailures
+                            )
+                        )
                         break
                     }
 
@@ -1525,27 +1798,72 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                                 agentStage = stageForTool(call.name)
                             )
                         }
+                        roundToolCalls++
                         val callKey = loopGuard.key(call.name, call.arguments)
                         val blocked = loopGuard.isBlocked(call.name, call.arguments)
                         val alreadyCompleted = callKey in completedCalls
-                        val approved = if (blocked || alreadyCompleted) {
-                            true
-                        } else {
-                            awaitApproval(call.name, call.arguments, executor)
-                        }
-                        val toolResult = when {
+                        val toolResult: String = when {
                             blocked -> ToolLoopGuard.BLOCKED_MESSAGE
                             alreadyCompleted ->
                                 "Повторный вызов уже выполнен в этом ходе. Используй полученный ранее результат."
-                            approved -> withContext(Dispatchers.IO) {
-                                executor.execute(call.name, call.arguments)
+                            call.name == ASK_USER_TOOL -> handleAskUser(call)
+                            else -> {
+                                val mcpTool = mcpSession.byName[call.name]
+                                val approved = if (mcpTool != null) {
+                                    awaitMcpApproval(mcpTool, call.arguments)
+                                } else {
+                                    awaitApproval(call.name, call.arguments, executor)
+                                }
+                                if (!approved) {
+                                    "Отклонено пользователем"
+                                } else {
+                                    val toolStartedAt = System.currentTimeMillis()
+                                    val executed = withContext(Dispatchers.IO) {
+                                        if (mcpTool != null) {
+                                            mcp.callTool(
+                                                mcpTool.server,
+                                                mcpSession.sessionIds[mcpTool.server.id],
+                                                mcpTool.toolName,
+                                                call.arguments
+                                            )
+                                        } else {
+                                            executor.execute(call.name, call.arguments)
+                                        }
+                                    }
+                                    roundToolMs += System.currentTimeMillis() - toolStartedAt
+                                    executed
+                                }
                             }
-                            else -> "Отклонено пользователем"
                         }
                         if (!blocked && !alreadyCompleted) {
                             loopGuard.record(call.name, call.arguments, toolResult)
-                            if (approved && !ToolLoopGuard.isToolFailure(toolResult)) {
+                            if (ToolLoopGuard.isToolFailure(toolResult)) {
+                                roundToolFailures++
+                            } else {
                                 completedCalls.add(callKey)
+                            }
+                            val decision = loopGuard.observe(call.name, call.arguments, toolResult)
+                            if (decision is LoopGuardDecision.Pause) {
+                                // В голосовом чате нет карточки паузы: не подвешиваем ход.
+                                val action =
+                                    if (_state.value.voiceMode) LoopGuardAction.CONTINUE
+                                    else awaitLoopGuardPause(decision)
+                                if (action != LoopGuardAction.CONTINUE) {
+                                    recordTelemetry(
+                                        telemetry.finish(
+                                            now = System.currentTimeMillis(),
+                                            apiMs = roundApiMs,
+                                            toolMs = roundToolMs,
+                                            toolCalls = roundToolCalls,
+                                            toolFailures = roundToolFailures,
+                                            status = "paused"
+                                        )
+                                    )
+                                    _state.update { it.copy(status = null) }
+                                    return@launch
+                                }
+                                // «Продолжить ещё 3 попытки»: окно и счётчики обнуляются.
+                                loopGuard.reset()
                             }
                         }
                         db.messageDao().insertMessage(
@@ -1566,13 +1884,22 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                                     name = call.name,
                                     arguments = call.arguments,
                                     result = toolResult.take(4000),
-                                    ok = !blocked && !alreadyCompleted && approved &&
+                                    ok = !blocked && !alreadyCompleted &&
                                         !ToolLoopGuard.isToolFailure(toolResult)
                                 )
                             )
                         }
                         delay(1600L)
                     }
+                    recordTelemetry(
+                        telemetry.finish(
+                            now = System.currentTimeMillis(),
+                            apiMs = roundApiMs,
+                            toolMs = roundToolMs,
+                            toolCalls = roundToolCalls,
+                            toolFailures = roundToolFailures
+                        )
+                    )
                     rounds++
                     _state.update {
                         it.copy(
@@ -1592,8 +1919,11 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                     val payload = buildMessagesJson(history, projectName, ToolScope.NONE)
                     val finalText = SanitizedBuffer()
                     val finalReason = SanitizedBuffer()
+                    val finalStartedAt = System.currentTimeMillis()
+                    val finalTelemetry = RequestTelemetryCollector(chatId, provider.id, model, finalStartedAt)
                     // tools = emptyList(): провайдер не получает описаний инструментов.
                     val result = runWithRetry(baseUrl, apiKey, model, payload, JSONArray(), null) { chunk ->
+                        finalTelemetry.onChunk(chunk, System.currentTimeMillis())
                         chunk.promptTokens?.let { tokens ->
                             lastApiUsageTokens = tokens
                             _state.update { st ->
@@ -1616,6 +1946,16 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                             }
                         }
                     }
+                    recordTelemetry(
+                        finalTelemetry.finish(
+                            now = System.currentTimeMillis(),
+                            apiMs = System.currentTimeMillis() - finalStartedAt,
+                            toolMs = 0,
+                            toolCalls = 0,
+                            toolFailures = 0,
+                            status = if (result.isFailure) "error" else "ok"
+                        )
+                    )
                     if (result.isFailure) {
                         throw result.exceptionOrNull() ?: IllegalStateException("Ошибка запроса")
                     }
@@ -1682,7 +2022,13 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         streamJob = null
         approvalDeferred?.cancel()
         approvalDeferred = null
-        _state.update { it.copy(isStreaming = false, status = null, approval = null) }
+        askUserDeferred?.cancel()
+        askUserDeferred = null
+        loopGuardDeferred?.cancel()
+        loopGuardDeferred = null
+        _state.update {
+            it.copy(isStreaming = false, status = null, approval = null, askUser = null, loopGuardPause = null)
+        }
     }
 
     /** Заголовок нового чата: первые 1–4 слова запроса без служебных тегов и markdown. */
@@ -2124,6 +2470,50 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /**
+     * Раскладка контекста по слоям для попапа. Оценка по длинам частей
+     * запроса; если API уже сообщил точное число prompt-токенов, слои
+     * масштабируются под него.
+     */
+    private fun updateContextLayers(
+        history: List<MessageEntity>,
+        toolScope: ToolScope?,
+        toolsJson: JSONArray?,
+        mcpToolsJson: JSONArray? = null
+    ) {
+        var chars = 0
+        var images = 0
+        history.filter { it.role != "summary" }.forEach { message ->
+            chars += stripImagePayloads(message.content).length + message.reasoning.length +
+                (message.toolArgs?.length ?: 0) + (message.toolResult?.length ?: 0)
+            val dataImages = Regex("data:image/").findAll(message.content).count()
+            val urlImages = Regex("\"image_url\"").findAll(message.content).count()
+            images += maxOf(dataImages, urlImages)
+        }
+        val summaryChars = history.filter { it.role == "summary" }.sumOf { it.content.length }
+        val gitBlock = gitPromptBlock()
+        val systemChars = SYSTEM_PROMPT
+            .replace("{project}", _state.value.projectName)
+            .replace("{git_settings}", gitBlock)
+            .length
+        val input = ContextLayerInput(
+            messagesChars = chars,
+            messageImages = images,
+            builtinToolsChars = toolsJson?.toString()?.length ?: 0,
+            autoMemoryChars = 0,
+            systemPromptChars = systemChars,
+            skillsModesChars = toolScope?.let { ThinkingModePrompt.instruction(it).length } ?: 0,
+            startupContextChars = summaryChars +
+                if (_state.value.voiceMode) VOICE_MODE_INSTRUCTION.length else 0,
+            mcpToolsChars = mcpToolsJson?.toString()?.length ?: 0,
+            instructionFilesChars = gitBlock.length
+        )
+        val scaled = lastApiUsageTokens?.let { exact ->
+            ContextLayers.scaledTo(ContextLayers.breakdown(input), exact)
+        } ?: ContextLayers.breakdown(input)
+        _state.update { it.copy(contextLayers = scaled.layers) }
+    }
+
+    /**
      * Убирает base64-хвост data:image/...;base64,... из текста сообщения.
      * Кавычки JSON сохраняются, поэтому оставшийся текст остаётся валидным.
      */
@@ -2195,6 +2585,12 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
 
         /** Сколько последовательных раундов вызовов инструментов допускается в одном ответе. */
         private const val MAX_TOOL_ITERATIONS = 30
+
+        /** Имя нативного инструмента уточнения у пользователя. */
+        const val ASK_USER_TOOL = "ask_user"
+
+        /** Телеметрия хранится 30 дней, затем удаляется при следующей записи. */
+        private const val TELEMETRY_RETENTION_MS = 30L * 24 * 60 * 60 * 1000
 
         /** Потолок поисков, вынутых из сырого XML одного ответа модели. */
         private const val MAX_XML_WEB_SEARCH_CALLS = 3

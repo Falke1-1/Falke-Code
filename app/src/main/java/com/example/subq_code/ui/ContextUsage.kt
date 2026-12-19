@@ -91,7 +91,8 @@ fun ContextUsagePopover(
     windowTokens: Int,
     isCompressing: Boolean,
     onCompress: () -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    layers: List<ContextLayer> = emptyList()
 ) {
     val hasWindow = windowTokens > 0
     val remaining = if (hasWindow) (windowTokens - usedTokens).coerceAtLeast(0) else 0
@@ -176,6 +177,38 @@ fun ContextUsagePopover(
             if (hasWindow) {
                 Spacer(Modifier.height(8.dp))
                 ContextStatRow("Осталось", "${formatTokenCount(remaining)} токенов")
+            }
+            if (layers.isNotEmpty()) {
+                Spacer(Modifier.height(12.dp))
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = "Слои контекста",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = SubQMuted,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Text(
+                        text = formatTokenShort(layers.sumOf { it.tokens }) + " tok",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = SubQMuted
+                    )
+                }
+                Spacer(Modifier.height(6.dp))
+                val total = layers.sumOf { it.tokens }
+                layers.forEach { layer ->
+                    Spacer(Modifier.height(6.dp))
+                    ContextStatRow(
+                        layer.labelRu,
+                        when {
+                            total <= 0 -> "0"
+                            // Без точного usage проценты от оценки вводили бы в заблуждение.
+                            usedTokens <= 0 -> formatTokenShort(layer.tokens) + " tok"
+                            else -> "${formatTokenShort(layer.tokens)} · ${
+                                String.format(Locale.US, "%.0f%%", layer.tokens * 100f / total)
+                            }"
+                        }
+                    )
+                }
             }
             Spacer(Modifier.height(12.dp))
             Box(

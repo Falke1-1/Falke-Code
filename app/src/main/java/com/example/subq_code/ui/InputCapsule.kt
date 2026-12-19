@@ -56,6 +56,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -415,6 +417,7 @@ fun InputCapsule(
     contextTokens: Int,
     contextPercent: Float,
     contextLimit: Int,
+    contextLayers: List<ContextLayer> = emptyList(),
     bugMood: BugMood,
     isCompressing: Boolean,
     onCompress: () -> Unit,
@@ -422,11 +425,17 @@ fun InputCapsule(
     onRemoveAttachment: (Int) -> Unit,
     onSelectThinkingMode: (ThinkingMode) -> Unit,
     onOpenModelPicker: () -> Unit,
+    onOpenUsage: () -> Unit = {},
+    focusRequestAt: Long = 0L,
     onSend: () -> Unit,
     onStop: () -> Unit
 ) {
     val s = LocalAppStrings.current
     var isFocused by remember { mutableStateOf(false) }
+    val inputFocusRequester = remember { FocusRequester() }
+    LaunchedEffect(focusRequestAt) {
+        if (focusRequestAt > 0) runCatching { inputFocusRequester.requestFocus() }
+    }
     var showContextUsage by remember { mutableStateOf(false) }
     var contextPopupMounted by remember { mutableStateOf(false) }
     val popoverProgress by animateFloatAsState(
@@ -480,13 +489,17 @@ fun InputCapsule(
             ) {
                 Box {
                     Row(
-                        Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .clickable { showContextUsage = true }
-                            .padding(horizontal = 2.dp, vertical = 4.dp),
+                        Modifier.padding(horizontal = 2.dp, vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        ContextRing(percent = contextPercent)
+                        Box(
+                            Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable { showContextUsage = true }
+                                .padding(2.dp)
+                        ) {
+                            ContextRing(percent = contextPercent)
+                        }
                         Spacer(Modifier.width(8.dp))
                         Text(
                             text = if (hasLimit) {
@@ -502,7 +515,11 @@ fun InputCapsule(
                                 contextPercent >= 0.8f -> SubQError
                                 contextPercent >= 0.6f -> SubQWarning
                                 else -> SubQMuted
-                            }
+                            },
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable { onOpenUsage() }
+                                .padding(vertical = 6.dp, horizontal = 2.dp)
                         )
                     }
                     if (contextPopupMounted) {
@@ -526,7 +543,8 @@ fun InputCapsule(
                                     windowTokens = contextLimit,
                                     isCompressing = isCompressing,
                                     onCompress = onCompress,
-                                    onDismiss = { showContextUsage = false }
+                                    onDismiss = { showContextUsage = false },
+                                    layers = contextLayers
                                 )
                             }
                         }
@@ -665,6 +683,7 @@ fun InputCapsule(
                                 modifier = Modifier
                                     .weight(1f)
                                     .padding(horizontal = 6.dp, vertical = 10.dp)
+                                    .focusRequester(inputFocusRequester)
                                     .onFocusChanged { isFocused = it.isFocused },
                                 textStyle = TextStyle(color = SubQText, fontSize = 15.sp),
                                 cursorBrush = SolidColor(SubQAccent),
