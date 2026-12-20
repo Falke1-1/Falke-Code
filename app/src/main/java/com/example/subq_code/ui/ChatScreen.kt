@@ -71,11 +71,13 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.subq_code.ui.theme.CodeFontFamily
+import com.example.subq_code.ui.theme.SerifFontFamily
 import com.example.subq_code.ui.theme.SubQAccent
 import com.example.subq_code.ui.theme.SubQAccentDim
 import com.example.subq_code.ui.theme.SubQAccentSoft
@@ -181,11 +183,13 @@ fun ChatScreen(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth(),
+                    // Запас 12 dp сверх стеклянной панели: последнее сообщение и
+                    // кнопка «Копировать» полностью останавливаются над капсулой.
                     contentPadding = PaddingValues(
                         start = 16.dp,
                         end = 16.dp,
                         top = 8.dp,
-                        bottom = 16.dp + bottomInset
+                        bottom = 28.dp + bottomInset
                     ),
                     // Отступы задаём сами: части одного длинного сообщения идут встык.
                     verticalArrangement = Arrangement.spacedBy(0.dp)
@@ -456,6 +460,8 @@ private fun EmptyState() {
                 "Falke Code · mobile AI coding agent"
             ),
             style = MaterialTheme.typography.bodySmall,
+            fontFamily = SerifFontFamily,
+            fontWeight = FontWeight.Medium,
             color = SubQMuted,
             textAlign = TextAlign.Center
         )

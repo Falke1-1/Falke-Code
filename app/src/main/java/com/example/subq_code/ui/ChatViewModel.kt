@@ -246,7 +246,9 @@ data class ChatUiState(
     /** Язык интерфейса: автоопределённый при первом запуске или выбранный в настройках. */
     val language: AppLanguage = AppLanguage.RU,
     /** У активного провайдера есть ключ и Base URL: доступен резервный Whisper-STT. */
-    val voiceSttAvailable: Boolean = false
+    val voiceSttAvailable: Boolean = false,
+    /** Номер голосового раунда: старые субтитры и токены после сброса отбрасываются. */
+    val voiceRoundId: Long = 0
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -283,6 +285,8 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     private var lastApiUsageTokens: Int? = null
     /** Текст текущего раунда до сохранения в чат: при перебивании дописывается в Room. */
     private val partialAnswer = StringBuilder()
+    /** Текущий голосовой раунд: каждое событие несёт его номер. */
+    private var voiceRound = 0L
     private var approvalDeferred: CompletableDeferred<ApprovalDecision>? = null
     private var askUserDeferred: CompletableDeferred<AskUserResponse>? = null
     private var loopGuardDeferred: CompletableDeferred<LoopGuardAction>? = null
@@ -1615,8 +1619,11 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     /** Старт хода: чистая лента стрима, сброс вложений и защита от двойной отправки. */
     private fun beginTurn() {
         voiceStreamer.reset()
+        // Новый раунд: субтитры и озвучка прошлого ответа больше не принимаются.
+        voiceRound++
         _state.update {
             it.copy(
+                voiceRoundId = voiceRound,
                 attachments = emptyList(),
                 isStreaming = true,
                 error = null,
@@ -1793,7 +1800,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                             updateLiveCost(textBuf.length)
                             if (_state.value.voiceMode) {
                                 voiceStreamer.append(it) { sentence ->
-                                    _voiceReplies.tryEmit(VoiceReplyEvent.Say(sentence))
+                                    _voiceReplies.tryEmit(VoiceReplyEvent.Say(sentence, voiceRound))
                                 }
                             }
                             val stage = when {
@@ -1864,7 +1871,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                     }
                     if (_state.value.voiceMode) {
                         voiceStreamer.flush { sentence ->
-                            _voiceReplies.tryEmit(VoiceReplyEvent.Say(sentence))
+                            _voiceReplies.tryEmit(VoiceReplyEvent.Say(sentence, voiceRound))
                         }
                     }
 
@@ -1956,7 +1963,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                         // Голосом предупреждаем один раз за ход, чтобы не было тишины.
                         if (voiceTurn && call.name == "web_search" && !announcedVoiceSearch) {
                             announcedVoiceSearch = true
-                            _voiceReplies.tryEmit(VoiceReplyEvent.Say("Секунду, гляну новости."))
+                            _voiceReplies.tryEmit(VoiceReplyEvent.Say("Секунду, гляну новости.", voiceRound))
                         }
                         roundToolCalls++
                         val callKey = loopGuard.key(call.name, call.arguments)
@@ -2120,7 +2127,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                             updateLiveCost(finalText.length)
                             if (_state.value.voiceMode) {
                                 voiceStreamer.append(it) { sentence ->
-                                    _voiceReplies.tryEmit(VoiceReplyEvent.Say(sentence))
+                                    _voiceReplies.tryEmit(VoiceReplyEvent.Say(sentence, voiceRound))
                                 }
                             }
                             _state.update { st ->
@@ -2150,7 +2157,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                     }
                     if (_state.value.voiceMode) {
                         voiceStreamer.flush { sentence ->
-                            _voiceReplies.tryEmit(VoiceReplyEvent.Say(sentence))
+                            _voiceReplies.tryEmit(VoiceReplyEvent.Say(sentence, voiceRound))
                         }
                     }
                     val answer = WebSearchTagParser.parse(finalText.toString()).text.trim().ifBlank {
@@ -2224,11 +2231,11 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                 if (_state.value.voiceMode) {
                     if (completed && isActive) {
                         voiceStreamer.flush { sentence ->
-                            _voiceReplies.tryEmit(VoiceReplyEvent.Say(sentence))
+                            _voiceReplies.tryEmit(VoiceReplyEvent.Say(sentence, voiceRound))
                         }
-                        _voiceReplies.tryEmit(VoiceReplyEvent.Done)
+                        _voiceReplies.tryEmit(VoiceReplyEvent.Done(voiceRound))
                     } else {
-                        _voiceReplies.tryEmit(VoiceReplyEvent.Cancelled)
+                        _voiceReplies.tryEmit(VoiceReplyEvent.Cancelled(voiceRound))
                     }
                 }
             }
@@ -2240,7 +2247,11 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         streamJob?.cancel()
         streamJob = null
         voiceStreamer.reset()
-        if (_state.value.voiceMode) _voiceReplies.tryEmit(VoiceReplyEvent.Cancelled)
+        // Перебивание: номер раунда растёт, запоздавшие токены старого ответа отбрасываются.
+        voiceRound++
+        if (_state.value.voiceMode) {
+            _voiceReplies.tryEmit(VoiceReplyEvent.Cancelled(voiceRound))
+        }
         approvalDeferred?.cancel()
         approvalDeferred = null
         askUserDeferred?.cancel()
@@ -2248,8 +2259,25 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         loopGuardDeferred?.cancel()
         loopGuardDeferred = null
         _state.update {
-            it.copy(isStreaming = false, status = null, approval = null, askUser = null, loopGuardPause = null)
+            it.copy(
+                isStreaming = false,
+                status = null,
+                approval = null,
+                askUser = null,
+                loopGuardPause = null,
+                streamingText = "",
+                voiceRoundId = voiceRound
+            )
         }
+    }
+
+    /**
+     * Голосовой экран снова слушает: старые субтитры мгновенно очищаются,
+     * а запоздавшие события прошлого раунда гарантированно отбрасываются.
+     */
+    fun resetVoiceRound() {
+        voiceRound++
+        _state.update { it.copy(voiceRoundId = voiceRound, streamingText = "") }
     }
 
     /** Заголовок нового чата: первые 1–4 слова запроса без служебных тегов и markdown. */
@@ -2296,7 +2324,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             shown.append(chunk)
             if (_state.value.voiceMode) {
                 voiceStreamer.append(chunk) { sentence ->
-                    _voiceReplies.tryEmit(VoiceReplyEvent.Say(sentence))
+                    _voiceReplies.tryEmit(VoiceReplyEvent.Say(sentence, voiceRound))
                 }
             }
             val tokens = baseTokens + shown.length / 4

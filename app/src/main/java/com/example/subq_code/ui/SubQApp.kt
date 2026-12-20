@@ -75,12 +75,14 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.subq_code.data.UpdateChecker
 import com.example.subq_code.data.UpdateResult
+import com.example.subq_code.ui.theme.SerifFontFamily
 import com.example.subq_code.ui.theme.SubQAccent
 import com.example.subq_code.ui.theme.SubQBorder
 import com.example.subq_code.ui.theme.SubQGlass
@@ -164,6 +166,8 @@ fun SubQApp(viewModel: ChatViewModel = viewModel()) {
     var preview by remember { mutableStateOf<PreviewContent?>(null) }
     var updateDialog by remember { mutableStateOf<UpdateDialogState?>(null) }
     var checkingUpdates by remember { mutableStateOf(false) }
+    // Один источник размытия на корень: шапка, приборка и стеклянные меню.
+    val hazeState = rememberHazeState()
 
     // Тихая проверка обновлений при запуске: сеть уходит на IO, ошибки не мешают UI.
     LaunchedEffect(Unit) {
@@ -231,11 +235,17 @@ fun SubQApp(viewModel: ChatViewModel = viewModel()) {
             )
         }
     ) {
-        val hazeState = rememberHazeState()
         val density = LocalDensity.current
         var topBarHeight by remember { mutableStateOf(0.dp) }
         var bottomOverlayHeight by remember { mutableStateOf(0.dp) }
-        var dockTab by rememberSaveable { mutableStateOf(DockTab.CHAT) }
+        // Активная вкладка не хранится отдельно: она вычисляется из реально
+        // открытого окна, поэтому при возврате в чат подсветка всегда на «Чат».
+        val dockTab = when {
+            showVoiceChat -> DockTab.VOICE
+            showFiles -> DockTab.PROJECT
+            showUsage -> DockTab.USAGE
+            else -> DockTab.CHAT
+        }
         val imeVisible = WindowInsets.isImeVisible
 
         Box(Modifier.fillMaxSize()) {
@@ -337,7 +347,6 @@ fun SubQApp(viewModel: ChatViewModel = viewModel()) {
                         FalkeGlassDock(
                             selected = dockTab,
                             onSelect = { tab ->
-                                dockTab = tab
                                 when (tab) {
                                     DockTab.CHAT -> Unit
                                     DockTab.VOICE -> showVoiceChat = true
@@ -414,38 +423,35 @@ fun SubQApp(viewModel: ChatViewModel = viewModel()) {
             onStopAgent = { viewModel.stop() },
             onApproval = { viewModel.respondApproval(it) },
             onSynthesize = { text, voice -> viewModel.synthesizeSpeech(text, voice) },
-            onTranscribe = { wav -> viewModel.transcribeVoice(wav) }
+            onTranscribe = { wav -> viewModel.transcribeVoice(wav) },
+            onNewRound = { viewModel.resetVoiceRound() }
         )
     }
-    if (showUsage) {
-        val usageSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-        ModalBottomSheet(
-            onDismissRequest = { showUsage = false },
-            sheetState = usageSheetState,
-            containerColor = SubQGlass,
-            contentColor = SubQText,
-            dragHandle = { BottomSheetHandle() }
-        ) {
-            Column(
-                Modifier
-                    .fillMaxWidth()
-                    .navigationBarsPadding()
-                    .padding(horizontal = 12.dp, vertical = 6.dp)
-            ) {
-                UsagePanel(
-                    samples = state.telemetrySamples,
-                    chatTitles = state.chats.associate { it.id to it.title },
-                    activeChatId = state.activeChatId,
-                    pricing = state.pricing,
-                    apiPricing = state.apiPricing,
-                    onSavePricing = { viewModel.savePricing(it) },
-                    onDismiss = { showUsage = false }
-                )
-            }
-        }
+    // Стеклянные меню в стиле Liquid Glass вместо глухих серых ModalBottomSheet.
+    GlassMenu(
+        visible = showUsage,
+        onDismiss = { showUsage = false },
+        hazeState = hazeState,
+        title = "Расход и время",
+        icon = { FalkeLogo(size = 20.dp) }
+    ) {
+        UsagePanel(
+            samples = state.telemetrySamples,
+            chatTitles = state.chats.associate { it.id to it.title },
+            activeChatId = state.activeChatId,
+            pricing = state.pricing,
+            apiPricing = state.apiPricing,
+            onSavePricing = { viewModel.savePricing(it) }
+        )
     }
-    if (showFiles) {
-        FilesSheet(
+    GlassMenu(
+        visible = showFiles,
+        onDismiss = { showFiles = false },
+        hazeState = hazeState,
+        title = state.previewPath ?: "Проект",
+        icon = { FalkeLogo(size = 20.dp) }
+    ) {
+        FilesSheetContent(
             state = state,
             onDismiss = { showFiles = false },
             onOpenFile = { viewModel.openFile(it) },
@@ -554,6 +560,8 @@ private fun TopBar(
                             Text(
                                 text = title,
                                 style = MaterialTheme.typography.titleMedium,
+                                fontFamily = SerifFontFamily,
+                                fontWeight = FontWeight.Medium,
                                 color = SubQText,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,

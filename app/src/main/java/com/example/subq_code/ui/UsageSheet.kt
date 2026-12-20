@@ -55,6 +55,7 @@ import com.example.subq_code.data.TelemetrySample
 import com.example.subq_code.data.TelemetrySummary
 import com.example.subq_code.data.UsagePeriod
 import com.example.subq_code.data.UsageTelemetry
+import com.example.subq_code.ui.theme.SerifFontFamily
 import com.example.subq_code.ui.theme.SubQAccent
 import com.example.subq_code.ui.theme.SubQAccentDim
 import com.example.subq_code.ui.theme.SubQAccentSoft
@@ -93,8 +94,7 @@ fun UsagePanel(
     activeChatId: Long? = null,
     pricing: PricingSettings = PricingSettings(),
     apiPricing: Map<String, ModelPricing> = emptyMap(),
-    onSavePricing: (PricingSettings) -> Unit = {},
-    onDismiss: () -> Unit
+    onSavePricing: (PricingSettings) -> Unit = {}
 ) {
     var periodId by rememberSaveable { mutableStateOf(UsagePeriod.M5.id) }
     val period = UsagePeriod.fromId(periodId)
@@ -129,31 +129,11 @@ fun UsagePanel(
                 RoundedCornerShape(18.dp)
             )
             .clip(RoundedCornerShape(18.dp))
-            .heightIn(max = 620.dp)
+            .heightIn(max = 560.dp)
             .verticalScroll(rememberScrollState())
             .padding(16.dp)
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                text = "Расход и время",
-                style = MaterialTheme.typography.titleMedium.copy(
-                    fontSize = 18.sp,
-                    fontWeight = FontWeight.Bold
-                ),
-                color = SubQText,
-                modifier = Modifier.weight(1f)
-            )
-            Text(
-                text = "Закрыть",
-                style = MaterialTheme.typography.labelLarge,
-                color = SubQMuted,
-                modifier = Modifier
-                    .clip(RoundedCornerShape(8.dp))
-                    .clickable(onClick = onDismiss)
-                    .padding(horizontal = 10.dp, vertical = 8.dp)
-            )
-        }
-        Spacer(Modifier.height(4.dp))
+        // Заголовок и кнопка закрытия уже есть в стеклянной шапке GlassMenu.
         Text(
             text = if (summary.requests == 0) "Пока нет запросов за этот период"
             else "Запросов: ${summary.requests} · ошибок: ${summary.errorCount}",
@@ -524,7 +504,8 @@ private fun KpiCard(label: String, value: String, caption: String, modifier: Mod
                 text = value,
                 style = MaterialTheme.typography.titleLarge.copy(
                     fontSize = 20.sp,
-                    fontWeight = FontWeight.Bold
+                    fontFamily = SerifFontFamily,
+                    fontWeight = FontWeight.Medium
                 ),
                 color = SubQAccent,
                 maxLines = 1,

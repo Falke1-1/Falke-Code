@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -54,12 +55,14 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.subq_code.data.ExternalStorage
 import com.example.subq_code.ui.theme.CodeFontFamily
+import com.example.subq_code.ui.theme.SerifFontFamily
 import com.example.subq_code.ui.theme.SubQAccent
 import com.example.subq_code.ui.theme.SubQBlack
 import com.example.subq_code.ui.theme.SubQBorder
@@ -117,8 +120,9 @@ private val UsbIcon: ImageVector by lazy {
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
+/** Содержимое стеклянного меню «Проект»: файлы, Git, OTG, предпросмотр. */
 @Composable
-fun FilesSheet(
+fun FilesSheetContent(
     state: ChatUiState,
     onDismiss: () -> Unit,
     onOpenFile: (String) -> Unit,
@@ -135,42 +139,27 @@ fun FilesSheet(
     onOpenStorageAccess: () -> Unit = {}
 ) {
     var showExternal by remember { mutableStateOf(false) }
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = SubQGlassDense,
-        contentColor = SubQText,
-        scrimColor = SubQScrim,
-        dragHandle = { BottomSheetDefaults.DragHandle(color = SubQBorder) }
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = 280.dp, max = 620.dp)
     ) {
-        Column(
-            Modifier
-                .fillMaxWidth()
-                .fillMaxHeight(0.85f)
-                .navigationBarsPadding()
-                .padding(horizontal = 16.dp)
-                .padding(bottom = 12.dp)
-        ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (state.previewPath != null) {
                     IconButton(onClick = onClosePreview) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Назад", tint = SubQText)
                     }
                 }
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        text = state.previewPath ?: "Файлы проекта",
-                        style = MaterialTheme.typography.titleMedium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = state.projectName,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = SubQMuted
-                    )
-                }
+                Text(
+                    text = state.projectName,
+                    fontFamily = SerifFontFamily,
+                    fontWeight = FontWeight.Medium,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = SubQText,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
                 val previewLanguage = state.previewPath?.let { path ->
                     when {
                         path.endsWith(".svg", ignoreCase = true) -> "svg"
@@ -285,7 +274,6 @@ fun FilesSheet(
                     )
                 }
             }
-        }
     }
 
     if (showExternal) {
