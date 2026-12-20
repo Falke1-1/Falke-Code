@@ -76,6 +76,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -86,10 +87,13 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import com.example.subq_code.data.BargeInMonitor
 import com.example.subq_code.data.VoiceCatalog
 import com.example.subq_code.data.VoiceEngineKind
 import com.example.subq_code.data.VoiceProfile
+import com.example.subq_code.data.VoiceReplyEvent
 import com.example.subq_code.data.VoiceSpeaker
+import com.example.subq_code.data.VoiceUtteranceRecorder
 import com.example.subq_code.ui.theme.CodeFontFamily
 import com.example.subq_code.ui.theme.SubQAccent
 import com.example.subq_code.ui.theme.SubQBlack
@@ -117,14 +121,14 @@ import kotlin.math.sin
 private const val VOICE_TAG = "FalkeVoice"
 
 private const val VOICE_ENGINE_ERROR_RU =
-    "Не удалось запустить голосовой движок (код 5). Проверьте разрешение на микрофон и выберите " +
-        "«Распознавание и синтез речи от Google» в настройках голосового ввода Android " +
-        "(на Huawei/EMUI и китайских прошивках нужно установить приложение Google)."
+    "Системное распознавание не запустилось (код 5) на HyperOS/MIUI, ColorOS или HarmonyOS. " +
+        "Можно включить резервный режим (AudioRecord + Whisper) или разрешить фоновый доступ " +
+        "и выбрать движок речи в настройках ввода."
 
 private const val VOICE_ENGINE_ERROR_EN =
-    "Could not start the speech engine (code 5). Check the microphone permission and choose " +
-        "\"Google Speech Services\" in Android voice input settings (on Huawei/EMUI and Chinese " +
-        "ROMs you may need to install the Google app)."
+    "The system speech engine failed (code 5) on HyperOS/MIUI, ColorOS or HarmonyOS. " +
+        "Enable the fallback mode (AudioRecord + Whisper) or allow background access and pick " +
+        "a speech engine in input settings."
 
 private fun voiceEngineErrorMessage(): String =
     if (Locale.getDefault().language == "ru") VOICE_ENGINE_ERROR_RU else VOICE_ENGINE_ERROR_EN
@@ -201,7 +205,11 @@ data class VoiceChatUi(
     val rms: Float = 0f,
     val error: String? = null,
     /** Ошибка движка распознавания: рядом показываем кнопку системных настроек ввода. */
-    val inputSettingsHint: Boolean = false
+    val inputSettingsHint: Boolean = false,
+    /** Работает резервный контур AudioRecord + STT-endpoint вместо SpeechRecognizer. */
+    val fallbackActive: Boolean = false,
+    /** У провайдера есть STT endpoint, резервный режим можно включить вручную. */
+    val sttAvailable: Boolean = false
 )
 
 /**
@@ -219,27 +227,40 @@ class VoicePlaybackState {
     var currentChunkIndex: Int = 0
         private set
 
-    val hasUnreadChunks: Boolean
-        get() = isSpeaking && currentChunkIndex < chunks.size
+    /** Модель ещё генерирует ответ: очередь может пополниться новыми фразами. */
+    var awaitingReply: Boolean = false
+    /** Поток фраз завершён: после последней фразы снова слушаем. */
+    var streamDone: Boolean = false
+        private set
+
+    val hasUnreadChunks: Boolean get() = currentChunkIndex < chunks.size
 
     fun currentChunk(): String = chunks.getOrElse(currentChunkIndex) { "" }
 
-    /** Новая реплика: режем текст на чанки и начинаем с первого. */
-    fun begin(text: String) {
-        currentSpokenText = text
-        chunks = splitSpeechChunks(stripCodeBlocksForSpeech(text))
-        currentChunkIndex = 0
-        isSpeaking = chunks.isNotEmpty()
+    /** Новая готовая фраза из потока: встаёт в очередь и не обрывает текущую. */
+    fun enqueue(text: String) {
+        val clean = text.trim()
+        if (clean.isEmpty()) return
+        chunks = chunks + clean
+        currentSpokenText = (currentSpokenText + " " + clean).trim()
+        isSpeaking = true
     }
 
-    /** Текущий чанк дочитан; false означает, что реплика закончилась. */
+    fun markDone() {
+        streamDone = true
+        awaitingReply = false
+        if (!hasUnreadChunks) isSpeaking = false
+    }
+
+    /** Текущая фраза дочитана; true означает, что в очереди есть следующая. */
     fun advance(): Boolean {
-        if (currentChunkIndex + 1 >= chunks.size) {
-            reset()
-            return false
+        if (currentChunkIndex + 1 < chunks.size) {
+            currentChunkIndex++
+            return true
         }
-        currentChunkIndex++
-        return true
+        currentChunkIndex = chunks.size
+        isSpeaking = false
+        return false
     }
 
     fun reset() {
@@ -247,16 +268,9 @@ class VoicePlaybackState {
         currentSpokenText = ""
         chunks = emptyList()
         currentChunkIndex = 0
+        streamDone = false
+        awaitingReply = false
     }
-}
-
-private fun stripCodeBlocksForSpeech(text: String): String {
-    var s = text.replace(Regex("```[\\s\\S]*?```"), " Код уже в чате ")
-        .replace(Regex("~~~[\\s\\S]*?~~~"), " Код уже в чате ")
-    // Незакрытый блок кода: дальше идёт код, вслух его не читаем.
-    val stray = s.indexOf("```")
-    if (stray >= 0) s = s.take(stray)
-    return s
 }
 
 private fun splitSentences(text: String): List<String> {
@@ -314,6 +328,12 @@ internal fun splitSpeechChunks(
  * Непрерывный разговорный цикл: слушаю → отправляю реплику → озвучиваю ответ → снова слушаю.
  * Ресурсы (SpeechRecognizer, MediaPlayer, TextToSpeech, AudioFocus) живут до release().
  */
+/**
+ * Непрерывный разговорный цикл: слушаю → отправляю реплику → говорю по фразам →
+ * снова слушаю. Во время речи микрофон остаётся открытым для перебивания
+ * (AEC / VOICE_COMMUNICATION), а на прошивках без SpeechRecognizer работает
+ * резервный контур AudioRecord + VAD + STT-endpoint провайдера.
+ */
 class VoiceChatController(
     context: Context,
     private val playback: VoicePlaybackState,
@@ -321,10 +341,26 @@ class VoiceChatController(
     private val onUi: (VoiceChatUi) -> Unit,
     private val onUserUtterance: (String) -> Unit,
     private val onInterrupt: () -> Unit,
-    private val onExit: () -> Unit
+    private val onExit: () -> Unit,
+    private val transcribeAudio: (suspend (ByteArray) -> String?)? = null,
+    private val sttEndpointAvailable: Boolean = false
 ) {
     private val appContext = context.applicationContext
-    private val speaker = VoiceSpeaker(appContext, openAiSpeech, onReady = { onSpeechEngineReady() })
+    private var lastAmplitudeAt = 0L
+    private val speaker = VoiceSpeaker(
+        appContext,
+        openAiSpeech,
+        onReady = { onSpeechEngineReady() },
+        onAmplitude = { level ->
+            val now = SystemClock.uptimeMillis()
+            if (now - lastAmplitudeAt >= 60L) {
+                lastAmplitudeAt = now
+                update { it.copy(rms = level) }
+            }
+        }
+    )
+    private val bargeMonitor = BargeInMonitor(appContext)
+    private val recorder = VoiceUtteranceRecorder(appContext)
     /** Чтение прервано поворотом экрана и ждёт инициализации нового TextToSpeech. */
     private var resumePending = false
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -336,26 +372,38 @@ class VoiceChatController(
     private var errorStreak = 0
     private var tickleBlockedUntil = 0L
     private var lastRmsAt = 0L
+    private var fallbackMode = false
+    private val hasSttFallback: Boolean
+        get() = sttEndpointAvailable && transcribeAudio != null
 
     fun start(initialVoice: VoiceProfile) {
         voice = initialVoice
-        if (!SpeechRecognizer.isRecognitionAvailable(appContext)) {
-            update { it.copy(error = "На телефоне нет сервиса распознавания речи") }
-        } else {
+        if (SpeechRecognizer.isRecognitionAvailable(appContext)) {
             recognizer = runCatching { SpeechRecognizer.createSpeechRecognizer(appContext) }.getOrNull()
-            if (recognizer == null) update { it.copy(error = "Не удалось создать SpeechRecognizer") }
         }
-        // После поворота экрана реплика ассистента была прервана: продолжаем её,
-        // а не начинаем слушать заново.
+        if (recognizer == null) {
+            fallbackMode = hasSttFallback
+            update {
+                it.copy(
+                    fallbackActive = fallbackMode,
+                    sttAvailable = hasSttFallback,
+                    error = if (fallbackMode) {
+                        "Системное распознавание недоступно · включён резервный STT"
+                    } else {
+                        "На телефоне нет сервиса распознавания речи"
+                    },
+                    inputSettingsHint = !fallbackMode
+                )
+            }
+        }
+        // После поворота экрана реплика ассистента была прервана: продолжаем её.
         if (playback.hasUnreadChunks) {
             update {
                 it.copy(phase = VoicePhase.SPEAKING, reply = playback.currentSpokenText.take(1200))
             }
-            if (speaker.isTtsReady) {
-                speakCurrentChunk()
-            } else {
-                awaitSpeechEngine()
-            }
+            if (speaker.isTtsReady) speakCurrentChunk() else awaitSpeechEngine()
+        } else if (playback.awaitingReply) {
+            update { it.copy(phase = VoicePhase.THINKING) }
         } else {
             startListening()
         }
@@ -381,18 +429,16 @@ class VoiceChatController(
         speakCurrentChunk()
     }
 
-    /** Озвучивает текущий чанк; после последнего чанка возвращает штатный цикл. */
+    /** Озвучивает текущую фразу; после неё берёт следующую из очереди. */
     private fun speakCurrentChunk() {
         if (released) return
         val chunk = playback.currentChunk()
         if (chunk.isBlank()) {
-            playback.reset()
-            startListening()
+            onChunkFinished()
             return
         }
-        update {
-            it.copy(phase = VoicePhase.SPEAKING, reply = playback.currentSpokenText.take(1200))
-        }
+        update { it.copy(phase = VoicePhase.SPEAKING, reply = playback.currentSpokenText.take(1200)) }
+        startBargeMonitor()
         speaker.speak(chunk, voice) {
             if (!released) scope.launch { onChunkFinished() }
         }
@@ -400,7 +446,38 @@ class VoiceChatController(
 
     private fun onChunkFinished() {
         if (released) return
-        if (playback.advance()) speakCurrentChunk() else startListening()
+        stopBargeMonitor()
+        if (playback.advance()) {
+            speakCurrentChunk()
+        } else if (playback.streamDone) {
+            startListening()
+        } else {
+            // Очередь пуста, но модель ещё пишет: ждём следующую фразу.
+            update { it.copy(phase = VoicePhase.THINKING, rms = 0f) }
+        }
+    }
+
+    /** Событие потоковой озвучки из ChatViewModel. */
+    fun onReply(event: VoiceReplyEvent) {
+        if (released) return
+        when (event) {
+            is VoiceReplyEvent.Say -> {
+                playback.enqueue(event.text)
+                if (ui.phase != VoicePhase.SPEAKING && !speaker.isSpeaking) speakCurrentChunk()
+            }
+
+            VoiceReplyEvent.Done -> {
+                playback.markDone()
+                if (!speaker.isSpeaking && !playback.hasUnreadChunks) startListening()
+            }
+
+            VoiceReplyEvent.Cancelled -> {
+                playback.reset()
+                speaker.stop()
+                stopBargeMonitor()
+                if (!listening) startListening()
+            }
+        }
     }
 
     /** Русские системные голоса Google для шторки выбора движка. */
@@ -412,7 +489,9 @@ class VoiceChatController(
         if (ui.phase == VoicePhase.THINKING) return
         playback.reset()
         speaker.stop()
+        stopBargeMonitor()
         recognizer?.cancel()
+        recorder.stop()
         listening = false
         val line = VoiceCatalog.sampleLine(newVoice)
         update { it.copy(phase = VoicePhase.SPEAKING, reply = line) }
@@ -421,42 +500,54 @@ class VoiceChatController(
         }
     }
 
-    /** Финальный ответ ассистента из ViewModel: озвучиваем по чанкам и снова слушаем. */
-    fun onAssistantReply(reply: String) {
-        if (released) return
-        val clean = reply.trim()
-        if (clean.isEmpty()) {
-            startListening()
-            return
-        }
-        playback.begin(clean)
-        speakCurrentChunk()
-    }
-
     /** Кнопка микрофона: слушать / остановить / перебить / отменить ожидание. */
     fun micTap() {
         if (released) return
         when (ui.phase) {
-            VoicePhase.SPEAKING -> {
-                playback.reset()
-                speaker.stop()
-                startListening()
-            }
+            VoicePhase.SPEAKING, VoicePhase.THINKING -> bargeIn()
             VoicePhase.LISTENING -> stopListening()
-            VoicePhase.THINKING -> {
-                onInterrupt()
-                startListening()
-            }
             VoicePhase.IDLE -> startListening()
         }
     }
 
-    /** Тап по фону во время речи агента: мгновенно замолкает и слушаем. */
+    /** Тап по жучку: во время речи/раздумий мгновенно перебивает, иначе щекочет. */
+    fun bugTap() {
+        if (released) return
+        if (ui.phase == VoicePhase.SPEAKING || ui.phase == VoicePhase.THINKING) {
+            bargeIn()
+        } else {
+            tickle()
+        }
+    }
+
+    /** Мгновенное перебивание: TTS, генерация и очередь фраз гасятся до новой реплики. */
     fun bargeIn() {
         if (released) return
-        if (ui.phase != VoicePhase.SPEAKING) return
+        if (ui.phase != VoicePhase.SPEAKING && ui.phase != VoicePhase.THINKING) return
         playback.reset()
         speaker.stop()
+        stopBargeMonitor()
+        onInterrupt()
+        startListening()
+    }
+
+    /** Ручное включение резервного контура из диагностической плашки. */
+    fun enableFallback() {
+        if (!hasSttFallback) {
+            update {
+                it.copy(
+                    error = "Для резервного режима нужен Whisper/STT endpoint активного провайдера",
+                    inputSettingsHint = true,
+                    sttAvailable = false
+                )
+            }
+            return
+        }
+        fallbackMode = true
+        recognizer?.cancel()
+        recorder.stop()
+        listening = false
+        update { it.copy(fallbackActive = true, error = null, inputSettingsHint = false) }
         startListening()
     }
 
@@ -465,7 +556,9 @@ class VoiceChatController(
         if (released) return
         if (!preservePlayback) playback.reset()
         speaker.stop()
+        stopBargeMonitor()
         recognizer?.cancel()
+        recorder.stop()
         listening = false
         update { it.copy(phase = VoicePhase.IDLE, partial = "", rms = 0f) }
     }
@@ -487,6 +580,7 @@ class VoiceChatController(
         Log.d(VOICE_TAG, "Щекотка: «$phrase» голосом ${voice.name}")
         playback.reset()
         recognizer?.cancel()
+        recorder.stop()
         listening = false
         update { it.copy(phase = VoicePhase.SPEAKING, reply = phrase) }
         speaker.speak(phrase, voice) {
@@ -497,7 +591,29 @@ class VoiceChatController(
 
     fun startListening() {
         if (released || listening) return
-        val speech = recognizer ?: return
+        stopBargeMonitor()
+        if (fallbackMode) {
+            startFallbackListening()
+            return
+        }
+        val speech = recognizer
+        if (speech == null) {
+            fallbackMode = hasSttFallback
+            update {
+                it.copy(
+                    fallbackActive = fallbackMode,
+                    sttAvailable = hasSttFallback,
+                    error = if (fallbackMode) {
+                        "Системное распознавание недоступно · включён резервный STT"
+                    } else {
+                        "На телефоне нет сервиса распознавания речи"
+                    },
+                    inputSettingsHint = !fallbackMode
+                )
+            }
+            if (fallbackMode) startFallbackListening()
+            return
+        }
         speech.setRecognitionListener(listener)
         listening = true
         update { it.copy(phase = VoicePhase.LISTENING, partial = "", rms = 0f) }
@@ -507,9 +623,71 @@ class VoiceChatController(
         }
     }
 
+    /** Резервный контур: AudioRecord + VAD → WAV → Whisper/STT endpoint. */
+    private fun startFallbackListening() {
+        if (released || listening) return
+        if (!hasSttFallback) {
+            update {
+                it.copy(
+                    error = "SpeechRecognizer недоступен, а STT endpoint не настроен",
+                    inputSettingsHint = true,
+                    sttAvailable = false
+                )
+            }
+            return
+        }
+        listening = true
+        update {
+            it.copy(
+                phase = VoicePhase.LISTENING,
+                partial = "",
+                rms = 0f,
+                fallbackActive = true,
+                sttAvailable = true,
+                error = null
+            )
+        }
+        recorder.start(
+            onLevel = { level ->
+                val now = SystemClock.uptimeMillis()
+                if (now - lastRmsAt >= 90L) {
+                    lastRmsAt = now
+                    scope.launch { update { it.copy(rms = level) } }
+                }
+            },
+            onAudio = { wav ->
+                scope.launch {
+                    listening = false
+                    update { it.copy(phase = VoicePhase.THINKING, partial = "", rms = 0f) }
+                    val text = runCatching { transcribeAudio?.invoke(wav) }.getOrNull()?.trim()
+                    if (text.isNullOrBlank()) {
+                        update {
+                            it.copy(
+                                phase = VoicePhase.IDLE,
+                                error = "Резервный STT не распознал речь · проверьте Whisper endpoint",
+                                inputSettingsHint = true
+                            )
+                        }
+                    } else {
+                        processUtterance(text)
+                    }
+                }
+            },
+            onError = { message ->
+                listening = false
+                scope.launch {
+                    update {
+                        it.copy(phase = VoicePhase.IDLE, error = message, inputSettingsHint = true)
+                    }
+                }
+            }
+        )
+    }
+
     fun stopListening() {
         listening = false
         recognizer?.cancel()
+        recorder.stop()
         update { it.copy(phase = VoicePhase.IDLE, partial = "", rms = 0f) }
     }
 
@@ -519,9 +697,11 @@ class VoiceChatController(
         runCatching { recognizer?.cancel() }
         runCatching { recognizer?.destroy() }
         recognizer = null
+        recorder.release()
+        bargeMonitor.release()
         speaker.release()
         // При повороте экрана состояние озвучки остаётся в ViewModel:
-        // новый TextToSpeech продолжит чтение с текущего чанка.
+        // новый TextToSpeech продолжит чтение с текущей фразы.
         if (!preservePlayback) playback.reset()
         scope.cancel()
     }
@@ -531,6 +711,8 @@ class VoiceChatController(
         if (released) return
         listening = false
         runCatching { recognizer?.cancel() }
+        recorder.stop()
+        stopBargeMonitor()
         playback.reset()
         speaker.stop()
         update { it.copy(phase = VoicePhase.IDLE, partial = "", rms = 0f) }
@@ -553,13 +735,46 @@ class VoiceChatController(
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "ru-RU")
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
             putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 900L)
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 900L)
+            // Быстрый конец фразы: не ждём лишнюю секунду тишины перед ответом.
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 650L)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 650L)
         }
 
+    private fun startBargeMonitor() {
+        bargeMonitor.start(
+            onSpeech = { scope.launch { bargeIn() } },
+            onLevel = { level ->
+                val now = SystemClock.uptimeMillis()
+                if (now - lastRmsAt >= 90L) {
+                    lastRmsAt = now
+                    scope.launch { update { it.copy(rms = level) } }
+                }
+            }
+        )
+    }
+
+    private fun stopBargeMonitor() {
+        bargeMonitor.stop()
+    }
+
+    private fun processUtterance(spoken: String) {
+        listening = false
+        errorStreak = 0
+        Log.d(VOICE_TAG, "Распознано: $spoken")
+        if (isVoiceStopCommand(spoken)) {
+            Log.d(VOICE_TAG, "Стоп-команда, закрываю голосовой чат")
+            update { it.copy(heard = spoken, partial = "", rms = 0f) }
+            exitByVoiceCommand()
+            return
+        }
+        update { it.copy(phase = VoicePhase.THINKING, heard = spoken, partial = "", rms = 0f) }
+        playback.awaitingReply = true
+        onUserUtterance(spoken)
+    }
+
     private fun update(transform: (VoiceChatUi) -> VoiceChatUi) {
-        // После освобождения движка (в том числе при повороте экрана) колбэки
-        // SpeechRecognizer/TTS не должны трогать уже уничтоженное состояние Compose.
+        // После освобождения движка колбэки SpeechRecognizer/TTS не должны
+        // трогать уже уничтоженное состояние Compose.
         if (released) return
         ui = transform(ui)
         onUi(ui)
@@ -568,7 +783,14 @@ class VoiceChatController(
     private val listener = object : RecognitionListener {
         override fun onReadyForSpeech(params: Bundle?) {
             errorStreak = 0
-            update { it.copy(phase = VoicePhase.LISTENING, error = null, inputSettingsHint = false) }
+            update {
+                it.copy(
+                    phase = VoicePhase.LISTENING,
+                    error = null,
+                    inputSettingsHint = false,
+                    fallbackActive = false
+                )
+            }
         }
 
         override fun onBeginningOfSpeech() {}
@@ -596,21 +818,40 @@ class VoiceChatController(
                 SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> scheduleListen(500)
 
                 SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> update {
-                    it.copy(error = "Нет разрешения на микрофон", inputSettingsHint = true)
+                    it.copy(
+                        error = "Нет разрешения на микрофон",
+                        inputSettingsHint = true,
+                        sttAvailable = hasSttFallback
+                    )
                 }
 
-                // ERROR_CLIENT (5): движок распознавания не запустился или был убит системой.
-                // Частый случай на OriginOS, HyperOS, EMUI и прошивках без Google Speech.
+                // ERROR_CLIENT (5): движок не запустился или убит системой.
+                // Частый случай на HyperOS/MIUI, ColorOS, EMUI и прошивках без Google Speech.
                 SpeechRecognizer.ERROR_CLIENT -> {
                     errorStreak++
-                    Log.w(
-                        VOICE_TAG,
-                        "ERROR_CLIENT: движок распознавания недоступен (streak=$errorStreak)"
-                    )
-                    update {
-                        it.copy(error = voiceEngineErrorMessage(), inputSettingsHint = true)
+                    Log.w(VOICE_TAG, "ERROR_CLIENT: движок недоступен (streak=$errorStreak)")
+                    if (errorStreak >= 2 && hasSttFallback) {
+                        fallbackMode = true
+                        update {
+                            it.copy(
+                                fallbackActive = true,
+                                sttAvailable = true,
+                                error = "Системное распознавание сбоит · переключился на резервный STT",
+                                inputSettingsHint = false
+                            )
+                        }
+                        startFallbackListening()
+                    } else {
+                        update {
+                            it.copy(
+                                error = voiceEngineErrorMessage(),
+                                inputSettingsHint = true,
+                                sttAvailable = hasSttFallback,
+                                fallbackActive = fallbackMode
+                            )
+                        }
+                        if (errorStreak <= 2) scheduleListen(1200)
                     }
-                    if (errorStreak <= 2) scheduleListen(1200)
                 }
 
                 SpeechRecognizer.ERROR_NETWORK,
@@ -648,15 +889,8 @@ class VoiceChatController(
                 scheduleListen(200)
                 return
             }
-            Log.d(VOICE_TAG, "Распознано: $spoken")
-            if (isVoiceStopCommand(spoken)) {
-                Log.d(VOICE_TAG, "Стоп-команда, закрываю голосовой чат")
-                update { it.copy(heard = spoken, partial = "", rms = 0f) }
-                exitByVoiceCommand()
-                return
-            }
-            update { it.copy(phase = VoicePhase.THINKING, heard = spoken, partial = "", rms = 0f) }
-            onUserUtterance(spoken)        }
+            processUtterance(spoken)
+        }
     }
 }
 
@@ -668,13 +902,14 @@ class VoiceChatController(
 fun VoiceChatScreen(
     state: ChatUiState,
     playback: VoicePlaybackState,
-    replies: Flow<String>,
+    replies: Flow<VoiceReplyEvent>,
     onClose: () -> Unit,
     onSelectVoice: (VoiceProfile) -> Unit,
     onUserUtterance: (String) -> Unit,
     onStopAgent: () -> Unit,
     onApproval: (ApprovalDecision) -> Unit = {},
-    onSynthesize: suspend (String, VoiceProfile) -> ByteArray?
+    onSynthesize: suspend (String, VoiceProfile) -> ByteArray?,
+    onTranscribe: suspend (ByteArray) -> String? = { null }
 ) {
     val context = LocalContext.current
     var ui by remember { mutableStateOf(VoiceChatUi()) }
@@ -694,7 +929,9 @@ fun VoiceChatScreen(
             onUi = { ui = it },
             onUserUtterance = { onUserUtterance(it) },
             onInterrupt = { onStopAgent() },
-            onExit = onClose
+            onExit = onClose,
+            transcribeAudio = { wav -> onTranscribe(wav) },
+            sttEndpointAvailable = state.voiceSttAvailable
         )
     }
 
@@ -734,7 +971,7 @@ fun VoiceChatScreen(
     }
 
     LaunchedEffect(Unit) {
-        replies.collect { reply -> controller.onAssistantReply(reply) }
+        replies.collect { event -> controller.onReply(event) }
     }
 
     val activeVoice = VoiceCatalog.byId(state.voiceId)
@@ -777,7 +1014,8 @@ fun VoiceChatScreen(
         },
         onMicTap = { controller.micTap() },
         onBargeIn = { controller.bargeIn() },
-        onTickle = { controller.tickle() }
+        onBugTap = { controller.bugTap() },
+        onEnableFallback = { controller.enableFallback() }
     )
 
     preview?.let { content ->
@@ -804,6 +1042,125 @@ fun VoiceChatScreen(
     }
 }
 
+/**
+ * Живая аура вокруг жучка в стиле орба ChatGPT Voice, но в фирменном
+ * электрик-синем: пульсирует от реальной амплитуды микрофона (RMS), в
+ * раздумьях переливается дугами, в речи расходится волнами в такт TTS.
+ */
+@Composable
+private fun VoiceAura(phase: VoicePhase, level: Float, modifier: Modifier = Modifier) {
+    val transition = rememberInfiniteTransition(label = "voiceAura")
+    val phaseAnim = transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            tween(
+                when (phase) {
+                    VoicePhase.SPEAKING -> 1300
+                    VoicePhase.THINKING -> 1800
+                    else -> 2800
+                },
+                easing = LinearEasing
+            ),
+            RepeatMode.Restart
+        ),
+        label = "auraPhase"
+    )
+    Canvas(modifier) {
+        val center = Offset(size.width / 2f, size.height / 2f)
+        val base = size.minDimension * 0.16f
+        val lvl = level.coerceIn(0f, 1f)
+        val wave = sin(phaseAnim.value * 2f * PI).toFloat()
+        when (phase) {
+            VoicePhase.LISTENING -> {
+                val radius = base * (1.10f + 0.55f * lvl) * (1f + 0.08f * wave)
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(
+                            SubQAccent.copy(alpha = 0.28f + 0.34f * lvl),
+                            Color.Transparent
+                        ),
+                        center = center,
+                        radius = radius * 1.8f
+                    ),
+                    radius = radius * 1.8f,
+                    center = center
+                )
+                drawCircle(
+                    color = SubQAccent.copy(alpha = 0.45f + 0.40f * lvl),
+                    radius = radius,
+                    center = center,
+                    style = Stroke(width = 2f + 6f * lvl)
+                )
+                drawCircle(
+                    color = SubQAccent.copy(alpha = 0.18f + 0.20f * lvl),
+                    radius = radius * 1.35f,
+                    center = center,
+                    style = Stroke(width = 1.5f)
+                )
+            }
+
+            VoicePhase.THINKING -> {
+                val rotation = phaseAnim.value * 360f
+                for (i in 0..2) {
+                    drawArc(
+                        color = SubQAccent.copy(alpha = 0.28f + 0.14f * i),
+                        startAngle = rotation + i * 120f,
+                        sweepAngle = 62f,
+                        useCenter = false,
+                        topLeft = Offset(center.x - base * 1.25f, center.y - base * 1.25f),
+                        size = Size(base * 2.5f, base * 2.5f),
+                        style = Stroke(width = 2.5f, cap = StrokeCap.Round)
+                    )
+                }
+                for (i in 0..5) {
+                    val angle = (i / 6f) * 2f * PI.toFloat() + phaseAnim.value * 2f * PI.toFloat()
+                    val radius = base * (1.45f + 0.18f * sin(phaseAnim.value * 4f * PI + i).toFloat())
+                    drawCircle(
+                        color = SubQAccent.copy(
+                            alpha = 0.20f + 0.45f * abs(sin(phaseAnim.value * 2f * PI + i)).toFloat()
+                        ),
+                        radius = 2.5f,
+                        center = Offset(
+                            center.x + (cos(angle) * radius).toFloat(),
+                            center.y + (sin(angle) * radius).toFloat()
+                        )
+                    )
+                }
+            }
+
+            VoicePhase.SPEAKING -> {
+                for (i in 0..2) {
+                    val fraction = (phaseAnim.value + i / 3f) % 1f
+                    val radius = base * (1.0f + fraction * 1.15f)
+                    drawCircle(
+                        color = SubQAccent.copy(alpha = (1f - fraction) * (0.18f + 0.55f * lvl)),
+                        radius = radius,
+                        center = center,
+                        style = Stroke(width = 2f + 3f * lvl)
+                    )
+                }
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(SubQAccent.copy(alpha = 0.22f + 0.30f * lvl), Color.Transparent),
+                        center = center,
+                        radius = base * 1.7f
+                    ),
+                    radius = base * 1.7f,
+                    center = center
+                )
+            }
+
+            VoicePhase.IDLE -> drawCircle(
+                color = SubQAccent.copy(alpha = 0.12f),
+                radius = base * 1.15f,
+                center = center,
+                style = Stroke(width = 1.5f)
+            )
+        }
+    }
+}
+
 @Composable
 private fun VoiceChatContent(
     ui: VoiceChatUi,
@@ -818,7 +1175,8 @@ private fun VoiceChatContent(
     onOpenVoicePicker: () -> Unit,
     onMicTap: () -> Unit,
     onBargeIn: () -> Unit,
-    onTickle: () -> Unit
+    onBugTap: () -> Unit,
+    onEnableFallback: () -> Unit
 ) {
     val look = when {
         ui.phase == VoicePhase.THINKING -> BugLook.SMART
@@ -869,6 +1227,35 @@ private fun VoiceChatContent(
         VoicePhase.THINKING -> 0.16f
         VoicePhase.LISTENING -> 0.12f
         else -> 0.08f
+    }
+
+    // Наклон корпуса: внимательный к голосу пользователя / ритмичный в речи.
+    val swayTransition = rememberInfiniteTransition(label = "voiceSway")
+    val swayPhase = swayTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            tween(
+                when (ui.phase) {
+                    VoicePhase.SPEAKING -> 900
+                    VoicePhase.LISTENING -> 2200
+                    VoicePhase.THINKING -> 1400
+                    else -> 3000
+                },
+                easing = LinearEasing
+            ),
+            RepeatMode.Restart
+        ),
+        label = "swayPhase"
+    )
+    val lean: () -> Float = {
+        val wave = sin(swayPhase.value * 2f * PI).toFloat()
+        when (ui.phase) {
+            VoicePhase.LISTENING -> wave * (1.8f + ui.rms * 3.2f)
+            VoicePhase.SPEAKING -> wave * 2.8f
+            VoicePhase.THINKING -> wave * 1.2f
+            else -> wave * 0.6f
+        }
     }
 
     Box(
@@ -985,18 +1372,32 @@ private fun VoiceChatContent(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center
                 ) {
-                    SubQBug(
+                    Box(
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(300.dp),
-                        mood = BugMood.IDLE,
-                        interactive = true,
-                        look = look,
-                        patrol = { sin(patrolPhase.value * 2f * PI).toFloat() * 3.6f },
-                        facing = { facing },
-                        rhythmHop = rhythmHop,
-                        onTap = onTickle
-                    )
+                        contentAlignment = Alignment.Center
+                    ) {
+                        VoiceAura(
+                            phase = ui.phase,
+                            level = ui.rms,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                        SubQBug(
+                            modifier = Modifier.fillMaxSize(),
+                            mood = when (ui.phase) {
+                                VoicePhase.THINKING -> BugMood.THINKING
+                                else -> BugMood.IDLE
+                            },
+                            interactive = true,
+                            look = look,
+                            patrol = { sin(patrolPhase.value * 2f * PI).toFloat() * 3.6f },
+                            facing = { facing },
+                            lean = lean,
+                            rhythmHop = rhythmHop,
+                            onTap = onBugTap
+                        )
+                    }
                     if (previewAvailable) {
                         Spacer(Modifier.height(10.dp))
                         Surface(
@@ -1074,6 +1475,27 @@ private fun VoiceChatContent(
                             )
                         }
                     }
+                    if (ui.sttAvailable && !ui.fallbackActive && ui.inputSettingsHint) {
+                        Spacer(Modifier.height(6.dp))
+                        OutlinedButton(
+                            onClick = onEnableFallback,
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Text(
+                                "Включить резервный STT",
+                                style = MaterialTheme.typography.labelLarge
+                            )
+                        }
+                    }
+                    if (ui.fallbackActive) {
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            "Резервный режим: AudioRecord + VAD + Whisper endpoint",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = SubQAccent,
+                            textAlign = TextAlign.Center
+                        )
+                    }
                 }
             }
 
@@ -1124,6 +1546,29 @@ private fun VoiceChatContent(
                     .fillMaxWidth()
                     .padding(horizontal = 24.dp, vertical = 4.dp)
             )
+            if (ui.sttAvailable && !ui.fallbackActive) {
+                Text(
+                    "STT: системный · включить резервный Whisper",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = SubQAccent.copy(alpha = 0.8f),
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(onClick = onEnableFallback)
+                        .padding(horizontal = 24.dp, vertical = 2.dp)
+                )
+            }
+            if (ui.fallbackActive) {
+                Text(
+                    "STT: резервный (AudioRecord + Whisper)",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = SubQAccent,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 24.dp, vertical = 2.dp)
+                )
+            }
             Spacer(Modifier.height(10.dp))
         }
 

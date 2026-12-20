@@ -28,11 +28,69 @@ class ProjectRepository(private val context: Context) {
         rootDir.listFiles()?.filter { it.isDirectory }?.map { it.name }?.sorted().orEmpty()
 
     fun sanitizeName(raw: String): String {
+        // Пробелы и буквы (включая кириллицу) — допустимая часть имени проекта:
+        // «Falke Code» должен остаться с пробелом, а не превратиться в Falke_Code.
         val cleaned = raw.trim()
-            .replace(Regex("[^A-Za-z0-9._-]"), "_")
-            .trim('_', '.', '-')
+            .replace(Regex("[^\\p{L}\\p{N}._ -]"), "_")
+            .replace(Regex("\\s+"), " ")
+            .trim('_', '.', '-', ' ')
             .take(60)
         return cleaned.ifBlank { "project" }
+    }
+
+    /**
+     * Безопасно вливает [sourceName] в [targetName]: файлы переносятся, конфликты
+     * не перезаписываются (старый файл получает суффикс), исходная папка удаляется
+     * только после успешного переноса. Чаты и ключи живут вне этих папок и не страдают.
+     */
+    fun mergeProject(sourceName: String, targetName: String): Boolean {
+        val source = File(rootDir, sanitizeName(sourceName))
+        if (!source.isDirectory) return false
+        val target = File(rootDir, sanitizeName(targetName))
+        if (source.canonicalFile == target.canonicalFile) return false
+        if (!target.exists()) {
+            if (runCatching { source.renameTo(target) }.getOrDefault(false)) return true
+            return runCatching {
+                source.copyRecursively(target, overwrite = false)
+                source.deleteRecursively()
+                true
+            }.getOrDefault(false)
+        }
+        source.listFiles()?.forEach { child ->
+            var destination = File(target, child.name)
+            if (destination.exists()) {
+                val base = child.name.substringBeforeLast('.', child.name)
+                val ext = child.name.substringAfterLast('.', "").let { if (it.isBlank()) "" else ".$it" }
+                var index = 1
+                do {
+                    destination = File(target, "${base}_old${if (index > 1) "_$index" else ""}$ext")
+                    index++
+                } while (destination.exists())
+            }
+            val renamed = runCatching { child.renameTo(destination) }.getOrDefault(false)
+            val moved = renamed || runCatching {
+                child.copyRecursively(destination, overwrite = false)
+                child.deleteRecursively()
+                true
+            }.getOrDefault(false)
+            if (!moved) return@forEach
+        }
+        return runCatching { source.deleteRecursively() }.getOrDefault(false)
+    }
+
+    /**
+     * Единый дефолтный проект Falke Code: старые дефолтные папки вливаются в него.
+     * Возвращает список реально смигрированных имён.
+     */
+    fun migrateDefaultProjects(canonicalName: String, legacyNames: List<String>): List<String> {
+        val migrated = mutableListOf<String>()
+        legacyNames.distinct()
+            .filter { it.isNotBlank() && it != canonicalName }
+            .forEach { old ->
+                val source = File(rootDir, sanitizeName(old))
+                if (source.isDirectory && mergeProject(old, canonicalName)) migrated += old
+            }
+        return migrated
     }
 
     fun projectDir(name: String): File {

@@ -154,7 +154,7 @@ class SettingsStore(context: Context) {
         }
 
     var activeProject: String
-        get() = plain.getString("active_project", "falke-code") ?: "falke-code"
+        get() = plain.getString("active_project", "Falke Code") ?: "Falke Code"
         set(value) {
             plain.edit().putString("active_project", value).apply()
         }
@@ -213,6 +213,38 @@ class SettingsStore(context: Context) {
     }
 
     fun hasElevenLabsApiKey(): Boolean = elevenLabsApiKey().isNotEmpty()
+
+    /** Модель резервной транскрибации (Whisper-совместимый endpoint провайдера). */
+    var sttModel: String
+        get() = plain.getString("stt_model", "whisper-1").orEmpty().ifBlank { "whisper-1" }
+        set(value) {
+            plain.edit().putString("stt_model", value.trim()).apply()
+        }
+
+    // ---------------- Тариф и валюта ----------------
+
+    private fun doublePref(key: String, fallback: Double): Double =
+        plain.getString(key, null)?.toDoubleOrNull() ?: fallback
+
+    fun pricingSettings(): PricingSettings = PricingSettings(
+        useCustom = plain.getBoolean("pricing_use_custom", false),
+        inputPerMillion = doublePref("pricing_input_per_m", 0.5),
+        outputPerMillion = doublePref("pricing_output_per_m", 1.5),
+        cacheReadPerMillion = doublePref("pricing_cache_read_per_m", 0.05),
+        cacheWritePerMillion = doublePref("pricing_cache_write_per_m", 0.6),
+        usdRubRate = doublePref("pricing_usd_rub", 90.0)
+    )
+
+    fun savePricingSettings(value: PricingSettings) {
+        plain.edit()
+            .putBoolean("pricing_use_custom", value.useCustom)
+            .putString("pricing_input_per_m", value.inputPerMillion.toString())
+            .putString("pricing_output_per_m", value.outputPerMillion.toString())
+            .putString("pricing_cache_read_per_m", value.cacheReadPerMillion.toString())
+            .putString("pricing_cache_write_per_m", value.cacheWritePerMillion.toString())
+            .putString("pricing_usd_rub", value.usdRubRate.toString())
+            .apply()
+    }
 
     // ---------------- Git проекта ----------------
 

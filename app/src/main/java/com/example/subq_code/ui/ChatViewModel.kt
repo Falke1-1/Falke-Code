@@ -38,10 +38,13 @@ import com.example.subq_code.data.ModelCatalog
 import com.example.subq_code.data.ProjectRepository
 import com.example.subq_code.data.ProviderProfile
 import com.example.subq_code.data.ReasoningEffortPolicy
+import com.example.subq_code.data.PricingSettings
 import com.example.subq_code.data.RequestTelemetryCollector
 import com.example.subq_code.data.RequestTelemetryEntity
+import com.example.subq_code.data.UsageTelemetry
 import com.example.subq_code.data.SettingsStore
 import com.example.subq_code.data.TelemetrySample
+import com.example.subq_code.data.encodeContextLayers
 import com.example.subq_code.data.toSample
 import com.example.subq_code.data.LIGHT_TOOL_NAMES
 import com.example.subq_code.data.ThinkingMode
@@ -54,6 +57,8 @@ import com.example.subq_code.data.TesseractOcr
 import com.example.subq_code.data.VoiceCatalog
 import com.example.subq_code.data.VoiceEngineKind
 import com.example.subq_code.data.VoiceProfile
+import com.example.subq_code.data.VoiceReplyEvent
+import com.example.subq_code.data.VoiceSpeechStreamer
 import com.example.subq_code.mcp.McpClient
 import com.example.subq_code.mcp.McpNaming
 import com.example.subq_code.mcp.McpRemoteTool
@@ -199,6 +204,14 @@ data class ChatUiState(
     val mcpServers: List<McpServerEntity> = emptyList(),
     /** Телеметрия запросов для панели «Расход и время». */
     val telemetrySamples: List<TelemetrySample> = emptyList(),
+    /** Тариф и курс валюты для счётчика денег. */
+    val pricing: PricingSettings = PricingSettings(),
+    /** Потрачено на активный чат по завершённым запросам, USD. */
+    val chatCostUsd: Double = 0.0,
+    /** Сэкономлено Prefix Cache в этом чате, USD. */
+    val chatSavedUsd: Double = 0.0,
+    /** Живая оценка текущего незавершённого запроса, USD. */
+    val liveCostUsd: Double = 0.0,
     /** Реальные лимиты контекста, полученные от API для кэшированных моделей. */
     val cachedModelContexts: Map<String, Int> = emptyMap(),
     val isRefreshingModels: Boolean = false,
@@ -225,7 +238,9 @@ data class ChatUiState(
     /** Точная ошибка ElevenLabs (HTTP-код и причина), чтобы не падать молча в системный TTS. */
     val elevenError: String? = null,
     /** Язык интерфейса: автоопределённый при первом запуске или выбранный в настройках. */
-    val language: AppLanguage = AppLanguage.RU
+    val language: AppLanguage = AppLanguage.RU,
+    /** У активного провайдера есть ключ и Base URL: доступен резервный Whisper-STT. */
+    val voiceSttAvailable: Boolean = false
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -244,9 +259,12 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     private val _state = MutableStateFlow(ChatUiState())
     val state: StateFlow<ChatUiState> = _state.asStateFlow()
 
-    /** Финальные ответы ассистента для озвучки в голосовом чате. */
-    private val _voiceReplies = MutableSharedFlow<String>(extraBufferCapacity = 8)
-    val voiceReplies: SharedFlow<String> = _voiceReplies.asSharedFlow()
+    /** Поток фраз ассистента для озвучки: говорим по предложениям, не ждём весь ответ. */
+    private val _voiceReplies = MutableSharedFlow<VoiceReplyEvent>(extraBufferCapacity = 64)
+    val voiceReplies: SharedFlow<VoiceReplyEvent> = _voiceReplies.asSharedFlow()
+
+    /** Инкрементальный резак потока на фразы для TTS. */
+    private val voiceStreamer = VoiceSpeechStreamer()
 
     /** Текущая озвучка голосового чата: переживает поворот экрана вместе с ViewModel. */
     val voicePlayback = VoicePlaybackState()
@@ -276,6 +294,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         launchSafe {
             db.telemetryDao().observeAll().collect { rows ->
                 _state.update { it.copy(telemetrySamples = rows.map { row -> row.toSample() }) }
+                recomputeChatCost()
             }
         }
         launchSafe {
@@ -295,10 +314,18 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
         launchSafe {
+            // v4.0: единый дефолтный проект Falke Code. Старые дефолтные папки
+            // вливаются в него, чаты перепривязываются, ключи и настройки не трогаются.
+            val legacy = LEGACY_DEFAULT_PROJECTS
+            projects.migrateDefaultProjects(DEFAULT_PROJECT_NAME, legacy)
+            db.chatDao().renameProjects(legacy, DEFAULT_PROJECT_NAME)
+            if (settings.activeProject.isBlank() || settings.activeProject in legacy) {
+                settings.activeProject = DEFAULT_PROJECT_NAME
+            }
             val existing = projects.listProjects()
             val saved = settings.activeProject
             val projectName = existing.firstOrNull { it == saved }
-                ?: existing.firstOrNull()
+                ?: existing.firstOrNull { it == DEFAULT_PROJECT_NAME }
                 ?: projects.createProject(saved)
             settings.activeProject = projectName
             _state.update {
@@ -352,9 +379,13 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                 externalFolder = settings.externalFolder,
                 voiceId = settings.voiceId,
                 hasElevenKey = settings.hasElevenLabsApiKey(),
-                language = resolveAppLanguage()
+                language = resolveAppLanguage(),
+                pricing = settings.pricingSettings(),
+                voiceSttAvailable = settings.apiKey(provider).isNotBlank() &&
+                    settings.baseUrl(provider).isNotBlank()
             )
         }
+        recomputeChatCost()
         loadCachedModels(provider)
         warmUpConnection(settings.baseUrl(provider))
     }
@@ -433,6 +464,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             )
         }
         chatApprovals.clear()
+        recomputeChatCost()
     }
 
     fun selectChat(id: Long) {
@@ -457,6 +489,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             }
             chat?.projectName?.takeIf { it.isNotBlank() }?.let { selectProject(it) }
         }
+        recomputeChatCost()
     }
 
     fun deleteChat(id: Long) {
@@ -471,7 +504,9 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
 
     fun selectProject(name: String) {
         if (name.isBlank()) return
-        val sanitized = projects.createProject(name)
+        // Старое имя дефолтного проекта всегда ведёт в единый Falke Code.
+        val normalized = if (name in LEGACY_DEFAULT_PROJECTS) DEFAULT_PROJECT_NAME else name
+        val sanitized = projects.createProject(normalized)
         settings.activeProject = sanitized
         _state.update {
             it.copy(
@@ -765,13 +800,10 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** Реплика из голосового чата: обычная отправка в активный чат. */
+    /** Реплика из голосового чата: перебивает текущий ответ и отправляется в активный чат. */
     fun sendVoice(text: String) {
-        if (_state.value.isStreaming) {
-            // Агент ещё отвечает: сообщаем экрану пустым ответом, что ждать нечего.
-            _voiceReplies.tryEmit("")
-            return
-        }
+        if (text.isBlank()) return
+        if (_state.value.isStreaming) stop()
         send(text)
     }
 
@@ -804,6 +836,22 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         val baseUrl = settings.baseUrl(provider).trim()
         if (baseUrl.isBlank()) return null
         return llm.speech(baseUrl, apiKey, "gpt-4o-mini-tts", voice.openAiVoice, text).getOrNull()
+    }
+
+    /**
+     * Резервная транскрибация голосовой реплики (WAV → текст) через
+     * Whisper-совместимый endpoint активного провайдера. null = не настроено/не вышло.
+     */
+    suspend fun transcribeVoice(wav: ByteArray): String? {
+        val snapshot = _state.value
+        val provider = snapshot.provider
+        val apiKey = settings.apiKey(provider).trim()
+        val baseUrl = settings.baseUrl(provider).trim()
+        if (apiKey.isEmpty() || baseUrl.isBlank()) return null
+        return llm.transcribe(baseUrl, apiKey, settings.sttModel, wav)
+            .getOrNull()
+            ?.trim()
+            ?.takeIf { it.isNotBlank() }
     }
 
     // ---------------- Доступ и разрешения ----------------
@@ -1033,6 +1081,35 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             db.telemetryDao().insert(sample)
             db.telemetryDao().pruneBefore(System.currentTimeMillis() - TELEMETRY_RETENTION_MS)
         }
+    }
+
+    /** Пересчёт стоимости активного чата по сохранённой телеметрии и текущему тарифу. */
+    private fun recomputeChatCost() {
+        val snapshot = _state.value
+        val id = activeChatId.value ?: snapshot.activeChatId
+        val line = UsageTelemetry.costForChat(snapshot.telemetrySamples, id, snapshot.pricing)
+        _state.update { it.copy(chatCostUsd = line.totalUsd, chatSavedUsd = line.savedUsd) }
+    }
+
+    /** Свой тариф из «Расход и время»: сохраняется и сразу пересчитывает бейдж. */
+    fun savePricing(value: PricingSettings) {
+        settings.savePricingSettings(value)
+        _state.update { it.copy(pricing = value) }
+        recomputeChatCost()
+    }
+
+    /** Живая оценка текущего стрима, чтобы бейдж менялся до завершения запроса. */
+    private fun updateLiveCost(streamedChars: Int) {
+        val snapshot = _state.value
+        val line = UsageTelemetry.estimateLiveCost(
+            providerId = snapshot.provider.id,
+            model = snapshot.modelId,
+            inputTokens = lastApiUsageTokens ?: snapshot.contextTokens,
+            cachedTokens = 0,
+            outputTokens = streamedChars / 4,
+            pricingSettings = snapshot.pricing
+        )
+        _state.update { it.copy(liveCostUsd = line.totalUsd) }
     }
 
     // ---------------- MCP ----------------
@@ -1485,6 +1562,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Старт хода: чистая лента стрима, сброс вложений и защита от двойной отправки. */
     private fun beginTurn() {
+        voiceStreamer.reset()
         _state.update {
             it.copy(
                 attachments = emptyList(),
@@ -1635,6 +1713,9 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                     var roundToolFailures = 0
 
                     val requestStartedAt = System.currentTimeMillis()
+                    val layersSnapshot = encodeContextLayers(
+                        _state.value.contextLayers.map { it.id.name to it.tokens }
+                    )
                     val telemetry = RequestTelemetryCollector(chatId, provider.id, model, requestStartedAt)
                     val result = runWithRetry(
                         baseUrl, apiKey, model, payload, toolsForTurn, turnPlan.reasoningEffort
@@ -1651,6 +1732,12 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                         }
                         chunk.content?.let {
                             textBuf.append(it)
+                            updateLiveCost(textBuf.length)
+                            if (_state.value.voiceMode) {
+                                voiceStreamer.append(it) { sentence ->
+                                    _voiceReplies.tryEmit(VoiceReplyEvent.Say(sentence))
+                                }
+                            }
                             val stage = when {
                                 it.contains("```") -> "Пишу код…"
                                 _state.value.agentStage == "Думаю…" -> "Размышление завершено"
@@ -1695,7 +1782,8 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                                 toolMs = 0,
                                 toolCalls = 0,
                                 toolFailures = 0,
-                                status = "error"
+                                status = "error",
+                                contextLayers = layersSnapshot
                             )
                         )
                         val error = result.exceptionOrNull() ?: IllegalStateException("Ошибка запроса")
@@ -1715,6 +1803,11 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                             continue
                         }
                         throw error
+                    }
+                    if (_state.value.voiceMode) {
+                        voiceStreamer.flush { sentence ->
+                            _voiceReplies.tryEmit(VoiceReplyEvent.Say(sentence))
+                        }
                     }
 
                     // Не исполняем call с битым/пустым JSON-аргументами. Повторы
@@ -1785,7 +1878,8 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                                 apiMs = roundApiMs,
                                 toolMs = roundToolMs,
                                 toolCalls = roundToolCalls,
-                                toolFailures = roundToolFailures
+                                toolFailures = roundToolFailures,
+                                contextLayers = layersSnapshot
                             )
                         )
                         break
@@ -1856,7 +1950,8 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                                             toolMs = roundToolMs,
                                             toolCalls = roundToolCalls,
                                             toolFailures = roundToolFailures,
-                                            status = "paused"
+                                            status = "paused",
+                                            contextLayers = layersSnapshot
                                         )
                                     )
                                     _state.update { it.copy(status = null) }
@@ -1897,7 +1992,8 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                             apiMs = roundApiMs,
                             toolMs = roundToolMs,
                             toolCalls = roundToolCalls,
-                            toolFailures = roundToolFailures
+                            toolFailures = roundToolFailures,
+                            contextLayers = layersSnapshot
                         )
                     )
                     rounds++
@@ -1920,6 +2016,9 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                     val finalText = SanitizedBuffer()
                     val finalReason = SanitizedBuffer()
                     val finalStartedAt = System.currentTimeMillis()
+                    val finalLayersSnapshot = encodeContextLayers(
+                        _state.value.contextLayers.map { it.id.name to it.tokens }
+                    )
                     val finalTelemetry = RequestTelemetryCollector(chatId, provider.id, model, finalStartedAt)
                     // tools = emptyList(): провайдер не получает описаний инструментов.
                     val result = runWithRetry(baseUrl, apiKey, model, payload, JSONArray(), null) { chunk ->
@@ -1935,6 +2034,12 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                         }
                         chunk.content?.let {
                             finalText.append(it)
+                            updateLiveCost(finalText.length)
+                            if (_state.value.voiceMode) {
+                                voiceStreamer.append(it) { sentence ->
+                                    _voiceReplies.tryEmit(VoiceReplyEvent.Say(sentence))
+                                }
+                            }
                             _state.update { st ->
                                 st.copy(streamingText = WebSearchTagParser.stripForDisplay(finalText.toString()))
                             }
@@ -1953,11 +2058,17 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                             toolMs = 0,
                             toolCalls = 0,
                             toolFailures = 0,
-                            status = if (result.isFailure) "error" else "ok"
+                            status = if (result.isFailure) "error" else "ok",
+                            contextLayers = finalLayersSnapshot
                         )
                     )
                     if (result.isFailure) {
                         throw result.exceptionOrNull() ?: IllegalStateException("Ошибка запроса")
+                    }
+                    if (_state.value.voiceMode) {
+                        voiceStreamer.flush { sentence ->
+                            _voiceReplies.tryEmit(VoiceReplyEvent.Say(sentence))
+                        }
                     }
                     val answer = WebSearchTagParser.parse(finalText.toString()).text.trim().ifBlank {
                         "Готово. Внешний ресурс оказался недоступен, поэтому задача решена " +
@@ -1995,6 +2106,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                         streamingReasoning = "",
                         streamingTools = emptyList(),
                         approval = null,
+                        liveCostUsd = 0.0,
                         agentStage = if (it.agentActions.isEmpty()) "" else "Готово",
                         agentElapsedMs = if (startedAt > 0) {
                             System.currentTimeMillis() - startedAt
@@ -2005,12 +2117,16 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 approvalDeferred = null
                 refreshProjectFiles()
-                // Голосовой чат: озвучиваем финальный ответ, если он пришёл целиком.
-                if (completed && isActive && _state.value.voiceMode) {
-                    val reply = db.messageDao().getMessages(chatId)
-                        .lastOrNull { it.role == "assistant" && it.content.isNotBlank() }
-                        ?.content
-                    if (!reply.isNullOrBlank()) _voiceReplies.tryEmit(reply)
+                // Голосовой чат: сообщаем, что поток фраз закончился (или был перебит).
+                if (_state.value.voiceMode) {
+                    if (completed && isActive) {
+                        voiceStreamer.flush { sentence ->
+                            _voiceReplies.tryEmit(VoiceReplyEvent.Say(sentence))
+                        }
+                        _voiceReplies.tryEmit(VoiceReplyEvent.Done)
+                    } else {
+                        _voiceReplies.tryEmit(VoiceReplyEvent.Cancelled)
+                    }
                 }
             }
         }
@@ -2020,6 +2136,8 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         llm.cancel()
         streamJob?.cancel()
         streamJob = null
+        voiceStreamer.reset()
+        if (_state.value.voiceMode) _voiceReplies.tryEmit(VoiceReplyEvent.Cancelled)
         approvalDeferred?.cancel()
         approvalDeferred = null
         askUserDeferred?.cancel()
@@ -2073,6 +2191,11 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         delay(700)
         chunks.forEachIndexed { index, chunk ->
             shown.append(chunk)
+            if (_state.value.voiceMode) {
+                voiceStreamer.append(chunk) { sentence ->
+                    _voiceReplies.tryEmit(VoiceReplyEvent.Say(sentence))
+                }
+            }
             val tokens = baseTokens + shown.length / 4
             _state.update {
                 it.copy(
@@ -2551,6 +2674,9 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         private val sb = StringBuilder()
         private var pendingNulls = 0
 
+        /** Длина без материализации строки: нужна для живой оценки стоимости. */
+        val length: Int get() = sb.length
+
         fun append(part: String?) {
             if (part.isNullOrEmpty()) return
             if (part == "null") {
@@ -2575,6 +2701,14 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     private data class ToolCallRequest(val id: String, val name: String, val arguments: String)
 
     companion object {
+        /** Единый дефолтный проект бренда: с пробелом, без подчёркивания. */
+        const val DEFAULT_PROJECT_NAME = "Falke Code"
+
+        /** Старые дефолтные имена, которые вливаются в [DEFAULT_PROJECT_NAME]. */
+        val LEGACY_DEFAULT_PROJECTS = listOf(
+            "subq-code", "SubQ Code", "SubQ_Code", "Falke_Code", "FalkeCode", "falke-code"
+        )
+
         private const val AUTO_COMPRESS_THRESHOLD = 0.8f
         private const val KEEP_LAST_MESSAGES = 6
         private const val MAX_CHARS_PER_FILE = 40_000

@@ -1,0 +1,280 @@
+package com.example.subq_code.data
+
+import android.content.Context
+import android.media.AudioFormat
+import android.media.AudioRecord
+import android.media.MediaRecorder
+import android.media.audiofx.AcousticEchoCanceler
+import android.media.audiofx.NoiseSuppressor
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import java.io.ByteArrayOutputStream
+import kotlin.math.atan
+import kotlin.math.log10
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.sqrt
+
+/**
+ * Сторож перебивания: пока ассистент говорит, микрофон остаётся открытым в
+ * режиме VOICE_COMMUNICATION с AcousticEchoCanceler. Устойчивая энергия выше
+ * адаптивной эхо-полки означает, что заговорил пользователь, а не динамик.
+ */
+class BargeInMonitor(private val context: Context) {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var job: Job? = null
+    private var record: AudioRecord? = null
+
+    fun start(onSpeech: () -> Unit, onLevel: (Float) -> Unit) {
+        if (job?.isActive == true) return
+        job = scope.launch {
+            val minBuffer = AudioRecord
+                .getMinBufferSize(SAMPLE_RATE, CHANNEL, ENCODING)
+                .coerceAtLeast(BUFFER_BYTES)
+            val rec = runCatching {
+                AudioRecord(
+                    MediaRecorder.AudioSource.VOICE_COMMUNICATION,
+                    SAMPLE_RATE,
+                    CHANNEL,
+                    ENCODING,
+                    minBuffer
+                )
+            }.getOrNull() ?: return@launch
+            if (rec.state != AudioRecord.STATE_INITIALIZED) {
+                rec.release()
+                return@launch
+            }
+            record = rec
+            val aec = runCatching {
+                AcousticEchoCanceler.create(rec.audioSessionId)?.apply { enabled = true }
+            }.getOrNull()
+            val ns = runCatching {
+                NoiseSuppressor.create(rec.audioSessionId)?.apply { enabled = true }
+            }.getOrNull()
+            val buffer = ShortArray(320) // 20 мс при 16 кГц
+            var noiseFloor = -55.0
+            var speechMs = 0
+            var elapsedMs = 0
+            runCatching { rec.startRecording() }
+            try {
+                while (isActive) {
+                    val read = rec.read(buffer, 0, buffer.size)
+                    if (read <= 0) continue
+                    elapsedMs += 20
+                    val db = dbFs(buffer, read)
+                    onLevel(levelOf(db))
+                    // Первые 700 мс TTS калибруют эхо-полку: собственный голос
+                    // ассистента не должен считаться перебиванием.
+                    if (elapsedMs <= 700) {
+                        noiseFloor = max(noiseFloor, db)
+                        continue
+                    }
+                    if (db < noiseFloor + 4.0) {
+                        noiseFloor = noiseFloor * 0.98 + db * 0.02
+                    }
+                    val threshold = noiseFloor + 8.0
+                    speechMs = if (db > threshold) speechMs + 20 else max(0, speechMs - 40)
+                    if (speechMs >= 180) {
+                        onSpeech()
+                        break
+                    }
+                }
+            } finally {
+                runCatching { rec.stop() }
+                rec.release()
+                aec?.release()
+                ns?.release()
+                record = null
+            }
+        }
+    }
+
+    fun stop() {
+        job?.cancel()
+        job = null
+        runCatching { record?.stop() }
+        runCatching { record?.release() }
+        record = null
+    }
+
+    fun release() {
+        stop()
+        scope.cancel()
+    }
+
+    private fun dbFs(buffer: ShortArray, count: Int): Double {
+        var sum = 0.0
+        for (i in 0 until count) {
+            val v = buffer[i] / 32768.0
+            sum += v * v
+        }
+        val rms = sqrt(sum / count.coerceAtLeast(1))
+        return 20.0 * log10(rms.coerceAtLeast(1e-6))
+    }
+
+    private fun levelOf(db: Double): Float =
+        ((db + 60.0) / 60.0).coerceIn(0.0, 1.0).toFloat()
+
+    private companion object {
+        const val SAMPLE_RATE = 16_000
+        const val CHANNEL = AudioFormat.CHANNEL_IN_MONO
+        const val ENCODING = AudioFormat.ENCODING_PCM_16BIT
+        const val BUFFER_BYTES = 4096
+    }
+}
+
+/**
+ * Резервный голосовой контур для китайских прошивок, где SpeechRecognizer
+ * отсутствует или отдаёт ERROR_CLIENT: пишем микрофон через AudioRecord,
+ * сами ловим начало/конец речи по RMS и отдаём WAV на STT-endpoint провайдера.
+ */
+class VoiceUtteranceRecorder(private val context: Context) {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var job: Job? = null
+    private var record: AudioRecord? = null
+
+    fun start(
+        onLevel: (Float) -> Unit,
+        onAudio: (ByteArray) -> Unit,
+        onError: (String) -> Unit
+    ) {
+        if (job?.isActive == true) return
+        job = scope.launch {
+            val minBuffer = AudioRecord
+                .getMinBufferSize(SAMPLE_RATE, CHANNEL, ENCODING)
+                .coerceAtLeast(BUFFER_BYTES)
+            val rec = runCatching {
+                AudioRecord(
+                    MediaRecorder.AudioSource.VOICE_RECOGNITION,
+                    SAMPLE_RATE,
+                    CHANNEL,
+                    ENCODING,
+                    minBuffer
+                )
+            }.getOrNull()
+            if (rec == null || rec.state != AudioRecord.STATE_INITIALIZED) {
+                rec?.release()
+                onError("Микрофон занят или недоступен")
+                return@launch
+            }
+            record = rec
+            val pcm = ByteArrayOutputStream()
+            val buffer = ShortArray(320)
+            val bytes = ByteArray(640)
+            var noiseFloor = -55.0
+            var speechMs = 0
+            var silenceMs = 0
+            var heardSpeech = false
+            var totalMs = 0
+            runCatching { rec.startRecording() }
+            try {
+                while (isActive && totalMs < MAX_RECORD_MS) {
+                    val read = rec.read(buffer, 0, buffer.size)
+                    if (read <= 0) continue
+                    totalMs += 20
+                    val db = dbFs(buffer, read)
+                    onLevel(levelOf(db))
+                    if (!heardSpeech) {
+                        if (db < noiseFloor + 5.0) noiseFloor = noiseFloor * 0.97 + db * 0.03
+                        if (db > max(noiseFloor + 8.0, -45.0)) speechMs += 20 else speechMs = 0
+                        if (speechMs >= 120) heardSpeech = true
+                        // До начала речи храним только 300 мс, чтобы не тащить тишину.
+                        if (!heardSpeech) {
+                            bufferToBytes(buffer, read, bytes)
+                            pcm.write(bytes, 0, read * 2)
+                            if (pcm.size() > PRE_ROLL_BYTES) {
+                                val all = pcm.toByteArray()
+                                pcm.reset()
+                                pcm.write(all, all.size - PRE_ROLL_BYTES, PRE_ROLL_BYTES)
+                            }
+                        }
+                    }
+                    if (heardSpeech) {
+                        // Первый кадр речи уже записан в pre-roll ветке выше.
+                        if (speechMs > 120) {
+                            bufferToBytes(buffer, read, bytes)
+                            pcm.write(bytes, 0, read * 2)
+                        }
+                        silenceMs = if (db < max(noiseFloor + 6.0, -48.0)) silenceMs + 20 else 0
+                        if (silenceMs >= END_SILENCE_MS && pcm.size() > MIN_SPEECH_BYTES) break
+                    }
+                }
+                if (!heardSpeech) {
+                    onError("Не услышал речь · попробуйте ещё раз")
+                } else {
+                    onAudio(wav(pcm.toByteArray()))
+                }
+            } finally {
+                runCatching { rec.stop() }
+                rec.release()
+                record = null
+            }
+        }
+    }
+
+    fun stop() {
+        job?.cancel()
+        job = null
+        runCatching { record?.stop() }
+        runCatching { record?.release() }
+        record = null
+    }
+
+    fun release() {
+        stop()
+        scope.cancel()
+    }
+
+    private fun bufferToBytes(buffer: ShortArray, count: Int, out: ByteArray) {
+        for (i in 0 until count) {
+            val v = buffer[i].toInt()
+            out[i * 2] = (v and 0xFF).toByte()
+            out[i * 2 + 1] = ((v shr 8) and 0xFF).toByte()
+        }
+    }
+
+    private fun dbFs(buffer: ShortArray, count: Int): Double {
+        var sum = 0.0
+        for (i in 0 until count) {
+            val v = buffer[i] / 32768.0
+            sum += v * v
+        }
+        return 20.0 * log10(sqrt(sum / count.coerceAtLeast(1)).coerceAtLeast(1e-6))
+    }
+
+    private fun levelOf(db: Double): Float =
+        ((db + 60.0) / 60.0).coerceIn(0.0, 1.0).toFloat()
+
+    /** PCM16 mono 16 кГц → WAV с корректным RIFF-заголовком для Whisper. */
+    private fun wav(pcm: ByteArray): ByteArray {
+        val out = ByteArrayOutputStream(44 + pcm.size)
+        fun le32(v: Int) {
+            out.write(v and 0xFF); out.write((v shr 8) and 0xFF)
+            out.write((v shr 16) and 0xFF); out.write((v shr 24) and 0xFF)
+        }
+        fun le16(v: Int) {
+            out.write(v and 0xFF); out.write((v shr 8) and 0xFF)
+        }
+        out.write("RIFF".toByteArray()); le32(36 + pcm.size); out.write("WAVE".toByteArray())
+        out.write("fmt ".toByteArray()); le32(16); le16(1); le16(1)
+        le32(SAMPLE_RATE); le32(SAMPLE_RATE * 2); le16(2); le16(16)
+        out.write("data".toByteArray()); le32(pcm.size); out.write(pcm)
+        return out.toByteArray()
+    }
+
+    private companion object {
+        const val SAMPLE_RATE = 16_000
+        const val CHANNEL = AudioFormat.CHANNEL_IN_MONO
+        const val ENCODING = AudioFormat.ENCODING_PCM_16BIT
+        const val BUFFER_BYTES = 4096
+        const val PRE_ROLL_BYTES = 9600 // 300 мс PCM16 mono
+        const val MIN_SPEECH_BYTES = 6400
+        const val END_SILENCE_MS = 800
+        const val MAX_RECORD_MS = 15_000
+    }
+}

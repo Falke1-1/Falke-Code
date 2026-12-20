@@ -64,6 +64,8 @@ data class RequestTelemetryEntity(
     val model: String,
     val inputTokens: Int = 0,
     val cachedTokens: Int = 0,
+    /** Токены, записанные в Prefix Cache (billed отдельно у части провайдеров). */
+    val cacheWriteTokens: Int = 0,
     val outputTokens: Int = 0,
     /** Скорость вывода: выходные токены / время генерации после первого токена. */
     val outputTps: Double = 0.0,
@@ -75,7 +77,9 @@ data class RequestTelemetryEntity(
     val toolMs: Long = 0,
     val toolCalls: Int = 0,
     val toolFailures: Int = 0,
-    val status: String = "ok"
+    val status: String = "ok",
+    /** Слои контекста на момент запроса: "MESSAGES=123;SYSTEM_PROMPT=456;…". */
+    val contextLayers: String = ""
 )
 
 /**

@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.MaterialTheme
@@ -42,7 +43,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
+import com.example.subq_code.data.ChatUsage
 import com.example.subq_code.data.MetricStats
+import com.example.subq_code.data.PricingCatalog
+import com.example.subq_code.data.PricingSettings
 import com.example.subq_code.data.TelemetryPoint
 import com.example.subq_code.data.TelemetrySample
 import com.example.subq_code.data.TelemetrySummary
@@ -82,12 +88,23 @@ private fun formatDuration(ms: Long): String = when {
 @Composable
 fun UsagePanel(
     samples: List<TelemetrySample>,
+    chatTitles: Map<Long, String> = emptyMap(),
+    activeChatId: Long? = null,
+    pricing: PricingSettings = PricingSettings(),
+    onSavePricing: (PricingSettings) -> Unit = {},
     onDismiss: () -> Unit
 ) {
     var periodId by rememberSaveable { mutableStateOf(UsagePeriod.M5.id) }
     val period = UsagePeriod.fromId(periodId)
-    val summary = remember(samples, periodId) {
-        UsageTelemetry.summarize(samples, period, System.currentTimeMillis())
+    val summary = remember(samples, periodId, chatTitles, pricing, activeChatId) {
+        UsageTelemetry.summarize(
+            samples = samples,
+            period = period,
+            now = System.currentTimeMillis(),
+            chatTitles = chatTitles,
+            pricingSettings = pricing,
+            activeChatId = activeChatId
+        )
     }
 
     Column(
@@ -206,7 +223,46 @@ fun UsagePanel(
                 Modifier.weight(1f)
             )
         }
-        Spacer(Modifier.height(16.dp))
+        Spacer(Modifier.height(8.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            KpiCard(
+                "Стоимость",
+                PricingCatalog.formatUsd(summary.costUsd),
+                "≈ ${PricingCatalog.formatRub(summary.costUsd, pricing.usdRubRate)} · по тарифам моделей",
+                Modifier.weight(1f)
+            )
+            KpiCard(
+                "Экономия кэша",
+                PricingCatalog.formatUsd(summary.savedUsd),
+                "Prefix Cache · ${formatTokenShort(summary.cachedTokens)} прочитано",
+                Modifier.weight(1f)
+            )
+        }
+        Spacer(Modifier.height(8.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            KpiCard(
+                "Средний ответ",
+                formatDuration(summary.avgResponseMs.toLong()),
+                "TTFT ${formatSpeed(summary.avgTtftMs)} мс · генерация",
+                Modifier.weight(1f)
+            )
+            KpiCard(
+                "Запись в кэш",
+                formatTokenShort(summary.cacheWriteTokens),
+                "токенов cache write за период",
+                Modifier.weight(1f)
+            )
+        }
+        if (summary.chats.isNotEmpty()) {
+            Spacer(Modifier.height(16.dp))
+            SectionLabel("ПО ЧАТАМ")
+            Spacer(Modifier.height(8.dp))
+            summary.chats.forEach { chat ->
+                ChatUsageCard(chat, pricing, active = chat.chatId == activeChatId)
+                Spacer(Modifier.height(8.dp))
+            }
+        }
+        Spacer(Modifier.height(8.dp))
         SectionLabel("ДИНАМИКА")
         Spacer(Modifier.height(8.dp))
         MetricGraph(
@@ -268,9 +324,183 @@ fun UsagePanel(
                 }
             }
         }
+        Spacer(Modifier.height(16.dp))
+        PricingEditor(pricing = pricing, onSave = onSavePricing)
         Spacer(Modifier.height(8.dp))
     }
 }
+
+@Composable
+private fun ChatUsageCard(chat: ChatUsage, pricing: PricingSettings, active: Boolean) {
+    GlassCard(
+        modifier = Modifier.fillMaxWidth(),
+        borderColor = if (active) SubQAccent.copy(alpha = 0.55f) else SubQBorder.copy(alpha = 0.9f)
+    ) {
+        Column(Modifier.padding(12.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = (if (active) "● " else "") + chat.title,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = if (active) SubQAccent else SubQText,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                Text(
+                    text = PricingCatalog.formatUsd(chat.costUsd),
+                    style = MaterialTheme.typography.titleMedium,
+                    color = SubQAccent
+                )
+            }
+            Spacer(Modifier.height(2.dp))
+            Text(
+                text = "${chat.requests} запр. · ввод ${formatTokenShort(chat.inputTokens)} · " +
+                    "вывод ${formatTokenShort(chat.outputTokens)} · кэш " +
+                    String.format(Locale.US, "%.0f%%", chat.cacheHitPercent),
+                style = MaterialTheme.typography.labelSmall,
+                color = SubQMuted
+            )
+            Text(
+                text = "≈ ${PricingCatalog.formatRub(chat.costUsd, pricing.usdRubRate)} · " +
+                    "экономия ${PricingCatalog.formatUsd(chat.savedUsd)} · " +
+                    "ответ ${formatDuration((chat.avgTtftMs + chat.avgGenerationMs).toLong())}",
+                style = MaterialTheme.typography.labelSmall,
+                color = SubQMuted
+            )
+            if (chat.contextLayers.isNotEmpty()) {
+                Spacer(Modifier.height(6.dp))
+                ContextLayerBar(chat.contextLayers)
+            }
+        }
+    }
+}
+
+/** Нормированная полоска распределения слоёв контекста конкретного чата. */
+@Composable
+private fun ContextLayerBar(layers: Map<String, Int>) {
+    val entries = layers.entries.sortedByDescending { it.value }.take(5)
+    val total = entries.sumOf { it.value }.coerceAtLeast(1)
+    val colors = listOf(SubQAccent, SubQNeon, SubQWarning, SubQMuted, SubQAccentDim)
+    Column {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .height(6.dp)
+                .clip(RoundedCornerShape(3.dp))
+        ) {
+            entries.forEachIndexed { index, entry ->
+                Box(
+                    Modifier
+                        .weight(entry.value.toFloat() / total)
+                        .fillMaxHeight()
+                        .background(colors[index % colors.size])
+                )
+            }
+        }
+        Spacer(Modifier.height(3.dp))
+        Text(
+            text = entries.joinToString(" · ") { entry ->
+                val label = runCatching { ContextLayerId.valueOf(entry.key).labelRu }.getOrDefault(entry.key)
+                "$label ${formatTokenShort(entry.value)}"
+            },
+            style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
+            color = SubQMuted,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@Composable
+private fun PricingEditor(pricing: PricingSettings, onSave: (PricingSettings) -> Unit) {
+    var expanded by remember { mutableStateOf(false) }
+    var useCustom by remember(pricing) { mutableStateOf(pricing.useCustom) }
+    var input by remember(pricing) { mutableStateOf(trimNumber(pricing.inputPerMillion)) }
+    var output by remember(pricing) { mutableStateOf(trimNumber(pricing.outputPerMillion)) }
+    var cacheRead by remember(pricing) { mutableStateOf(trimNumber(pricing.cacheReadPerMillion)) }
+    var cacheWrite by remember(pricing) { mutableStateOf(trimNumber(pricing.cacheWritePerMillion)) }
+    var rub by remember(pricing) { mutableStateOf(trimNumber(pricing.usdRubRate)) }
+
+    Column(Modifier.fillMaxWidth()) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            SectionLabel("ТАРИФ")
+            Spacer(Modifier.weight(1f))
+            Text(
+                if (expanded) "Свернуть" else "Изменить",
+                style = MaterialTheme.typography.labelSmall,
+                color = SubQAccent,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable { expanded = !expanded }
+                    .padding(horizontal = 8.dp, vertical = 4.dp)
+            )
+        }
+        if (!expanded) {
+            Text(
+                if (pricing.useCustom) "Свой тариф" else "Тарифы моделей по умолчанию",
+                style = MaterialTheme.typography.labelSmall,
+                color = SubQMuted
+            )
+            return@Column
+        }
+        Spacer(Modifier.height(8.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Свой тариф вместо каталога", style = MaterialTheme.typography.bodySmall, color = SubQText)
+            Spacer(Modifier.weight(1f))
+            Switch(checked = useCustom, onCheckedChange = { useCustom = it })
+        }
+        Spacer(Modifier.height(6.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            PriceField("Ввод $/1M", input, Modifier.weight(1f)) { input = it }
+            PriceField("Вывод $/1M", output, Modifier.weight(1f)) { output = it }
+        }
+        Spacer(Modifier.height(6.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            PriceField("Кэш-чтение", cacheRead, Modifier.weight(1f)) { cacheRead = it }
+            PriceField("Кэш-запись", cacheWrite, Modifier.weight(1f)) { cacheWrite = it }
+        }
+        Spacer(Modifier.height(6.dp))
+        PriceField("Курс, ₽ за \$", rub, Modifier.fillMaxWidth()) { rub = it }
+        Spacer(Modifier.height(8.dp))
+        Button(
+            onClick = {
+                onSave(
+                    PricingSettings(
+                        useCustom = useCustom,
+                        inputPerMillion = input.toDoubleOrNull() ?: 0.0,
+                        outputPerMillion = output.toDoubleOrNull() ?: 0.0,
+                        cacheReadPerMillion = cacheRead.toDoubleOrNull() ?: 0.0,
+                        cacheWritePerMillion = cacheWrite.toDoubleOrNull() ?: 0.0,
+                        usdRubRate = rub.toDoubleOrNull() ?: 90.0
+                    )
+                )
+                expanded = false
+            },
+            shape = RoundedCornerShape(10.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) { Text("Применить тариф") }
+    }
+}
+
+@Composable
+private fun PriceField(
+    label: String,
+    value: String,
+    modifier: Modifier = Modifier,
+    onChange: (String) -> Unit
+) {
+    OutlinedTextField(
+        value = value,
+        onValueChange = onChange,
+        label = { Text(label, fontSize = 10.sp) },
+        singleLine = true,
+        textStyle = MaterialTheme.typography.bodySmall,
+        modifier = modifier
+    )
+}
+
+private fun trimNumber(value: Double): String =
+    if (value == value.toLong().toDouble()) value.toLong().toString() else value.toString()
 
 @Composable
 private fun KpiCard(label: String, value: String, caption: String, modifier: Modifier = Modifier) {

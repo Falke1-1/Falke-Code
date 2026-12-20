@@ -22,6 +22,10 @@ interface ChatDao {
 
     @Query("DELETE FROM chats WHERE id = :chatId")
     suspend fun deleteChat(chatId: Long)
+
+    /** Миграция бренда: старые дефолтные имена проектов сливаются в единый Falke Code. */
+    @Query("UPDATE chats SET projectName = :to WHERE projectName IN (:from)")
+    suspend fun renameProjects(from: List<String>, to: String): Int
 }
 
 @Dao

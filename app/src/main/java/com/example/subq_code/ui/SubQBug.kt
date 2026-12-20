@@ -28,6 +28,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
 import com.example.subq_code.ui.theme.SubQAccent
@@ -99,6 +100,8 @@ fun SubQBug(
     look: BugLook = BugLook.DEFAULT,
     patrol: () -> Float = { 0f },
     facing: () -> Float = { 1f },
+    /** Наклон корпуса в градусах, читается в draw-фазе (живая реакция на голос). */
+    lean: () -> Float = { 0f },
     rhythmHop: Float = 0f,
     onTap: (() -> Unit)? = null
 ) {
@@ -179,6 +182,7 @@ fun SubQBug(
         val ox = (size.width - GRID_W * u) / 2f
         val oy = (size.height - GRID_H * u) / 2f
         translate(ox + patrol() * u, oy) {
+            rotate(degrees = lean(), pivot = Offset(12f * u, 9f * u)) {
             scale(scaleX = facing(), scaleY = 1f, pivot = Offset(12f * u, 9f * u)) {
                 drawSubQBug(
                     u = u,
@@ -195,6 +199,7 @@ fun SubQBug(
                     glow = glow.value,
                     hop = (hop.value + rhythmHop).coerceAtMost(1.3f)
                 )
+            }
             }
         }
     }
@@ -335,6 +340,21 @@ private fun DrawScope.drawBug(
     if (coding) {
         drawLaptop(u, compact, palette, typing, glow)
         drawCodePixels(u, compact, pixelRise)
+    }
+    if (mood == BugMood.THINKING && !compact) {
+        drawThinkingSparks(u, pixelRise)
+    }
+}
+
+/** Пиксельные блики над головой в фазе размышления: живое «переливание» идей. */
+private fun DrawScope.drawThinkingSparks(u: Float, rise: Float) {
+    val colors = listOf(SubQAccent, SubQYellow, SubQBlueLogo, SubQGreen, SubQOrange)
+    for (i in 0 until 6) {
+        val phase = (rise + i * 0.17f) % 1f
+        val x = 7.8f + (i * 1.75f) % 8.4f + sin((phase + i) * 2f * PI).toFloat() * 0.35f
+        val y = 4.2f - phase * 2.4f
+        val side = 0.26f + (i % 2) * 0.10f
+        vx(u, x, y, side, side, colors[i % colors.size].copy(alpha = (1f - phase) * 0.85f), 0.05f)
     }
 }
 

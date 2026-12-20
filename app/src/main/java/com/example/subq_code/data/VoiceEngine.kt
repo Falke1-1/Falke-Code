@@ -5,6 +5,7 @@ import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.media.MediaPlayer
+import android.media.audiofx.Visualizer
 import android.os.Build
 import android.os.SystemClock
 import android.speech.tts.TextToSpeech
@@ -38,6 +39,7 @@ import java.util.UUID
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
+import kotlin.math.sqrt
 
 /**
  * Бесплатный Edge Neural TTS (те же нейросетевые голоса, что в браузере Edge).
@@ -146,9 +148,13 @@ object EdgeTts {
 
     private fun ssmlMessage(text: String, voice: VoiceProfile): String {
         val requestId = UUID.randomUUID().toString().replace("-", "")
+        // Живые паузы на знаках препинания: точка длиннее, запятая короче.
+        val withPauses = escapeXml(text)
+            .replace(Regex("([.!?…])\\s+"), "$1<break time='260ms'/>")
+            .replace(Regex("([,;:])\\s+"), "$1<break time='120ms'/>")
         val ssml = "<speak version='1.0' xmlns='http://www.w3.org/2001/10/synthesis' xml:lang='ru-RU'>" +
             "<voice name='${voice.edgeVoice}'><prosody ${voice.edgeProsody}>" +
-            "${escapeXml(text)}</prosody></voice></speak>"
+            "$withPauses</prosody></voice></speak>"
         return "X-RequestId:$requestId\r\nContent-Type:application/ssml+xml\r\n" +
             "X-Timestamp:${timestamp()}\r\nPath:ssml\r\n\r\n$ssml"
     }
@@ -175,7 +181,8 @@ object EdgeTts {
 class VoiceSpeaker(
     context: Context,
     private val openAiSpeech: (suspend (String, VoiceProfile) -> ByteArray?)? = null,
-    onReady: (() -> Unit)? = null
+    onReady: (() -> Unit)? = null,
+    private val onAmplitude: ((Float) -> Unit)? = null
 ) {
     private val appContext = context.applicationContext
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -186,6 +193,7 @@ class VoiceSpeaker(
         .build()
 
     private var mediaPlayer: MediaPlayer? = null
+    private var visualizer: Visualizer? = null
     private var focusRequest: AudioFocusRequest? = null
     private var systemTts: TextToSpeech? = null
     private var systemTtsReady = false
@@ -375,6 +383,7 @@ class VoiceSpeaker(
             player.prepare()
             player.start()
             mediaPlayer = player
+            attachVisualizer(player)
         }
         if (started.isFailure) {
             file.delete()
@@ -402,7 +411,51 @@ class VoiceSpeaker(
         systemTts = null
     }
 
+    /**
+     * Реальная амплитуда TTS для живой анимации жучка: Visualizer на аудиосессии
+     * MediaPlayer. На устройствах без поддержки тихо остаёмся с ритмичной анимацией.
+     */
+    private fun attachVisualizer(player: MediaPlayer) {
+        val callback = onAmplitude ?: return
+        runCatching {
+            val viz = Visualizer(player.audioSessionId)
+            viz.captureSize = Visualizer.getCaptureSizeRange()[0]
+            viz.setDataCaptureListener(
+                object : Visualizer.OnDataCaptureListener {
+                    override fun onWaveFormDataCapture(
+                        visualizer: Visualizer?,
+                        waveform: ByteArray?,
+                        samplingRate: Int
+                    ) {
+                        val data = waveform ?: return
+                        var sum = 0.0
+                        data.forEach { byte ->
+                            val value = (byte.toInt() and 0xFF) - 128
+                            sum += value.toDouble() * value
+                        }
+                        val rms = sqrt(sum / data.size.coerceAtLeast(1)) / 128.0
+                        callback(rms.toFloat().coerceIn(0f, 1f))
+                    }
+
+                    override fun onFftDataCapture(
+                        visualizer: Visualizer?,
+                        fft: ByteArray?,
+                        samplingRate: Int
+                    ) {}
+                },
+                Visualizer.getMaxCaptureRate() / 2,
+                true,
+                false
+            )
+            viz.enabled = true
+            visualizer = viz
+        }
+    }
+
     private fun releasePlayer() {
+        runCatching { visualizer?.enabled = false }
+        runCatching { visualizer?.release() }
+        visualizer = null
         mediaPlayer?.let { player ->
             runCatching { player.stop() }
             runCatching { player.release() }
@@ -470,8 +523,9 @@ class VoiceSpeaker(
      */
     private fun prepareForSpeech(text: String): String {
         var s = text
-        s = Regex("```[\\s\\S]*?```").replace(s, " Код уже в чате ")
-        s = Regex("~~~[\\s\\S]*?~~~").replace(s, " Код уже в чате ")
+        // Код вслух не читаем: одна живая фраза вместо полотна.
+        s = Regex("```[\\s\\S]*?```").replace(s, " Код уже вывел в чат, посмотри. ")
+        s = Regex("~~~[\\s\\S]*?~~~").replace(s, " Код уже вывел в чат, посмотри. ")
         s = Regex("`([^`]*)`").replace(s, " ")
         s = Regex("\\[([^\\]]*)]\\([^)]*\\)").replace(s, "$1")
         s = Regex("https?://\\S+|www\\.\\S+").replace(s, " ")
@@ -479,10 +533,16 @@ class VoiceSpeaker(
         s = Regex("(?:[A-Za-z]:\\\\|/)?(?:[\\w.-]+[\\\\/]){2,}[\\w.-]+").replace(s, " ")
         s = Regex("(?m)^\\s{0,3}#{1,6}\\s*").replace(s, "")
         s = Regex("(?m)^\\s*[-*•>]\\s+").replace(s, "")
-        s = s.replace("**", "").replace("__", "")
-        s = Regex("[*#_~>|<>]+").replace(s, " ")
+        s = Regex("(?m)^\\s*\\d+[.)]\\s+").replace(s, "")
+        s = s.replace("**", "").replace("__", "").replace("~~", "")
+        s = s.replace('|', ',')
+        s = Regex("[*#_~^<>]+").replace(s, " ")
         s = EMOJI_REGEX.replace(s, " ")
         s = s.replace("\u200D", " ").replace("\uFE0F", " ")
+        // Чистые паузы и лёгкая человеческая интонация.
+        s = s.replace(Regex("\\s*[—–]\\s*"), " — ")
+        s = s.replace(Regex("([.!?…])\\1+"), "$1")
+        s = s.replace(Regex("\\s+([,.!?…;:])"), "$1")
         s = s.replace(Regex("\\s+"), " ").trim()
         return s.take(600)
     }
