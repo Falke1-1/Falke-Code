@@ -242,6 +242,9 @@ class VoicePlaybackState {
 
     fun currentChunk(): String = chunks.getOrElse(currentChunkIndex) { "" }
 
+    /** Следующая фраза очереди: её аудио предзагружается во время текущей. */
+    fun nextChunk(): String? = chunks.getOrNull(currentChunkIndex + 1)
+
     /** Новая готовая фраза из потока: встаёт в очередь и не обрывает текущую. */
     fun enqueue(text: String) {
         val clean = text.trim()
@@ -453,9 +456,13 @@ class VoiceChatController(
         }
         update { it.copy(phase = VoicePhase.SPEAKING, reply = playback.currentSpokenText.take(1200)) }
         startBargeMonitor()
+        // Единая аудиосессия: фокус и атрибуты не пересоздаются между фразами.
+        speaker.beginSession()
         speaker.speak(chunk, voice) {
             if (!released) scope.launch { onChunkFinished() }
         }
+        // Пока звучит текущий блок, следующий уже синтезируется в кэш.
+        playback.nextChunk()?.takeIf { it.isNotBlank() }?.let { speaker.preload(it, voice) }
     }
 
     private fun onChunkFinished() {
@@ -609,6 +616,8 @@ class VoiceChatController(
     fun startListening() {
         if (released || listening) return
         stopBargeMonitor()
+        // Микрофону нужен фокус: голосовая сессия озвучки на время слушания закрывается.
+        speaker.endSession()
         if (fallbackMode) {
             startFallbackListening()
             return
@@ -1050,6 +1059,7 @@ fun VoiceChatScreen(
     VoiceChatContent(
         ui = ui,
         voice = activeVoice,
+        liveText = state.streamingText,
         elevenError = state.elevenError,
         previewAvailable = previewContent != null,
         approval = state.approval,
@@ -1226,6 +1236,8 @@ private fun VoiceAura(phase: VoicePhase, level: Float, modifier: Modifier = Modi
 private fun VoiceChatContent(
     ui: VoiceChatUi,
     voice: VoiceProfile,
+    /** Живые субтитры прямо из потока токенов LLM (StateFlow), а не из TTS. */
+    liveText: String = "",
     elevenError: String? = null,
     previewAvailable: Boolean = false,
     approval: ApprovalRequest? = null,
@@ -1505,14 +1517,17 @@ private fun VoiceChatContent(
                         overflow = TextOverflow.Ellipsis
                     )
                 }
-                if (ui.reply.isNotBlank()) {
+                // Живые субтитры: текст ответа идёт напрямую из потока токенов,
+                // не дожидаясь озвучки. Фраза TTS остаётся запасным вариантом.
+                val subtitle = liveText.ifBlank { ui.reply }
+                if (subtitle.isNotBlank()) {
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        ui.reply,
+                        subtitle,
                         style = MaterialTheme.typography.bodyMedium,
                         color = SubQText,
                         textAlign = TextAlign.Center,
-                        maxLines = 3,
+                        maxLines = 4,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
