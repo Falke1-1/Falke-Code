@@ -1,4 +1,8 @@
 <p align="center">
+  <img src="docs/mascot/falke_code_logo.png" width="132" alt="Falke Code logo"/>
+</p>
+
+<p align="center">
   <img src="docs/mascot/Falke_Bug.png" height="110" alt="Falke Bug mascot"/>
   <img src="docs/mascot/Falke_Bug_Smart.png" height="110" alt="Falke Bug with glasses"/>
   <img src="docs/mascot/Falke_Bug_Silly.png" height="110" alt="Falke Bug silly face"/>
@@ -34,14 +38,14 @@ Savant is the only reasoning engine in the agent loop. Every turn sends the enti
 ## Show Android App
 
 <p align="center">
-  <img src="docs/screenshots/showcase_core.png" width="100%" alt="Falke Code core UI, project files with Git and USB OTG, provider settings and attachment sheet"/>
+  <img src="docs/screenshots/showcase_core_v40.png" width="100%" alt="Falke Code v4.0 core UI: chat, floating glass dock, Project and Usage glass menus, provider settings"/>
 </p>
-<p align="center"><em>Core UI, side drawer with 10 voices, project file explorer with JGit (Commit/Push/Pull) & USB OTG, encrypted provider settings (SubQ / Polza.ai / Custom) and context attachment sheet.</em></p>
+<p align="center"><em>Falke Code v4.0 core UI: the chat with the floating Apple Liquid Glass dock, the glass «Проект» and «Расход и время» menus, and encrypted provider / Git settings.</em></p>
 
 <p align="center">
-  <img src="docs/screenshots/showcase_voice.png" width="100%" alt="Falke Code voice loop, mascot expressions and reasoning block"/>
+  <img src="docs/screenshots/showcase_voice_v40.png" width="100%" alt="Falke Code v4.0 live voice chat with Falke Bug, orbit aura and voice picker"/>
 </p>
-<p align="center"><em>Real-time voice loop (STT -> Savant 1.4 -> TTS), live mascot expressions & touch reaction ("Hey, caught me by the antennas!"), and collapsible Reasoning block with live token counter.</em></p>
+<p align="center"><em>Live voice chat: launch from the dock, Falke Bug with its reactive orbit aura, streaming subtitles and the ElevenLabs HD / Google voice picker.</em></p>
 
 ## Table of contents
 
@@ -178,7 +182,8 @@ The latest APK is published in [GitHub Releases](https://github.com/Falke1-1/Sub
 
 ## Documentation and brand assets
 
-- `docs/mascot/` — Falke Bug mascot: default, smart (glasses), silly (`> <`) and coding-behind-a-laptop variants (PNG + SVG).
+- `docs/mascot/` — Falke Bug mascot: default, smart (glasses), silly (`> <`) and coding-behind-a-laptop variants (transparent PNG + SVG), plus the F_ brand logo `falke_code_logo.png`.
+- `docs/screenshots/` — Falke Code v4.0 showcase collages (core UI / glass menus and live voice chat).
 - `docs/SubQ_Code_Pitch_Deck.docx` / `.txt` — the 6-slide English pitch deck with Russian notes.
 
 ## Security and privacy
