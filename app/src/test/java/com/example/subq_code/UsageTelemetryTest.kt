@@ -146,7 +146,7 @@ class UsageTelemetryTest {
                 .copy(chatId = 7, providerId = "polza", contextLayers = mapOf("MESSAGES" to 600, "SYSTEM_PROMPT" to 200)),
             sample(2, model = "deepseek-v4.1-flash", input = 500, cached = 100, output = 50)
                 .copy(chatId = 7, providerId = "polza", contextLayers = mapOf("MESSAGES" to 400)),
-            sample(3, model = "subq-savant-1.4", input = 1000, cached = 0, output = 100)
+            sample(3, model = "subq-chat", input = 1000, cached = 0, output = 100)
                 .copy(chatId = 8, providerId = "subq")
         )
         val summary = UsageTelemetry.summarize(

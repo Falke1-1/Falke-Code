@@ -47,6 +47,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import com.example.subq_code.data.ChatUsage
 import com.example.subq_code.data.MetricStats
+import com.example.subq_code.data.ModelPricing
 import com.example.subq_code.data.PricingCatalog
 import com.example.subq_code.data.PricingSettings
 import com.example.subq_code.data.TelemetryPoint
@@ -91,19 +92,21 @@ fun UsagePanel(
     chatTitles: Map<Long, String> = emptyMap(),
     activeChatId: Long? = null,
     pricing: PricingSettings = PricingSettings(),
+    apiPricing: Map<String, ModelPricing> = emptyMap(),
     onSavePricing: (PricingSettings) -> Unit = {},
     onDismiss: () -> Unit
 ) {
     var periodId by rememberSaveable { mutableStateOf(UsagePeriod.M5.id) }
     val period = UsagePeriod.fromId(periodId)
-    val summary = remember(samples, periodId, chatTitles, pricing, activeChatId) {
+    val summary = remember(samples, periodId, chatTitles, pricing, activeChatId, apiPricing) {
         UsageTelemetry.summarize(
             samples = samples,
             period = period,
             now = System.currentTimeMillis(),
             chatTitles = chatTitles,
             pricingSettings = pricing,
-            activeChatId = activeChatId
+            activeChatId = activeChatId,
+            apiPricing = apiPricing
         )
     }
 

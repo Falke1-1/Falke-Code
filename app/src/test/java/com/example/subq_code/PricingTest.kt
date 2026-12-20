@@ -11,18 +11,47 @@ import org.junit.Test
 class PricingTest {
 
     @Test
-    fun subqSavantIsFreeButDeepSeekIsPaid() {
-        assertTrue(PricingCatalog.pricingFor("subq", "subq-savant-1.4").free)
+    fun subqRatesFollowCatalog() {
+        val savant = PricingCatalog.pricingFor("subq", "subq-savant-1.4")
+        assertEquals(0.05, savant.inputPerMillion, 0.000001)
+        assertEquals(0.005, savant.cacheReadPerMillion, 0.000001)
+        assertEquals(0.25, savant.outputPerMillion, 0.000001)
+        val snap = PricingCatalog.pricingFor("subq", "subq-snap")
+        assertEquals(0.02, snap.inputPerMillion, 0.000001)
+        assertEquals(0.0, snap.outputPerMillion, 0.000001)
         assertTrue(PricingCatalog.pricingFor("subq", "subq-chat").free)
-        assertEquals(
-            0.0,
-            PricingCatalog.costOf(
-                100_000, 50_000, 0, 20_000,
-                PricingCatalog.pricingFor("subq", "subq-savant-1.4")
-            ).totalUsd,
-            0.000001
-        )
         assertTrue(PricingCatalog.pricingFor("polza", "deepseek/deepseek-v4.1-flash-1017").inputPerMillion > 0)
+    }
+
+    @Test
+    fun apiPricingBeatsCatalogAndCustomTariff() {
+        val api = mapOf("subq|subq-savant-1.4" to ModelPricing(1.0, 2.0, 0.1, 1.2))
+        val chosen = PricingCatalog.pricingFor(
+            providerId = "subq",
+            model = "subq-savant-1.4",
+            settings = PricingSettings(useCustom = true),
+            apiPricing = api
+        )
+        assertEquals(1.0, chosen.inputPerMillion, 0.000001)
+        // Без цены из API действует свой тариф.
+        val custom = PricingCatalog.pricingFor("subq", "subq-savant-1.4", PricingSettings(useCustom = true))
+        assertEquals(0.5, custom.inputPerMillion, 0.000001)
+    }
+
+    @Test
+    fun usageCostFromApiWinsOverRates() {
+        val sample = TelemetrySample(
+            createdAt = 1,
+            model = "subq-savant-1.4",
+            inputTokens = 1000,
+            cachedTokens = 400,
+            outputTokens = 100,
+            providerId = "subq",
+            apiCostUsd = 0.0042
+        )
+        val line = PricingCatalog.costOf(sample, PricingCatalog.pricingFor(sample, PricingSettings()))
+        assertTrue(line.fromApi)
+        assertEquals(0.0042, line.totalUsd, 0.000001)
     }
 
     @Test
@@ -74,6 +103,6 @@ class PricingTest {
             outputTokens = 100,
             providerId = "subq"
         )
-        assertEquals(0.0, PricingCatalog.costOf(sample, PricingCatalog.pricingFor(sample, PricingSettings())).totalUsd, 0.000001)
+        assertTrue(PricingCatalog.costOf(sample, PricingCatalog.pricingFor(sample, PricingSettings())).totalUsd > 0)
     }
 }

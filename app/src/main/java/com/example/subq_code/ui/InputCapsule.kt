@@ -433,6 +433,8 @@ fun InputCapsule(
     onOpenModelPicker: () -> Unit,
     onOpenUsage: () -> Unit = {},
     focusRequestAt: Long = 0L,
+    /** false: системные отступы (ime/navigation) уже держит родительский контейнер. */
+    applyInsets: Boolean = true,
     onSend: () -> Unit,
     onStop: () -> Unit
 ) {
@@ -470,8 +472,7 @@ fun InputCapsule(
         Column(
             Modifier
                 .fillMaxWidth()
-                .navigationBarsPadding()
-                .imePadding()
+                .then(if (applyInsets) Modifier.navigationBarsPadding().imePadding() else Modifier)
                 .padding(horizontal = 12.dp, vertical = 6.dp)
         ) {
             if (status != null || isStreaming) {

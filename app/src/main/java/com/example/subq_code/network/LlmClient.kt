@@ -41,13 +41,16 @@ data class StreamChunk(
     /** Токены, записанные в Prefix Cache (billed отдельно у Anthropic-совместимых шлюзов). */
     val cacheWriteTokens: Int? = null,
     val completionTokens: Int? = null,
-    val totalTokens: Int? = null
+    val totalTokens: Int? = null,
+    /** Готовая стоимость запроса от провайдера (usage.cost / total_cost), USD. */
+    val costUsd: Double? = null
 )
 
-/** Модель из GET /models: id и реальная длина контекста (0 — провайдер не сообщил). */
+/** Модель из GET /models: id, реальная длина контекста и цены провайдера (если пришли). */
 data class RemoteModel(
     val id: String,
-    val contextLength: Int = 0
+    val contextLength: Int = 0,
+    val pricing: com.example.subq_code.data.ModelPricing? = null
 )
 
 /**
@@ -483,12 +486,19 @@ class LlmClient {
             else -> 0
         }
         if (prompt <= 0 && total <= 0) return null
+        // Приоритет 1: готовая стоимость из usage (OpenRouter, Polza и др.).
+        val cost = when {
+            usage.has("cost") && !usage.isNull("cost") -> usage.optDouble("cost", 0.0)
+            usage.has("total_cost") && !usage.isNull("total_cost") -> usage.optDouble("total_cost", 0.0)
+            else -> 0.0
+        }
         return StreamChunk(
             promptTokens = prompt.takeIf { it > 0 },
             cachedTokens = cached.takeIf { it > 0 },
             cacheWriteTokens = cacheWrite.takeIf { it > 0 },
             completionTokens = completion.takeIf { it > 0 },
-            totalTokens = total.takeIf { it > 0 }
+            totalTokens = total.takeIf { it > 0 },
+            costUsd = cost.takeIf { it > 0.0 }
         )
     }
 
@@ -525,7 +535,8 @@ class LlmClient {
                 cachedTokens = usageChunk?.cachedTokens,
                 cacheWriteTokens = usageChunk?.cacheWriteTokens,
                 completionTokens = usageChunk?.completionTokens,
-                totalTokens = usageChunk?.totalTokens
+                totalTokens = usageChunk?.totalTokens,
+                costUsd = usageChunk?.costUsd
             )
         }
     }
@@ -575,6 +586,7 @@ class LlmClient {
         reader.beginObject()
         var id = ""
         var context = 0
+        var pricing: com.example.subq_code.data.ModelPricing? = null
         while (reader.hasNext()) {
             when (reader.nextName()) {
                 "id" -> id = readScalar(reader)
@@ -584,11 +596,59 @@ class LlmClient {
                         ?.coerceIn(0L, Int.MAX_VALUE.toLong())?.toInt() ?: 0)
 
                 "top_provider" -> context = maxOf(context, readTopProviderContext(reader))
+                // Приоритет 2: цены провайдера прямо из каталога /v1/models.
+                "pricing" -> pricing = readPricing(reader)
                 else -> reader.skipValue()
             }
         }
         reader.endObject()
-        return if (id.isBlank()) null else RemoteModel(id, context)
+        return if (id.isBlank()) null else RemoteModel(id, context, pricing)
+    }
+
+    /**
+     * Блок pricing модели: prompt, completion, input_cache_read, input_cache_write.
+     * OpenRouter и большинство шлюзов отдают цену за один токен, некоторые
+     * провайдеры уже за 1M: маленькие значения пересчитываем на 1M токенов.
+     */
+    private fun readPricing(reader: JsonReader): com.example.subq_code.data.ModelPricing? {
+        if (reader.peek() != JsonToken.BEGIN_OBJECT) {
+            reader.skipValue()
+            return null
+        }
+        var prompt = 0.0
+        var completion = 0.0
+        var cacheRead = 0.0
+        var cacheWrite = 0.0
+        reader.beginObject()
+        while (reader.hasNext()) {
+            when (reader.nextName()) {
+                "prompt" -> prompt = readScalar(reader).toDoubleOrNull() ?: 0.0
+                "completion" -> completion = readScalar(reader).toDoubleOrNull() ?: 0.0
+                "input_cache_read", "cache_read" ->
+                    cacheRead = readScalar(reader).toDoubleOrNull() ?: 0.0
+                "input_cache_write", "cache_write" ->
+                    cacheWrite = readScalar(reader).toDoubleOrNull() ?: 0.0
+                else -> reader.skipValue()
+            }
+        }
+        reader.endObject()
+        val result = com.example.subq_code.data.ModelPricing(
+            inputPerMillion = perMillion(prompt),
+            outputPerMillion = perMillion(completion),
+            cacheReadPerMillion = perMillion(cacheRead),
+            cacheWritePerMillion = perMillion(cacheWrite)
+        )
+        return result.takeIf {
+            it.inputPerMillion > 0 || it.outputPerMillion > 0 ||
+                it.cacheReadPerMillion > 0 || it.cacheWritePerMillion > 0
+        }
+    }
+
+    private fun perMillion(value: Double): Double = when {
+        value <= 0.0 -> 0.0
+        // Цена за токен (например 5e-7) → за 1M; цена за 1M остаётся как есть.
+        value < 0.01 -> value * 1_000_000.0
+        else -> value
     }
 
     private fun readTopProviderContext(reader: JsonReader): Int {

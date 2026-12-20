@@ -16,7 +16,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         RequestTelemetryEntity::class,
         McpServerEntity::class
     ],
-    version = 4,
+    version = 5,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -94,6 +94,24 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * v4.0: точная стоимость из usage.cost и цены моделей из /v1/models.
+         * Только ADD COLUMN с дефолтами — чаты, история и ключи не трогаются.
+         */
+        internal val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "ALTER TABLE `request_telemetry` ADD COLUMN `apiCostUsd` REAL NOT NULL DEFAULT 0"
+                )
+                listOf("promptPerM", "completionPerM", "cacheReadPerM", "cacheWritePerM")
+                    .forEach { column ->
+                        db.execSQL(
+                            "ALTER TABLE `cached_models` ADD COLUMN `$column` REAL NOT NULL DEFAULT 0"
+                        )
+                    }
+            }
+        }
+
         fun get(context: Context): AppDatabase = instance ?: synchronized(this) {
             instance ?: build(context.applicationContext).also { instance = it }
         }
@@ -101,7 +119,7 @@ abstract class AppDatabase : RoomDatabase() {
         /** Если файловая база не открылась (повреждение/права), работаем на in-memory базе. */
         private fun build(context: Context): AppDatabase = runCatching {
             Room.databaseBuilder(context, AppDatabase::class.java, "subq_code.db")
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
                 .build()
         }.getOrElse { error ->
             Log.e("FalkeDatabase", "Не удалось открыть базу, использую in-memory", error)

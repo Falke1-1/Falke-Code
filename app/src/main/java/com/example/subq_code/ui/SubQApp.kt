@@ -8,6 +8,11 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.util.Log
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -22,6 +27,11 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
@@ -58,6 +68,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.path
@@ -77,10 +89,13 @@ import com.example.subq_code.ui.theme.SubQScrim
 import com.example.subq_code.ui.theme.SubQSurface
 import com.example.subq_code.ui.theme.SubQSurfaceHigh
 import com.example.subq_code.ui.theme.SubQText
+import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.hazeSource
+import dev.chrisbanes.haze.rememberHazeState
 import kotlinx.coroutines.launch
 
 /** Иконка папки проекта (в material-icons-core её нет, рисуем сами). */
-private val FolderIcon: ImageVector by lazy {
+val FolderIcon: ImageVector by lazy {
     ImageVector.Builder(
         name = "Folder",
         defaultWidth = 24.dp,
@@ -131,7 +146,7 @@ private fun openInBrowser(context: Context, url: String) {
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun SubQApp(viewModel: ChatViewModel = viewModel()) {
     val state by viewModel.state.collectAsStateWithLifecycle()
@@ -216,71 +231,129 @@ fun SubQApp(viewModel: ChatViewModel = viewModel()) {
             )
         }
     ) {
-        AmbientBackground()
-        Scaffold(
-            containerColor = Color.Transparent,
-            topBar = {
-                TopBar(
-                    title = state.activeChatTitle.ifBlank { "Falke Code" },
-                    projectName = state.projectName,
-                    onMenu = { scope.launch { drawerState.open() } },
-                    onFiles = {
-                        viewModel.refreshStorages()
-                        showFiles = true
-                    },
-                    onTelegram = { viewModel.exportProject(context) },
-                    onSettings = {
-                        viewModel.refreshAccessState()
-                        showSettings = true
-                    }
-                )
-            },
-            bottomBar = {
-                InputCapsule(
-                    text = input,
-                    onTextChange = { input = it },
-                    attachments = state.attachments,
-                    thinkingMode = state.thinkingMode,
-                    modelId = state.modelId,
-                    isStreaming = state.isStreaming,
-                    status = state.status,
-                    contextTokens = state.contextTokens,
-                    contextPercent = state.contextPercent,
-                    contextLimit = state.contextLimit,
-                    contextLayers = state.contextLayers,
-                    costUsd = state.chatCostUsd,
-                    liveCostUsd = state.liveCostUsd,
-                    savedUsd = state.chatSavedUsd,
-                    usdRubRate = state.pricing.usdRubRate,
-                    bugMood = state.bugMood(),
-                    isCompressing = state.isCompressing,
-                    onCompress = { viewModel.compressContext() },
-                    onAttach = { showAttachMenu = true },
-                    onRemoveAttachment = { viewModel.removeAttachment(it) },
-                    onSelectThinkingMode = { viewModel.setThinkingMode(it) },
-                    onOpenModelPicker = { showModelPicker = true },
-                    onOpenUsage = { showUsage = true },
-                    focusRequestAt = state.focusInputAt,
-                    onSend = {
-                        viewModel.send(input)
-                        input = ""
-                    },
-                    onStop = { viewModel.stop() }
+        val hazeState = rememberHazeState()
+        val density = LocalDensity.current
+        var topBarHeight by remember { mutableStateOf(0.dp) }
+        var bottomOverlayHeight by remember { mutableStateOf(0.dp) }
+        var dockTab by rememberSaveable { mutableStateOf(DockTab.CHAT) }
+        val imeVisible = WindowInsets.isImeVisible
+
+        Box(Modifier.fillMaxSize()) {
+            // Источник размытия один раз на корне: фон и лента чата.
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .hazeSource(hazeState)
+            ) {
+                AmbientBackground()
+                ChatScreen(
+                    state = state,
+                    modifier = Modifier.fillMaxSize(),
+                    onDismissError = { viewModel.dismissError() },
+                    onDismissNotice = { viewModel.dismissNotice() },
+                    onApproval = { viewModel.respondApproval(it) },
+                    onAskUser = { selected, custom -> viewModel.respondAskUser(selected, custom) },
+                    onSkipAskUser = { viewModel.skipAskUser() },
+                    onLoopGuard = { viewModel.respondLoopGuard(it) },
+                    onRegenerate = { viewModel.regenerate() },
+                    onPreview = { code, language -> preview = PreviewContent(code, language) },
+                    topInset = topBarHeight,
+                    bottomInset = bottomOverlayHeight
                 )
             }
-        ) { padding ->
-            ChatScreen(
-                state = state,
-                modifier = Modifier.padding(padding),
-                onDismissError = { viewModel.dismissError() },
-                onDismissNotice = { viewModel.dismissNotice() },
-                onApproval = { viewModel.respondApproval(it) },
-                onAskUser = { selected, custom -> viewModel.respondAskUser(selected, custom) },
-                onSkipAskUser = { viewModel.skipAskUser() },
-                onLoopGuard = { viewModel.respondLoopGuard(it) },
-                onRegenerate = { viewModel.regenerate() },
-                onPreview = { code, language -> preview = PreviewContent(code, language) }
+
+            // Слой 1: верхняя шапка с живым стеклом.
+            TopBar(
+                title = state.activeChatTitle.ifBlank { "Falke Code" },
+                projectName = state.projectName,
+                hazeState = hazeState,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .onGloballyPositioned { coordinates ->
+                        topBarHeight = with(density) { coordinates.size.height.toDp() }
+                    },
+                onMenu = { scope.launch { drawerState.open() } },
+                onFiles = {
+                    viewModel.refreshStorages()
+                    showFiles = true
+                },
+                onTelegram = { viewModel.exportProject(context) },
+                onSettings = {
+                    viewModel.refreshAccessState()
+                    showSettings = true
+                }
             )
+
+            // Слой 2: поле ввода и плавающая стеклянная приборка.
+            Column(
+                Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .imePadding()
+            ) {
+                Column(
+                    Modifier.onGloballyPositioned { coordinates ->
+                        bottomOverlayHeight = with(density) { coordinates.size.height.toDp() }
+                    }
+                ) {
+                    InputCapsule(
+                        text = input,
+                        onTextChange = { input = it },
+                        attachments = state.attachments,
+                        thinkingMode = state.thinkingMode,
+                        modelId = state.modelId,
+                        isStreaming = state.isStreaming,
+                        status = state.status,
+                        contextTokens = state.contextTokens,
+                        contextPercent = state.contextPercent,
+                        contextLimit = state.contextLimit,
+                        contextLayers = state.contextLayers,
+                        costUsd = state.chatCostUsd,
+                        liveCostUsd = state.liveCostUsd,
+                        savedUsd = state.chatSavedUsd,
+                        usdRubRate = state.pricing.usdRubRate,
+                        bugMood = state.bugMood(),
+                        isCompressing = state.isCompressing,
+                        onCompress = { viewModel.compressContext() },
+                        onAttach = { showAttachMenu = true },
+                        onRemoveAttachment = { viewModel.removeAttachment(it) },
+                        onSelectThinkingMode = { viewModel.setThinkingMode(it) },
+                        onOpenModelPicker = { showModelPicker = true },
+                        onOpenUsage = { showUsage = true },
+                        focusRequestAt = state.focusInputAt,
+                        applyInsets = false,
+                        onSend = {
+                            viewModel.send(input)
+                            input = ""
+                        },
+                        onStop = { viewModel.stop() }
+                    )
+                    // Приборка прячется под клавиатурой и в полноэкранном голосовом чате.
+                    AnimatedVisibility(
+                        visible = !imeVisible,
+                        enter = slideInVertically { it } + fadeIn(),
+                        exit = slideOutVertically { it } + fadeOut()
+                    ) {
+                        FalkeGlassDock(
+                            selected = dockTab,
+                            onSelect = { tab ->
+                                dockTab = tab
+                                when (tab) {
+                                    DockTab.CHAT -> Unit
+                                    DockTab.VOICE -> showVoiceChat = true
+                                    DockTab.PROJECT -> {
+                                        viewModel.refreshStorages()
+                                        showFiles = true
+                                    }
+                                    DockTab.USAGE -> showUsage = true
+                                }
+                            },
+                            hazeState = hazeState,
+                            modifier = Modifier.navigationBarsPadding()
+                        )
+                    }
+                }
+            }
         }
     }
 
@@ -364,6 +437,7 @@ fun SubQApp(viewModel: ChatViewModel = viewModel()) {
                     chatTitles = state.chats.associate { it.id to it.title },
                     activeChatId = state.activeChatId,
                     pricing = state.pricing,
+                    apiPricing = state.apiPricing,
                     onSavePricing = { viewModel.savePricing(it) },
                     onDismiss = { showUsage = false }
                 )
@@ -440,6 +514,8 @@ fun SubQApp(viewModel: ChatViewModel = viewModel()) {
 private fun TopBar(
     title: String,
     projectName: String,
+    hazeState: HazeState,
+    modifier: Modifier = Modifier,
     onMenu: () -> Unit,
     onFiles: () -> Unit,
     onTelegram: () -> Unit,
@@ -447,15 +523,19 @@ private fun TopBar(
 ) {
     val s = LocalAppStrings.current
     Column(
-        Modifier
+        modifier
             .fillMaxWidth()
             .statusBarsPadding()
             .padding(horizontal = 12.dp, vertical = 6.dp)
     ) {
         Box {
             Surface(
-                color = SubQSurface.copy(alpha = 0.86f),
-                shape = RoundedCornerShape(20.dp)
+                color = SubQSurface.copy(alpha = 0.42f),
+                shape = RoundedCornerShape(20.dp),
+                // Живое стекло только на статичном слое шапки.
+                modifier = Modifier
+                    .clip(RoundedCornerShape(20.dp))
+                    .falkeGlass(hazeState)
             ) {
                 Row(
                     Modifier

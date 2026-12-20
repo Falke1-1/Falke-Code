@@ -40,7 +40,9 @@ data class TelemetrySample(
     val chatId: Long? = null,
     val providerId: String = "",
     /** Слои контекста на момент запроса (id слоя → токены). */
-    val contextLayers: Map<String, Int> = emptyMap()
+    val contextLayers: Map<String, Int> = emptyMap(),
+    /** Точная стоимость от провайдера (usage.cost), USD. */
+    val apiCostUsd: Double = 0.0
 ) {
     val isError: Boolean get() = status != "ok"
     val totalTokens: Int get() = inputTokens.coerceAtLeast(0) + outputTokens.coerceAtLeast(0)
@@ -75,7 +77,8 @@ fun RequestTelemetryEntity.toSample(): TelemetrySample = TelemetrySample(
     status = status,
     chatId = chatId,
     providerId = providerId,
-    contextLayers = decodeContextLayers(contextLayers)
+    contextLayers = decodeContextLayers(contextLayers),
+    apiCostUsd = apiCostUsd
 )
 
 /** n, P50 и P95 одной метрики (метод ближайшего ранга, без интерполяции). */
@@ -193,7 +196,8 @@ object UsageTelemetry {
         now: Long,
         chatTitles: Map<Long, String> = emptyMap(),
         pricingSettings: PricingSettings = PricingSettings(),
-        activeChatId: Long? = null
+        activeChatId: Long? = null,
+        apiPricing: Map<String, ModelPricing> = emptyMap()
     ): TelemetrySummary {
         val since = period.durationMs?.let { now - it }
         val filtered = samples
@@ -235,7 +239,7 @@ object UsageTelemetry {
             .sortedByDescending { it.requests }
 
         val costLines = filtered.map {
-            it to PricingCatalog.costOf(it, PricingCatalog.pricingFor(it, pricingSettings))
+            it to PricingCatalog.costOf(it, PricingCatalog.pricingFor(it, pricingSettings, apiPricing))
         }
         val totalCost = costLines.fold(CostLine()) { acc, (_, line) -> acc + line }
         val responseTimes = filtered.map { (it.ttftMs + it.generationMs).coerceAtLeast(0) }
@@ -244,7 +248,7 @@ object UsageTelemetry {
         val chats = filtered.groupBy { it.chatId }
             .map { (chatId, rows) ->
                 val lines = rows.map {
-                    PricingCatalog.costOf(it, PricingCatalog.pricingFor(it, pricingSettings))
+                    PricingCatalog.costOf(it, PricingCatalog.pricingFor(it, pricingSettings, apiPricing))
                 }
                 val summed = lines.fold(CostLine()) { acc, line -> acc + line }
                 val layerTotals = mutableMapOf<String, Int>()
@@ -305,10 +309,11 @@ object UsageTelemetry {
     fun costForChat(
         samples: List<TelemetrySample>,
         chatId: Long?,
-        pricingSettings: PricingSettings
+        pricingSettings: PricingSettings,
+        apiPricing: Map<String, ModelPricing> = emptyMap()
     ): CostLine = samples
         .filter { it.chatId == chatId }
-        .map { PricingCatalog.costOf(it, PricingCatalog.pricingFor(it, pricingSettings)) }
+        .map { PricingCatalog.costOf(it, PricingCatalog.pricingFor(it, pricingSettings, apiPricing)) }
         .fold(CostLine()) { acc, line -> acc + line }
 
     /** Живая оценка ещё не завершённого запроса: ввод по контексту, вывод по символам. */
@@ -318,12 +323,13 @@ object UsageTelemetry {
         inputTokens: Int,
         cachedTokens: Int,
         outputTokens: Int,
-        pricingSettings: PricingSettings
+        pricingSettings: PricingSettings,
+        apiPricing: Map<String, ModelPricing> = emptyMap()
     ): CostLine = PricingCatalog.costOf(
         inputTokens = inputTokens,
         cachedTokens = cachedTokens,
         cacheWriteTokens = 0,
         outputTokens = outputTokens,
-        pricing = PricingCatalog.pricingFor(providerId, model, pricingSettings)
+        pricing = PricingCatalog.pricingFor(providerId, model, pricingSettings, apiPricing)
     )
 }
