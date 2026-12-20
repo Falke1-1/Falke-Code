@@ -159,8 +159,8 @@ This validated long-context stability, tool-call reliability and memory behavior
 **Requirements:** Android SDK (compile SDK 36), JDK 25 (a 17+ toolchain also works via Gradle toolchains), and an Android device or emulator.
 
 ```bash
-git clone https://github.com/Falke1-1/SubQ-Code.git
-cd SubQ-Code
+git clone https://github.com/Falke1-1/Falke-Code.git
+cd Falke-Code
 # point Gradle at your SDK (this file is intentionally not committed)
 echo "sdk.dir=/path/to/Android/Sdk" > local.properties
 
@@ -178,7 +178,7 @@ API keys and Git credentials are entered in the app settings at runtime and stor
 
 ## Download
 
-The latest APK is published in [GitHub Releases](https://github.com/Falke1-1/SubQ-Code/releases/latest) (**v3.8.5**). Starting with v3.8.4, release APKs are signed with the developer's official release key (`CN=Falke1-1`); the key itself is not distributed with the source. Because v3.8.3 and earlier used a development key, upgrading from them requires uninstalling the old version once.
+The latest APK is published in [GitHub Releases](https://github.com/Falke1-1/Falke-Code/releases/latest) (**v3.8.5**). Starting with v3.8.4, release APKs are signed with the developer's official release key (`CN=Falke1-1`); the key itself is not distributed with the source. Because v3.8.3 and earlier used a development key, upgrading from them requires uninstalling the old version once.
 
 ## Documentation and brand assets
 
