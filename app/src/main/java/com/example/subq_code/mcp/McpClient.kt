@@ -159,7 +159,7 @@ class McpClient(private val settings: SettingsStore) {
                 put("protocolVersion", PROTOCOL_VERSION)
                 put("capabilities", JSONObject())
                 put("clientInfo", JSONObject().apply {
-                    put("name", "SubQ Code")
+                    put("name", "Falke Code")
                     put("version", "3.9.0")
                 })
             })
@@ -233,7 +233,7 @@ class McpClient(private val settings: SettingsStore) {
             .url(url)
             .header("Content-Type", "application/json")
             .header("Accept", "application/json, text/event-stream")
-            .header("User-Agent", "SubQCode/3.9.0 (Android; MCP client)")
+            .header("User-Agent", "FalkeCode/4.0 (Android; MCP client)")
             .post(body.toString().toRequestBody(JSON_MEDIA_TYPE))
         if (sessionId != null) builder.header("Mcp-Session-Id", sessionId)
         // Токен читается из Keystore-хранилища и уходит только в заголовок запроса.
@@ -269,7 +269,7 @@ class McpClient(private val settings: SettingsStore) {
     private fun nextId(): Long = ++requestId
 
     companion object {
-        private const val TAG = "SubQMCP"
+        private const val TAG = "FalkeMCP"
         private const val PROTOCOL_VERSION = "2025-03-26"
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
         private val MUTATING_PREFIXES = listOf(

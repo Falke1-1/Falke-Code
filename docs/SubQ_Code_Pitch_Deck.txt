@@ -1,5 +1,5 @@
 SLIDE 1 · HERO SLIDE
-SubQ Code
+Falke Code
 Autonomous Mobile AI Coding Agent for Android — Powered by SubQ API
 From a task to a Git commit — straight from your pocket.
 Built & Stress-Tested by Arseniy Semenov (v3.7.7 · Release)
@@ -10,7 +10,7 @@ Card 1 — The Problem
 Cloud coding agents assume a laptop. On mobile, existing clients are just passive chat viewers.
 Card 2 — The Need
 Developers on the move need local file access, USB OTG/SD storage, Git commits, voice I/O, and camera math/diagram parsing.
-Card 3 — SubQ Code's Niche
+Card 3 — Falke Code's Niche
 The native on-device execution layer connecting SubQ's 4M-context API directly to real Android hardware.
 
 SLIDE 3 · BUILT FOR REAL HANDS-FREE ACTION

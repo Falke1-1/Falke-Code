@@ -89,7 +89,7 @@ abstract class AppDatabase : RoomDatabase() {
                 .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                 .build()
         }.getOrElse { error ->
-            Log.e("SubQDatabase", "Не удалось открыть базу, использую in-memory", error)
+            Log.e("FalkeDatabase", "Не удалось открыть базу, использую in-memory", error)
             Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).build()
         }
     }

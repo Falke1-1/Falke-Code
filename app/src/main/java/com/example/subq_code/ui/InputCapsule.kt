@@ -695,7 +695,7 @@ fun InputCapsule(
                                     Box {
                                         if (text.isEmpty()) {
                                             Text(
-                                                s.t("Спросите SubQ Code…", "Ask SubQ Code…"),
+                                                s.t("Спросите Falke Code…", "Ask Falke Code…"),
                                                 color = SubQMuted,
                                                 fontSize = 12.sp,
                                                 maxLines = 1,

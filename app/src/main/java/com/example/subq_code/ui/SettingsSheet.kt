@@ -125,7 +125,7 @@ fun SettingsSheet(
                 .verticalScroll(scrollState)
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                SubQLogo(size = 22.dp)
+                FalkeLogo(size = 22.dp)
                 Spacer(Modifier.width(10.dp))
                 Column(Modifier.weight(1f)) {
                     Text("Провайдер и модель", style = MaterialTheme.typography.titleLarge)

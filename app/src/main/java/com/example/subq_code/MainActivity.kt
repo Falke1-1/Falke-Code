@@ -33,11 +33,11 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    /** Последний subq_crash_*.txt из SubQApplication: текст ошибки + кнопка продолжить. */
+    /** Последний falke_crash_*.txt из SubQApplication: текст ошибки + кнопка продолжить. */
     private fun showPreviousCrashIfAny(): Boolean {
         val dir = getExternalFilesDir(null) ?: filesDir
         val crash: File = dir.listFiles { file ->
-            file.name.startsWith("subq_crash_") && file.name.endsWith(".txt")
+            file.name.startsWith("falke_crash_") && file.name.endsWith(".txt")
         }?.maxByOrNull { it.lastModified() } ?: return false
         val text = runCatching { crash.readText() }.getOrNull() ?: return false
 
@@ -87,6 +87,6 @@ class MainActivity : ComponentActivity() {
     }
 
     private companion object {
-        const val TAG = "SubQStartup"
+        const val TAG = "FalkeStartup"
     }
 }

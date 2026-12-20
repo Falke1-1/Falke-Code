@@ -1,11 +1,11 @@
 <p align="center">
-  <img src="docs/mascot/SubQ_Bug.png" height="110" alt="SubQ Bug mascot"/>
-  <img src="docs/mascot/SubQ_Bug_Smart.png" height="110" alt="SubQ Bug with glasses"/>
-  <img src="docs/mascot/SubQ_Bug_Silly.png" height="110" alt="SubQ Bug silly face"/>
-  <img src="docs/mascot/SubQ_Bug_Coding.png" height="110" alt="SubQ Bug coding at a laptop"/>
+  <img src="docs/mascot/Falke_Bug.png" height="110" alt="Falke Bug mascot"/>
+  <img src="docs/mascot/Falke_Bug_Smart.png" height="110" alt="Falke Bug with glasses"/>
+  <img src="docs/mascot/Falke_Bug_Silly.png" height="110" alt="Falke Bug silly face"/>
+  <img src="docs/mascot/Falke_Bug_Coding.png" height="110" alt="Falke Bug coding at a laptop"/>
 </p>
 
-<h1 align="center">SubQ Code</h1>
+<h1 align="center">Falke Code</h1>
 
 <p align="center">
   <b>An autonomous mobile AI coding agent for Android, built around a 4M-token context.</b><br/>
@@ -21,11 +21,11 @@
 
 ---
 
-SubQ Code is a native Android application that turns a phone into a real coding agent, not a chat viewer. It runs a full agent loop on-device: it reads and edits project files, executes sandboxed shell commands, works with USB OTG and SD-card storage, commits and pushes through JGit, listens and speaks in a hands-free voice loop, and sends camera photos directly to the selected multimodal model, with fully on-device OCR as a fallback.
+Falke Code is a native Android application that turns a phone into a real coding agent, not a chat viewer. It runs a full agent loop on-device: it reads and edits project files, executes sandboxed shell commands, works with USB OTG and SD-card storage, commits and pushes through JGit, listens and speaks in a hands-free voice loop, and sends camera photos directly to the selected multimodal model, with fully on-device OCR as a fallback.
 
 It is powered by the **SubQ API** and the **SubQ Savant 1.4** model with an **ultra-long 4M-token context window** — large enough to hold entire repositories, build logs and long multi-turn sessions without losing the thread.
 
-## How SubQ Code uses Savant
+## How Falke Code uses Savant
 
 > Pointed Savant at a whole Android project — sources, Gradle files, tool output and hours of dialogue — and let it edit, build and commit across the repo. **No chunking, no RAG, no embedding index.** One growing context, 228M+ tokens in a single session, 95.1% prefix cache hit rate.
 
@@ -34,19 +34,19 @@ Savant is the only reasoning engine in the agent loop. Every turn sends the enti
 ## Show Android App
 
 <p align="center">
-  <img src="docs/screenshots/showcase_core.png" width="100%" alt="SubQ Code core UI, project files with Git and USB OTG, provider settings and attachment sheet"/>
+  <img src="docs/screenshots/showcase_core.png" width="100%" alt="Falke Code core UI, project files with Git and USB OTG, provider settings and attachment sheet"/>
 </p>
 <p align="center"><em>Core UI, side drawer with 10 voices, project file explorer with JGit (Commit/Push/Pull) & USB OTG, encrypted provider settings (SubQ / Polza.ai / Custom) and context attachment sheet.</em></p>
 
 <p align="center">
-  <img src="docs/screenshots/showcase_voice.png" width="100%" alt="SubQ Code voice loop, mascot expressions and reasoning block"/>
+  <img src="docs/screenshots/showcase_voice.png" width="100%" alt="Falke Code voice loop, mascot expressions and reasoning block"/>
 </p>
 <p align="center"><em>Real-time voice loop (STT -> Savant 1.4 -> TTS), live mascot expressions & touch reaction ("Hey, caught me by the antennas!"), and collapsible Reasoning block with live token counter.</em></p>
 
 ## Table of contents
 
 - [Show Android App](#show-android-app)
-- [How SubQ Code uses Savant](#how-subq-code-uses-savant)
+- [How Falke Code uses Savant](#how-falke-code-uses-savant)
 - [Why long context matters](#why-long-context-matters)
 - [Feature highlights](#feature-highlights)
 - [Architecture](#architecture)
@@ -63,7 +63,7 @@ Savant is the only reasoning engine in the agent loop. Every turn sends the enti
 
 ## Why long context matters
 
-Most mobile coding assistants retrieve a few snippets with RAG and hope the answer is in there. SubQ Code is designed around the opposite idea: **the model should see the whole project, not a guess about the project.**
+Most mobile coding assistants retrieve a few snippets with RAG and hope the answer is in there. Falke Code is designed around the opposite idea: **the model should see the whole project, not a guess about the project.**
 
 - **Whole repositories, one conversation.** Source files, directory trees, tool output, build errors and the user's corrections live in a single growing context. There is no chunking pipeline, no embedding index and no "lost in the middle" retrieval bet.
 - **A real file graph.** The agent explores the project the way a developer does: `list_files`, `search_text`, `read_file`, then jumps between callers and definitions while the full picture stays in context.
@@ -91,7 +91,7 @@ Most mobile coding assistants retrieve a few snippets with RAG and hope the answ
 
 ## Architecture
 
-SubQ Code is a single-module, fully native Android app. There is no WebView-based UI layer and no cross-platform runtime.
+Falke Code is a single-module, fully native Android app. There is no WebView-based UI layer and no cross-platform runtime.
 
 | Layer | Technology |
 | --- | --- |
@@ -115,7 +115,7 @@ app/src/main/java/com/example/subq_code/
 └── ui/        # Compose screens, chat view model, mascot, theme
 ```
 
-The UI is drawn around the **SubQ Bug** mascot, a voxel pixel-art character rendered entirely on a Compose `Canvas` with animations read in the draw phase, so frames update without recomposition.
+The UI is drawn around the **Falke Bug** mascot, a voxel pixel-art character rendered entirely on a Compose `Canvas` with animations read in the draw phase, so frames update without recomposition.
 
 ## Context engineering in depth
 
@@ -124,14 +124,14 @@ The 4M-token window is treated as a first-class engineering resource, not a mark
 1. **One continuous conversation.** System prompt, tool schemas, every tool call and every tool result stay in the same message list. The model can re-read a file it saw 500 calls ago without a retrieval round-trip.
 2. **Dynamic limits from `/models`.** Context size is read per model from the provider's model list, with sane fallbacks, so a new SubQ model with a larger window is picked up without an app update.
 3. **Live token meter.** The composer shows context usage in real time (exact API usage tokens when available, a local estimate otherwise), including the base64/image overhead. Tapping the chip opens a detailed usage popover.
-4. **Automatic summarization at 80%.** When the dialogue approaches the window limit, SubQ Code compresses older turns into a structured summary while preserving the task, decisions, file paths and open questions, then continues seamlessly.
+4. **Automatic summarization at 80%.** When the dialogue approaches the window limit, Falke Code compresses older turns into a structured summary while preserving the task, decisions, file paths and open questions, then continues seamlessly.
 5. **Prefix caching.** The stable system prompt and tool schema prefix are reused across turns, which measured a **95.1% prefix cache hit rate** during the stress test — long context without paying full price for it on every call.
 6. **Streaming tool loop.** Reasoning, answer text and tool calls arrive over one SSE connection and are appended back into the same context, so the agent never restarts from scratch. Text deltas are coalesced in a 32 ms window before the UI state updates, while tool calls, usage and completion chunks pass through immediately.
 7. **Fast turns without losing the cache.** The Auto / Fast / Deep switch shapes each turn on the device: Fast keeps only the web tools and asks for low reasoning effort, Deep sends every tool with high effort, and Auto classifies the message in under 1 ms. The system prompt prefix is never rewritten (the mode note is appended at its end), so every mode still hits the prefix cache. If a model prints a tool call as raw `<web_search>` XML, the client extracts the query, runs the real tool and strips the tags.
 
 ## Real-device validation
 
-SubQ Code was stress-tested on a real phone, not an emulator, in a **10-hour dual-agent ADB loop**: a desktop CLI agent orchestrated the device over ADB/uiautomator while a second agent ran inside SubQ Code on the phone.
+Falke Code was stress-tested on a real phone, not an emulator, in a **10-hour dual-agent ADB loop**: a desktop CLI agent orchestrated the device over ADB/uiautomator while a second agent ran inside Falke Code on the phone.
 
 | Metric | Result |
 | --- | --- |
@@ -146,7 +146,7 @@ This validated long-context stability, tool-call reliability and memory behavior
 
 ## Built for The Contextmaxxing Competition
 
-| Criterion | How SubQ Code addresses it |
+| Criterion | How Falke Code addresses it |
 | --- | --- |
 | **Use of long context** | Whole-repo work without RAG or chunking, dynamic `/models` limits, live token accounting, 80% auto-summarization and 95.1% prefix caching on a 4M-token window. |
 | **Technical execution** | Native Kotlin 2.2 / Compose app with Room, SSE streaming batched into 32 ms UI updates, JGit, a direct multimodal photo pipeline with on-device ML Kit + Tesseract OCR fallback, a sub-millisecond thinking-mode classifier, Keystore encryption, SandboxGuard, a 20+ tool executor and a custom Canvas mascot; validated over 10 hours and 3,000+ tool calls on a real device. |
@@ -181,7 +181,7 @@ The latest APK is published in [GitHub Releases](https://github.com/Falke1-1/Sub
 
 ## Documentation and brand assets
 
-- `docs/mascot/` — SubQ Bug mascot: default, smart (glasses), silly (`> <`) and coding-behind-a-laptop variants (PNG + SVG).
+- `docs/mascot/` — Falke Bug mascot: default, smart (glasses), silly (`> <`) and coding-behind-a-laptop variants (PNG + SVG).
 - `docs/SubQ_Code_Pitch_Deck.docx` / `.txt` — the 6-slide English pitch deck with Russian notes.
 
 ## Security and privacy
@@ -194,20 +194,20 @@ The latest APK is published in [GitHub Releases](https://github.com/Falke1-1/Sub
 ## История создания / Origin Story
 
 <p align="center">
-  <img src="docs/mascot/silly_bug_perch.png" width="100%" alt="SubQ Bug perched on a neon wire"/>
+  <img src="docs/mascot/silly_bug_perch.png" width="100%" alt="Falke Bug perched on a neon wire"/>
 </p>
 
 > Всё началось 7 декабря, когда я узнал о существовании SubQ и их бесплатном тестовом периоде. Я принял это как вызов — сделать что-то по-настоящему полезное для обычного пользователя, взяв за пример самого себя.
 >
 > Я понял, что не могу вечно сидеть за компьютером и работать с агентом только на ПК — есть учёба и повседневные дела, а вот телефон всегда под рукой. Тогда и родилась идея перенести этот опыт на смартфон: несмотря на ограничения архитектуры Android, сделать мобильного агента, который сможет спокойно писать код и решать задачи почти так же, как на ПК. В тот же момент я гонял модель Savant 1.4 от SubQ — она мне очень понравилась, и я решил объединить свою идею, свой дизайн и мощь SubQ в одном приложении.
 >
-> Всем, кто пользуется моим приложением, я искренне благодарен — прошу использовать его с умом и не злоупотреблять им. Также прошу никого не выдавать себя за создателя этого проекта: единственным автором и разработчиком SubQ Code являюсь я — **Арсений Семёнов (`FALKE1_1`)**.
+> Всем, кто пользуется моим приложением, я искренне благодарен — прошу использовать его с умом и не злоупотреблять им. Также прошу никого не выдавать себя за создателя этого проекта: единственным автором и разработчиком Falke Code являюсь я — **Арсений Семёнов (`FALKE1_1`)**.
 >
-> *(It all started on December 7, when I discovered SubQ and their free trial. I took it as a challenge to build something genuinely useful for everyday users — taking myself as the first example. I realized I couldn't stay glued to a desktop computer all day because of studies and daily life, while a phone is always in my pocket. That sparked the idea to bring a desktop-grade coding agent workflow to Android, combining my own design with the power of SubQ Savant 1.4. I am deeply grateful to everyone using my app — please use it wisely and responsibly. I also ask that no one impersonate the creator of this project: the sole author and developer of SubQ Code is **Arseniy Semenov (`FALKE1_1`)**.)*
+> *(It all started on December 7, when I discovered SubQ and their free trial. I took it as a challenge to build something genuinely useful for everyday users — taking myself as the first example. I realized I couldn't stay glued to a desktop computer all day because of studies and daily life, while a phone is always in my pocket. That sparked the idea to bring a desktop-grade coding agent workflow to Android, combining my own design with the power of SubQ Savant 1.4. I am deeply grateful to everyone using my app — please use it wisely and responsibly. I also ask that no one impersonate the creator of this project: the sole author and developer of Falke Code is **Arseniy Semenov (`FALKE1_1`)**.)*
 
 ## Team & QA Beta Testers
 
-- **Arseniy Semenov (`@FALKE1_1`)** <img src="assets/team/SubQ_Bug_Coding.png" width="46" height="46" align="absmiddle" /> — CEO & Lead Developer (Android 14 / HyperOS 1)
+- **Arseniy Semenov (`@FALKE1_1`)** <img src="assets/team/Falke_Bug_Coding.png" width="46" height="46" align="absmiddle" /> — CEO & Lead Developer (Android 14 / HyperOS 1)
 - **Vladimir Anokhin (`@Voloda339`)** <img src="assets/team/voloda339_bug_static.png" width="46" height="46" align="absmiddle" /> — QA & Beta Tester (Android 16 / OriginOS 6)
 - **Ilya Volodkin (`@Vetnametc`)** <img src="assets/team/vetnametc_bug_static.png" width="46" height="46" align="absmiddle" /> — AQA Engineer & Beta Tester (Android 10 / EMUI 11)
 

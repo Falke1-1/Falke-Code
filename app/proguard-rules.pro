@@ -1,4 +1,4 @@
-# SubQ Code: правила R8 для release-сборки.
+# Falke Code: правила R8 для release-сборки.
 # Цель — сохранить модели JSON, сетевой слой, Git (JGit), Room, Compose,
 # ML Kit и криптографию Jetpack Security, чтобы ничего не падало в рантайме.
 

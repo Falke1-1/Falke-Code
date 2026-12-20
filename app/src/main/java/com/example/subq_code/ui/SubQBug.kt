@@ -32,7 +32,6 @@ import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
 import com.example.subq_code.ui.theme.SubQAccent
 import com.example.subq_code.ui.theme.SubQBlueLogo
-import com.example.subq_code.ui.theme.SubQGray
 import com.example.subq_code.ui.theme.SubQGreen
 import com.example.subq_code.ui.theme.SubQOrange
 import com.example.subq_code.ui.theme.SubQYellow
@@ -43,6 +42,9 @@ import kotlin.math.sin
 
 private const val GRID_W = 24f
 private const val GRID_H = 18f
+
+/** Фирменный мятный огонёк клавиш жучка: часть его исходной палитры, не бренда приложения. */
+private val BugKeyGlow = Color(0xFF2BE6B0)
 
 enum class BugMood { IDLE, CODING, THINKING }
 
@@ -72,7 +74,7 @@ data class SubQBugPalette(
 }
 
 /**
- * Фирменный воксельный маскот SubQ Bug, нарисованный целиком на Canvas.
+ * Фирменный воксельный маскот Falke Bug, нарисованный целиком на Canvas.
  *
  * Все анимации читаются в draw-фазе (State.value внутри Canvas), поэтому
  * каждый кадр перерисовывается без рекомпозиции — ровные 60 FPS.
@@ -257,7 +259,7 @@ private fun DrawScope.drawBug(
     // Корпус ритмично покачивается в такт печати, ножки при этом стоят на месте.
     val rock = if (coding) sin(typing * 2f * pi) else 0f
     translate(left = rock * 0.14f * u, top = -abs(rock) * 0.10f * u) {
-        // Боковые ручки-ушки с 3D-тенью и цветными пиксельными акцентами SubQ.
+        // Боковые ручки-ушки с 3D-тенью и цветными пиксельными акцентами Falke.
         vx(u, 4.9f, 5.9f, 2.0f, 3.2f, palette.bodyDark, 0.25f)
         vx(u, 4.7f, 5.6f, 1.6f, 3.0f, palette.body, 0.25f)
         vx(u, 5.1f, 6.2f, 0.8f, 0.8f, SubQYellow)
@@ -274,9 +276,9 @@ private fun DrawScope.drawBug(
         vx(u, 16.7f, 4.4f, 0.8f, 6.8f, palette.bodyDark.copy(alpha = 0.9f), 0.3f)
         vx(u, 6.9f, 10.6f, 10.2f, 0.8f, palette.bodyDark.copy(alpha = 0.55f), 0.3f)
 
-        // Грудной X-логотип SubQ (только в крупной версии).
+        // Грудной мини-знак Falke F_ (только в крупной версии).
         if (!compact && !coding) {
-            xLogo(u, x = 10.725f, y = 8.7f, cell = 0.75f, gap = 0.15f)
+            falkeMark(u, x = 10.8f, y = 8.1f, cell = 0.34f, bright = true)
         }
 
         // Глаза: квадратные, моргают, иногда превращаются в весёлые `> <`.
@@ -358,7 +360,7 @@ private fun DrawScope.drawLaptop(
         size = Size(8.8f * u, 3.6f * u)
     )
 
-    // Крышка ноутбука с X-логотипом SubQ (как на референсе).
+    // Крышка ноутбука с фирменной наклейкой Falke F_.
     vx(u, 7.1f, 9.0f, 10.4f, 4.4f, Color.Black.copy(alpha = 0.25f), 0.5f)
     vx(u, 6.8f, 8.7f, 10.4f, 4.4f, palette.laptop, 0.5f)
     vx(u, 7.2f, 8.9f, 9.6f, 0.7f, Color.White.copy(alpha = 0.85f), 0.3f)
@@ -366,7 +368,10 @@ private fun DrawScope.drawLaptop(
     if (compact) {
         vx(u, 7.6f, 9.8f, 8.8f, 2.2f, palette.screenGlow.copy(alpha = 0.55f * glow * flicker), 0.25f)
     } else {
-        xLogo(u, x = 10.45f, y = 9.55f, cell = 0.9f, gap = 0.18f)
+        // Тёмная наклейка на светлой крышке, чтобы знак и подчёркивание читались.
+        vx(u, 10.55f, 9.45f, 3.0f, 3.1f, Color(0xFF0B1220).copy(alpha = 0.96f), 0.3f)
+        vx(u, 10.62f, 9.52f, 2.86f, 2.96f, Color(0xFF101B33), 0.26f)
+        falkeMark(u, x = 10.85f, y = 9.66f, cell = 0.34f)
     }
 
     // Клавиатурная база с пиксельными клавишами; часть клавиш вспыхивает.
@@ -388,7 +393,7 @@ private fun DrawScope.drawLaptop(
                 13.35f + row * 0.6f,
                 1.0f,
                 0.35f,
-                if (lit) SubQAccent.copy(alpha = 0.95f) else Color(0xFF39415A).copy(alpha = 0.9f),
+                if (lit) BugKeyGlow.copy(alpha = 0.95f) else Color(0xFF39415A).copy(alpha = 0.9f),
                 0.1f
             )
         }
@@ -433,17 +438,31 @@ private fun DrawScope.chevron(
     }
 }
 
-private fun DrawScope.xLogo(u: Float, x: Float, y: Float, cell: Float, gap: Float) {
-    val squares = listOf(
-        SubQYellow to (0 to 0),
-        SubQBlueLogo to (2 to 0),
-        SubQGray to (1 to 1),
-        SubQOrange to (0 to 2),
-        SubQGreen to (2 to 2)
-    )
-    squares.forEach { (color, pos) ->
-        vx(u, x + pos.first * (cell + gap), y + pos.second * (cell + gap), cell, cell, color)
-    }
+/**
+ * Мини-знак Falke F_ из вокселей: стебель, верхняя и средняя перекладины
+ * и светлое подчёркивание. [bright] включает более светлую гамму для тёмного
+ * корпуса жучка, обычная гамма рассчитана на тёмную наклейку ноутбука.
+ */
+private fun DrawScope.falkeMark(
+    u: Float,
+    x: Float,
+    y: Float,
+    cell: Float,
+    bright: Boolean = false
+) {
+    val light = if (bright) Color(0xFF93C5FD) else Color(0xFF60A5FA)
+    val mid = if (bright) Color(0xFF60A5FA) else Color(0xFF3B82F6)
+    val dark = if (bright) Color(0xFF3B82F6) else Color(0xFF2563EB)
+    // Стебель: верхняя половина светлее, нижняя — насыщеннее.
+    vx(u, x, y, cell * 2f, cell * 4f, light, 0.05f)
+    vx(u, x, y + cell * 4f, cell * 2f, cell * 3f, dark, 0.05f)
+    // Верхняя перекладина с фирменным скосом.
+    vx(u, x, y, cell * 6.2f, cell * 1.7f, light, 0.05f)
+    vx(u, x + cell * 6.2f, y + cell * 0.35f, cell * 0.8f, cell * 1.35f, mid, 0.05f)
+    // Средняя перекладина.
+    vx(u, x, y + cell * 3f, cell * 4.6f, cell * 1.5f, mid, 0.05f)
+    // Подчёркивание под правой частью знака.
+    vx(u, x + cell * 4.2f, y + cell * 6.8f, cell * 2.8f, cell * 0.7f, Color(0xFFE0F2FE), 0.12f)
 }
 
 private fun DrawScope.vx(

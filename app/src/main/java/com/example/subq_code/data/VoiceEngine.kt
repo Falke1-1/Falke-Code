@@ -48,7 +48,7 @@ import kotlin.coroutines.resume
  */
 object EdgeTts {
 
-    private const val TAG = "SubQVoice"
+    private const val TAG = "FalkeVoice"
     private const val TRUSTED_TOKEN = "6A5AA1D4EAFF4E9FB37E23D68491D6F4"
     private const val WSS =
         "wss://speech.platform.bing.com/consumer/speech/synthesize/readaloud/edge/v1"
@@ -217,12 +217,12 @@ class VoiceSpeaker(
                     onReady?.invoke()
                 } else {
                     systemTtsFailed = true
-                    Log.w("SubQVoice", "Системный TTS недоступен: status=$status")
+                    Log.w("FalkeVoice", "Системный TTS недоступен: status=$status")
                 }
             }
         }.onFailure {
             systemTtsFailed = true
-            Log.w("SubQVoice", "Не удалось создать TextToSpeech", it)
+            Log.w("FalkeVoice", "Не удалось создать TextToSpeech", it)
         }.getOrNull()
     }
 
@@ -232,7 +232,7 @@ class VoiceSpeaker(
             val cutoff = System.currentTimeMillis() - 60 * 60 * 1000L
             appContext.cacheDir.listFiles()
                 ?.filter {
-                    it.name.startsWith("subq_voice_") && it.name.endsWith(".mp3") &&
+                    it.name.startsWith("falke_voice_") && it.name.endsWith(".mp3") &&
                         it.lastModified() < cutoff
                 }
                 ?.forEach { it.delete() }
@@ -257,12 +257,12 @@ class VoiceSpeaker(
                 val played = audio != null && playMp3(audio)
                 if (!played) speakSystem(clean, voice)
                 Log.d(
-                    "SubQVoice",
+                    "FalkeVoice",
                     "Озвучено ${clean.length} симв. голосом ${voice.name} " +
                         "(${if (played) "MediaPlayer" else "TTS"})"
                 )
             } catch (t: Throwable) {
-                Log.w("SubQVoice", "Ошибка озвучки: ${t.message}")
+                Log.w("FalkeVoice", "Ошибка озвучки: ${t.message}")
             } finally {
                 abandonFocus()
                 if (isActive) onDone?.invoke()
@@ -342,7 +342,7 @@ class VoiceSpeaker(
         }
         tts.setPitch(voice.ttsPitch)
         tts.setSpeechRate(voice.ttsRate)
-        val utteranceId = "subq_${System.currentTimeMillis()}"
+        val utteranceId = "falke_${System.currentTimeMillis()}"
         suspendCancellableCoroutine { cont ->
             utteranceDone = { if (cont.isActive) cont.resume(Unit) }
             tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, utteranceId)
@@ -355,7 +355,7 @@ class VoiceSpeaker(
     }
 
     private suspend fun playMp3(bytes: ByteArray): Boolean = suspendCancellableCoroutine { cont ->
-        val file = File(appContext.cacheDir, "subq_voice_${System.currentTimeMillis()}.mp3")
+        val file = File(appContext.cacheDir, "falke_voice_${System.currentTimeMillis()}.mp3")
         val started = runCatching {
             file.writeBytes(bytes)
             val player = MediaPlayer()

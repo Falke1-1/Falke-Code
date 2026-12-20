@@ -49,11 +49,11 @@ class SubQApplication : Application() {
             "Device: ${Build.MANUFACTURER} ${Build.MODEL}, " +
             "Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})\n" +
             "Version: ${packageManager.getPackageInfo(packageName, 0).versionName}\n\n"
-        File(dir, "subq_crash_$stamp.txt").writeText(header + trace)
+        File(dir, "falke_crash_$stamp.txt").writeText(header + trace)
         Log.e(TAG, "Стектрейс сохранён в $dir", error)
     }
 
     private companion object {
-        const val TAG = "SubQApp"
+        const val TAG = "FalkeApp"
     }
 }

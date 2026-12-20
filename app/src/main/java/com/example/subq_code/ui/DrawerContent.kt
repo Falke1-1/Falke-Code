@@ -90,9 +90,9 @@ fun DrawerContent(
                 Modifier.padding(horizontal = 20.dp, vertical = 16.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                SubQLogo(size = 22.dp)
+                FalkeLogo(size = 22.dp)
                 Spacer(Modifier.width(10.dp))
-                Text("SubQ Code", style = MaterialTheme.typography.displaySmall, color = SubQText)
+                Text("Falke Code", style = MaterialTheme.typography.displaySmall, color = SubQText)
                 Spacer(Modifier.weight(1f))
                 VersionBadge(compact = true)
             }
@@ -280,8 +280,8 @@ fun DrawerContent(
                 Spacer(Modifier.height(2.dp))
                 Text(
                     text = s.t(
-                        "SubQ Code $APP_VERSION · SubQ Bug · песочница",
-                        "SubQ Code $APP_VERSION · SubQ Bug · sandbox"
+                        "Falke Code $APP_VERSION · Falke Bug · песочница",
+                        "Falke Code $APP_VERSION · Falke Bug · sandbox"
                     ),
                     style = MaterialTheme.typography.bodySmall,
                     color = SubQMuted

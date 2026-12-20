@@ -302,7 +302,7 @@ fun ChatScreen(
                     .border(1.dp, SubQBorder, RoundedCornerShape(14.dp))
             )
 
-            // Перелёт SubQ Bug: крупный на стартовом экране → компактный в углу чата.
+            // Перелёт Falke Bug: крупный на стартовом экране → компактный в углу чата.
             SubQBug(
                 mood = state.bugMood(),
                 interactive = !chatActive,
@@ -443,8 +443,8 @@ private fun EmptyState() {
         Spacer(Modifier.height(10.dp))
         Text(
             s.t(
-                "SubQ Code · мобильный ИИ-агент разработчика",
-                "SubQ Code · mobile AI coding agent"
+                "Falke Code · мобильный ИИ-агент разработчика",
+                "Falke Code · mobile AI coding agent"
             ),
             style = MaterialTheme.typography.bodySmall,
             color = SubQMuted,
@@ -862,7 +862,7 @@ private fun StreamingDots() {
         )
         Spacer(Modifier.width(8.dp))
         Text(
-            LocalAppStrings.current.t("SubQ думает…", "SubQ is thinking…"),
+            LocalAppStrings.current.t("Falke думает…", "Falke is thinking…"),
             color = SubQMuted,
             style = MaterialTheme.typography.bodySmall
         )
