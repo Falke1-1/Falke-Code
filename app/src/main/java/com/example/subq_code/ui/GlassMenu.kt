@@ -1,8 +1,8 @@
 package com.example.subq_code.ui
 
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -26,7 +26,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -41,7 +41,6 @@ import com.example.subq_code.ui.theme.SerifFontFamily
 import com.example.subq_code.ui.theme.SubQAccent
 import com.example.subq_code.ui.theme.SubQMuted
 import com.example.subq_code.ui.theme.SubQText
-import dev.chrisbanes.haze.HazeState
 
 /** Глубокий синий тинт стеклянных меню (#CC0B1324 поверх размытия). */
 val GlassMenuTint = Color(0xCC0B1324)
@@ -66,31 +65,26 @@ fun iceEdgeBrush(): Brush = Brush.verticalGradient(
 fun GlassMenu(
     visible: Boolean,
     onDismiss: () -> Unit,
-    hazeState: HazeState,
     title: String,
     icon: (@Composable () -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit
 ) {
-    val progress = remember { Animatable(0f) }
-    LaunchedEffect(visible) {
-        progress.animateTo(
-            targetValue = if (visible) 1f else 0f,
-            animationSpec = spring(
-                dampingRatio = if (visible) 0.82f else 1f,
-                stiffness = Spring.StiffnessMediumLow
-            )
-        )
-    }
+    // Только translationY + alpha: дешёвая GPU-анимация без рескейла текста.
+    val progress by animateFloatAsState(
+        targetValue = if (visible) 1f else 0f,
+        animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+        label = "glassMenuProgress"
+    )
     // Системный «Назад» закрывает меню, а не приложение.
     androidx.activity.compose.BackHandler(enabled = visible) { onDismiss() }
-    if (!visible && progress.value <= 0.01f) return
+    if (!visible && progress <= 0.01f) return
 
     val density = LocalDensity.current
     val shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
     val scrimInteraction = remember { MutableInteractionSource() }
     val panelInteraction = remember { MutableInteractionSource() }
     val closeInteraction = remember { MutableInteractionSource() }
-    val alpha = progress.value.coerceIn(0f, 1f)
+    val alpha = progress.coerceIn(0f, 1f)
 
     Box(
         Modifier
@@ -111,8 +105,23 @@ fun GlassMenu(
                     this.alpha = alpha
                 }
                 .clip(shape)
-                .falkeGlass(hazeState, blurRadius = 24.dp)
-                .background(GlassMenuTint)
+                // Никакого живого блюра на всё окно: Haze остаётся только на
+                // компактной шапке и приборке. Здесь лёгкий многослойный
+                // градиент Liquid Glass, который Helio G99 рисует в 60 FPS.
+                .background(
+                    Brush.verticalGradient(
+                        0f to Color(0xEB0B1324),
+                        0.55f to Color(0xF00A111F),
+                        1f to Color(0xF2080E1B)
+                    )
+                )
+                .background(
+                    Brush.verticalGradient(
+                        0f to Color.White.copy(alpha = 0.07f),
+                        0.22f to Color.Transparent,
+                        1f to Color.Black.copy(alpha = 0.12f)
+                    )
+                )
                 .border(width = 0.8.dp, brush = iceEdgeBrush(), shape = shape)
                 // Тап по самой панели не закрывает меню.
                 .clickable(interactionSource = panelInteraction, indication = null) {}
