@@ -266,6 +266,25 @@ class SettingsStore(context: Context) {
             plain.edit().putString("git_author_email", value.trim()).apply()
         }
 
+    /**
+     * Мягкая миграция бренда: старые дефолтные подписи SubQ Code / subq@code.local
+     * заменяются на Falke Code / falke@code.local. Вручную введённые значения
+     * пользователя не трогаются.
+     */
+    fun migrateBrandDefaults() {
+        val edits = plain.edit()
+        var changed = false
+        if (plain.getString("git_author_name", null) == "SubQ Code") {
+            edits.putString("git_author_name", "Falke Code")
+            changed = true
+        }
+        if (plain.getString("git_author_email", null) == "subq@code.local") {
+            edits.putString("git_author_email", "falke@code.local")
+            changed = true
+        }
+        if (changed) edits.apply()
+    }
+
     /** PAT хранится только в EncryptedSharedPreferences. */
     fun gitToken(): String = secure.getString("git_token", "").orEmpty().trim()
 

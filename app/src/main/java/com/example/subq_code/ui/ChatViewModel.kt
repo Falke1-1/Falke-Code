@@ -370,6 +370,8 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun loadSettings() {
+        // Старые дефолтные подписи Git → Falke Code (ручные значения сохраняются).
+        settings.migrateBrandDefaults()
         val provider = settings.provider
         val modelId = settings.selectedModel(provider)
         val limit = resolveContextLimit(provider, modelId)
