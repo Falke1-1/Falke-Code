@@ -41,6 +41,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.subq_code.ui.theme.SerifFontFamily
 import com.example.subq_code.ui.theme.SubQAccent
 import com.example.subq_code.ui.theme.SubQMuted
 import dev.chrisbanes.haze.HazeState
@@ -149,10 +150,10 @@ fun FalkeGlassDock(
                         DockGlyph(tab = tab, tint = if (active) SubQAccent else SubQMuted)
                         Text(
                             text = tab.label,
-                            fontSize = 10.sp,
-                            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
-                            color = if (active) SubQAccent else SubQMuted,
-                            style = MaterialTheme.typography.labelSmall
+                            fontSize = 11.sp,
+                            fontFamily = SerifFontFamily,
+                            fontWeight = FontWeight.Medium,
+                            color = if (active) SubQAccent else SubQMuted
                         )
                     }
                 }

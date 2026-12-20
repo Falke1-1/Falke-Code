@@ -57,6 +57,7 @@ import kotlinx.coroutines.launch
 import android.content.ClipData
 import com.example.subq_code.R
 import com.example.subq_code.ui.theme.CodeFontFamily
+import com.example.subq_code.ui.theme.SerifFontFamily
 import com.example.subq_code.ui.theme.SubQAccent
 import com.example.subq_code.ui.theme.SubQBlack
 import com.example.subq_code.ui.theme.SubQBorder
@@ -342,6 +343,12 @@ fun MarkdownLite(
 
 @Composable
 private fun MarkdownProse(text: String) {
+    // Основной текст ответа ассистента — фирменная антиква; код и метрики
+    // остаются моноширинными (CodeBlock, labelSmall).
+    val prose = MaterialTheme.typography.bodyMedium.copy(
+        fontFamily = SerifFontFamily,
+        fontWeight = FontWeight.Medium
+    )
     val lines = remember(text) { text.split('\n') }
     Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
         var i = 0
@@ -376,13 +383,13 @@ private fun MarkdownProse(text: String) {
                         withStyle(SpanStyle(color = SubQAccent)) { append("•  ") }
                         append(inlineMarkdown(trimmed.drop(2)))
                     },
-                    style = MaterialTheme.typography.bodyMedium,
+                    style = prose,
                     color = SubQText
                 )
 
                 else -> Text(
                     text = inlineMarkdown(trimmed),
-                    style = MaterialTheme.typography.bodyMedium,
+                    style = prose,
                     color = SubQText
                 )
             }

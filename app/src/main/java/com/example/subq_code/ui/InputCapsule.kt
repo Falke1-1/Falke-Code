@@ -83,6 +83,7 @@ import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
 import com.example.subq_code.data.PricingCatalog
 import com.example.subq_code.data.ThinkingMode
+import com.example.subq_code.ui.theme.SerifFontFamily
 import com.example.subq_code.ui.theme.SubQAccent
 import com.example.subq_code.ui.theme.SubQBlack
 import com.example.subq_code.ui.theme.SubQBorder
@@ -613,7 +614,8 @@ fun InputCapsule(
             }
             Box(Modifier.fillMaxWidth()) {
                 Surface(
-                    color = SubQSurface.copy(alpha = 0.86f),
+                    // Чуть плотнее, чтобы текст сообщений не сливался с подложкой ввода.
+                    color = SubQSurface.copy(alpha = 0.88f),
                     shape = RoundedCornerShape(20.dp)
                 ) {
                     Column(
@@ -715,7 +717,9 @@ fun InputCapsule(
                                             Text(
                                                 s.t("Спросите Falke Code…", "Ask Falke Code…"),
                                                 color = SubQMuted,
-                                                fontSize = 12.sp,
+                                                fontFamily = SerifFontFamily,
+                                                fontWeight = FontWeight.Medium,
+                                                fontSize = 14.sp,
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis
                                             )

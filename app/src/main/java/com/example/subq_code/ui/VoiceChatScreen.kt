@@ -68,6 +68,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -348,7 +349,9 @@ class VoiceChatController(
     private val onInterrupt: () -> Unit,
     private val onExit: () -> Unit,
     private val transcribeAudio: (suspend (ByteArray) -> String?)? = null,
-    private val sttEndpointAvailable: Boolean = false
+    private val sttEndpointAvailable: Boolean = false,
+    /** Новый раунд слушания: ViewModel очищает старые субтитры и двигает roundId. */
+    private val onNewRound: () -> Unit = {}
 ) {
     private val appContext = context.applicationContext
     private var lastAmplitudeAt = 0L
@@ -387,6 +390,8 @@ class VoiceChatController(
     private var fallbackMode = false
     /** Отмена была намеренной: её ERROR_CLIENT не должен пугать красной плашкой. */
     private var suppressesNextError = false
+    /** Младший допустимый номер голосового раунда: всё старше отбрасывается. */
+    private var latestRound = 0L
     private val hasSttFallback: Boolean
         get() = sttEndpointAvailable && transcribeAudio != null
 
@@ -482,18 +487,25 @@ class VoiceChatController(
     /** Событие потоковой озвучки из ChatViewModel. */
     fun onReply(event: VoiceReplyEvent) {
         if (released) return
+        // Запоздавшие токены и аудиоблоки прошлого раунда не должны
+        // повторять старый текст поверх нового ответа.
+        if (event.roundId < latestRound) {
+            Log.d(VOICE_TAG, "Отброшено событие старого раунда ${event.roundId} < $latestRound")
+            return
+        }
+        latestRound = maxOf(latestRound, event.roundId)
         when (event) {
             is VoiceReplyEvent.Say -> {
                 playback.enqueue(event.text)
                 if (ui.phase != VoicePhase.SPEAKING && !speaker.isSpeaking) speakCurrentChunk()
             }
 
-            VoiceReplyEvent.Done -> {
+            is VoiceReplyEvent.Done -> {
                 playback.markDone()
                 if (!speaker.isSpeaking && !playback.hasUnreadChunks) startListening()
             }
 
-            VoiceReplyEvent.Cancelled -> {
+            is VoiceReplyEvent.Cancelled -> {
                 playback.reset()
                 speaker.stop()
                 stopBargeMonitor()
@@ -619,6 +631,12 @@ class VoiceChatController(
         stopBargeMonitor()
         // Микрофону нужен фокус: голосовая сессия озвучки на время слушания закрывается.
         speaker.endSession()
+        // Новый раунд слушания: если ответ уже дочитан, чистим субтитры и
+        // поднимаем нижнюю границу, чтобы старые события не вернулись на экран.
+        if (!playback.awaitingReply && !playback.isSpeaking) {
+            latestRound++
+            onNewRound()
+        }
         if (fallbackMode) {
             startFallbackListening()
             return
@@ -980,7 +998,8 @@ fun VoiceChatScreen(
     onStopAgent: () -> Unit,
     onApproval: (ApprovalDecision) -> Unit = {},
     onSynthesize: suspend (String, VoiceProfile) -> ByteArray?,
-    onTranscribe: suspend (ByteArray) -> String? = { null }
+    onTranscribe: suspend (ByteArray) -> String? = { null },
+    onNewRound: () -> Unit = {}
 ) {
     val context = LocalContext.current
     var ui by remember { mutableStateOf(VoiceChatUi()) }
@@ -1002,7 +1021,8 @@ fun VoiceChatScreen(
             onInterrupt = { onStopAgent() },
             onExit = onClose,
             transcribeAudio = { wav -> onTranscribe(wav) },
-            sttEndpointAvailable = state.voiceSttAvailable
+            sttEndpointAvailable = state.voiceSttAvailable,
+            onNewRound = onNewRound
         )
     }
 
@@ -1535,9 +1555,16 @@ private fun VoiceChatContent(
                             last = value
                         }
                     }
+                    // Мгновенный scrollTo с троттлингом 130 мс вместо анимации на
+                    // каждый токен: длинные субтитры не дают микро-обрывов TTS.
+                    var lastSubtitleScrollAt by remember { mutableLongStateOf(0L) }
                     LaunchedEffect(subtitle) {
-                        if (autoFollow && subtitleScroll.maxValue > subtitleScroll.value) {
-                            subtitleScroll.animateScrollTo(subtitleScroll.maxValue)
+                        val now = SystemClock.uptimeMillis()
+                        if (autoFollow && now - lastSubtitleScrollAt >= 130L &&
+                            subtitleScroll.maxValue > subtitleScroll.value
+                        ) {
+                            lastSubtitleScrollAt = now
+                            subtitleScroll.scrollTo(subtitleScroll.maxValue)
                         }
                     }
                     Box(

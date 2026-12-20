@@ -1,10 +1,16 @@
 package com.example.subq_code.data
 
-/** События потоковой озвучки: фразы по мере генерации, конец хода и перебивание. */
+/**
+ * События потоковой озвучки: фразы по мере генерации, конец хода и перебивание.
+ * [roundId] монотонно растёт на каждый голосовой раунд: слушатель отбрасывает
+ * запоздавшие токены и аудиоблоки от старого раунда.
+ */
 sealed interface VoiceReplyEvent {
-    data class Say(val text: String) : VoiceReplyEvent
-    data object Done : VoiceReplyEvent
-    data object Cancelled : VoiceReplyEvent
+    val roundId: Long
+
+    data class Say(val text: String, override val roundId: Long = 0) : VoiceReplyEvent
+    data class Done(override val roundId: Long = 0) : VoiceReplyEvent
+    data class Cancelled(override val roundId: Long = 0) : VoiceReplyEvent
 }
 
 /**
