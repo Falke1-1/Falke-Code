@@ -81,6 +81,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
+import com.example.subq_code.data.PricingCatalog
 import com.example.subq_code.data.ThinkingMode
 import com.example.subq_code.ui.theme.SubQAccent
 import com.example.subq_code.ui.theme.SubQBlack
@@ -418,6 +419,11 @@ fun InputCapsule(
     contextPercent: Float,
     contextLimit: Int,
     contextLayers: List<ContextLayer> = emptyList(),
+    /** Стоимость активного чата по завершённым запросам и живая оценка стрима, USD. */
+    costUsd: Double = 0.0,
+    liveCostUsd: Double = 0.0,
+    savedUsd: Double = 0.0,
+    usdRubRate: Double = 90.0,
     bugMood: BugMood,
     isCompressing: Boolean,
     onCompress: () -> Unit,
@@ -453,6 +459,13 @@ fun InputCapsule(
     val tokensLabel = formatTokenShort(contextTokens)
     val hasLimit = contextLimit > 0
     val limitLabel = if (hasLimit) formatTokenShort(contextLimit) else s.t("авто", "auto")
+    val spentUsd = (costUsd + liveCostUsd).coerceAtLeast(0.0)
+    // Живая оценка помечается ≈: точная сумма приходит из usage после ответа.
+    val costLabel = if (spentUsd > 0.0) {
+        " · " + (if (liveCostUsd > 0.0) "≈" else "") + PricingCatalog.formatUsd(spentUsd)
+    } else {
+        ""
+    }
     Surface(color = Color.Transparent) {
         Column(
             Modifier
@@ -506,9 +519,10 @@ fun InputCapsule(
                                 s.t(
                                     "Контекст ${formatContextPercent(contextPercent)} · $tokensLabel / $limitLabel",
                                     "Context ${formatContextPercent(contextPercent)} · $tokensLabel / $limitLabel"
-                                )
+                                ) + costLabel
                             } else {
-                                s.t("Контекст · $tokensLabel / $limitLabel", "Context · $tokensLabel / $limitLabel")
+                                s.t("Контекст · $tokensLabel / $limitLabel", "Context · $tokensLabel / $limitLabel") +
+                                    costLabel
                             },
                             style = MaterialTheme.typography.labelSmall,
                             color = when {
@@ -544,7 +558,10 @@ fun InputCapsule(
                                     isCompressing = isCompressing,
                                     onCompress = onCompress,
                                     onDismiss = { showContextUsage = false },
-                                    layers = contextLayers
+                                    layers = contextLayers,
+                                    costUsd = spentUsd,
+                                    savedUsd = savedUsd,
+                                    usdRubRate = usdRubRate
                                 )
                             }
                         }

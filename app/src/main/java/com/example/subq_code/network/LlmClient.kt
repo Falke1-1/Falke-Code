@@ -6,6 +6,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.Call
 import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.MultipartBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -37,6 +38,8 @@ data class StreamChunk(
     val done: Boolean = false,
     val promptTokens: Int? = null,
     val cachedTokens: Int? = null,
+    /** Токены, записанные в Prefix Cache (billed отдельно у Anthropic-совместимых шлюзов). */
+    val cacheWriteTokens: Int? = null,
     val completionTokens: Int? = null,
     val totalTokens: Int? = null
 )
@@ -156,6 +159,65 @@ class LlmClient {
             }
         } catch (e: IOException) {
             Result.failure(LlmHttpException(0, "Сеть: ${e.message ?: "ошибка"}", retryable = false))
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Резервная транскрибация для китайских прошивок без SpeechRecognizer:
+     * POST {base}/audio/transcriptions (Whisper-совместимый multipart).
+     */
+    suspend fun transcribe(
+        baseUrl: String,
+        apiKey: String,
+        model: String,
+        wav: ByteArray
+    ): Result<String> = withContext(Dispatchers.IO) {
+        try {
+            val trimmed = baseUrl.trim().trimEnd('/')
+            require(trimmed.startsWith("http://") || trimmed.startsWith("https://")) {
+                "Некорректный Base URL"
+            }
+            val url = when {
+                trimmed.endsWith("/audio/transcriptions") -> trimmed
+                trimmed.endsWith("/chat/completions") ->
+                    trimmed.removeSuffix("/chat/completions") + "/audio/transcriptions"
+                else -> "$trimmed/audio/transcriptions"
+            }
+            val body = MultipartBody.Builder()
+                .setType(MultipartBody.FORM)
+                .addFormDataPart(
+                    "file",
+                    "voice.wav",
+                    wav.toRequestBody("audio/wav".toMediaType())
+                )
+                .addFormDataPart("model", model.ifBlank { "whisper-1" })
+                .addFormDataPart("language", "ru")
+                .build()
+            val request = Request.Builder()
+                .url(url)
+                .header("Authorization", "Bearer ${apiKey.trim()}")
+                .header("User-Agent", USER_AGENT)
+                .post(body)
+                .build()
+            speechClient.newCall(request).execute().use { response ->
+                val text = response.body?.string().orEmpty()
+                if (!response.isSuccessful) {
+                    return@use Result.failure(
+                        LlmHttpException(
+                            code = response.code,
+                            message = "HTTP ${response.code} на /audio/transcriptions: ${text.take(200)}",
+                            retryable = response.code == 429 || response.code in 500..599
+                        )
+                    )
+                }
+                val transcript = runCatching { JSONObject(text).optString("text") }
+                    .getOrDefault("")
+                    .trim()
+                if (transcript.isBlank()) Result.failure(IOException("Пустая транскрибация"))
+                else Result.success(transcript)
+            }
         } catch (e: Exception) {
             Result.failure(e)
         }
@@ -382,10 +444,23 @@ class LlmClient {
                 usage.optInt("cache_read_input_tokens", 0)
             else -> 0
         }
+        // Cache write: Anthropic-совместимые шлюзы и OpenAI-подобные details.
+        val cacheWrite = when {
+            details != null && details.has("cache_creation_tokens") && !details.isNull("cache_creation_tokens") ->
+                details.optInt("cache_creation_tokens", 0)
+            usage.has("cache_creation_input_tokens") && !usage.isNull("cache_creation_input_tokens") ->
+                usage.optInt("cache_creation_input_tokens", 0)
+            usage.has("cache_write_tokens") && !usage.isNull("cache_write_tokens") ->
+                usage.optInt("cache_write_tokens", 0)
+            usage.has("cache_write_input_tokens") && !usage.isNull("cache_write_input_tokens") ->
+                usage.optInt("cache_write_input_tokens", 0)
+            else -> 0
+        }
         if (prompt <= 0 && total <= 0) return null
         return StreamChunk(
             promptTokens = prompt.takeIf { it > 0 },
             cachedTokens = cached.takeIf { it > 0 },
+            cacheWriteTokens = cacheWrite.takeIf { it > 0 },
             completionTokens = completion.takeIf { it > 0 },
             totalTokens = total.takeIf { it > 0 }
         )
@@ -422,6 +497,7 @@ class LlmClient {
                 toolCall = toolDelta,
                 promptTokens = usageChunk?.promptTokens,
                 cachedTokens = usageChunk?.cachedTokens,
+                cacheWriteTokens = usageChunk?.cacheWriteTokens,
                 completionTokens = usageChunk?.completionTokens,
                 totalTokens = usageChunk?.totalTokens
             )

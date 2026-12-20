@@ -18,6 +18,8 @@ class RequestTelemetryCollector(
         private set
     var cachedTokens: Int = 0
         private set
+    var cacheWriteTokens: Int = 0
+        private set
     var completionTokens: Int = 0
         private set
 
@@ -34,6 +36,7 @@ class RequestTelemetryCollector(
         }
         chunk.promptTokens?.let { promptTokens = it }
         chunk.cachedTokens?.let { cachedTokens = it }
+        chunk.cacheWriteTokens?.let { cacheWriteTokens = it }
         chunk.completionTokens?.let { completionTokens = it }
         chunk.content?.let { streamedChars += it.length }
     }
@@ -44,7 +47,8 @@ class RequestTelemetryCollector(
         toolMs: Long,
         toolCalls: Int,
         toolFailures: Int,
-        status: String = "ok"
+        status: String = "ok",
+        contextLayers: String = ""
     ): RequestTelemetryEntity {
         val output = if (completionTokens > 0) completionTokens else streamedChars / 4
         val generationMs = firstTokenAt?.let { (now - it).coerceAtLeast(0) } ?: 0
@@ -56,6 +60,7 @@ class RequestTelemetryCollector(
             model = model,
             inputTokens = promptTokens,
             cachedTokens = cachedTokens.coerceIn(0, promptTokens.coerceAtLeast(0)),
+            cacheWriteTokens = cacheWriteTokens.coerceAtLeast(0),
             outputTokens = output,
             outputTps = if (generationMs > 0) output * 1000.0 / generationMs else 0.0,
             effectiveTps = if (spanMs > 0) output * 1000.0 / spanMs else 0.0,
@@ -65,7 +70,8 @@ class RequestTelemetryCollector(
             toolMs = toolMs.coerceAtLeast(0),
             toolCalls = toolCalls.coerceAtLeast(0),
             toolFailures = toolFailures.coerceAtLeast(0),
-            status = status
+            status = status,
+            contextLayers = contextLayers
         )
     }
 }

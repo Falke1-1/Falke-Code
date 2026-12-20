@@ -25,6 +25,7 @@ data class TelemetrySample(
     val model: String,
     val inputTokens: Int = 0,
     val cachedTokens: Int = 0,
+    val cacheWriteTokens: Int = 0,
     val outputTokens: Int = 0,
     val outputTps: Double = 0.0,
     val effectiveTps: Double = 0.0,
@@ -34,17 +35,34 @@ data class TelemetrySample(
     val toolMs: Long = 0,
     val toolCalls: Int = 0,
     val toolFailures: Int = 0,
-    val status: String = "ok"
+    val status: String = "ok",
+    /** Чат, к которому относится запрос: по нему считается расход каждого диалога. */
+    val chatId: Long? = null,
+    val providerId: String = "",
+    /** Слои контекста на момент запроса (id слоя → токены). */
+    val contextLayers: Map<String, Int> = emptyMap()
 ) {
     val isError: Boolean get() = status != "ok"
     val totalTokens: Int get() = inputTokens.coerceAtLeast(0) + outputTokens.coerceAtLeast(0)
 }
+
+/** Кодирование слоёв контекста в одну TEXT-колонку телеметрии. */
+fun encodeContextLayers(layers: List<Pair<String, Int>>): String =
+    layers.filter { it.second > 0 }.joinToString(";") { "${it.first}=${it.second}" }
+
+fun decodeContextLayers(raw: String): Map<String, Int> =
+    raw.split(';').mapNotNull { part ->
+        val id = part.substringBefore('=', "").trim()
+        val tokens = part.substringAfter('=', "").trim().toIntOrNull()
+        if (id.isBlank() || tokens == null) null else id to tokens
+    }.toMap()
 
 fun RequestTelemetryEntity.toSample(): TelemetrySample = TelemetrySample(
     createdAt = createdAt,
     model = model,
     inputTokens = inputTokens,
     cachedTokens = cachedTokens,
+    cacheWriteTokens = cacheWriteTokens,
     outputTokens = outputTokens,
     outputTps = outputTps,
     effectiveTps = effectiveTps,
@@ -54,7 +72,10 @@ fun RequestTelemetryEntity.toSample(): TelemetrySample = TelemetrySample(
     toolMs = toolMs,
     toolCalls = toolCalls,
     toolFailures = toolFailures,
-    status = status
+    status = status,
+    chatId = chatId,
+    providerId = providerId,
+    contextLayers = decodeContextLayers(contextLayers)
 )
 
 /** n, P50 и P95 одной метрики (метод ближайшего ранга, без интерполяции). */
@@ -84,6 +105,26 @@ data class ModelUsage(
     val errors: Int
 )
 
+/** Детализация расхода и времени по одному конкретному чату. */
+data class ChatUsage(
+    val chatId: Long?,
+    val title: String,
+    val requests: Int = 0,
+    val inputTokens: Int = 0,
+    val cachedTokens: Int = 0,
+    val cacheWriteTokens: Int = 0,
+    val outputTokens: Int = 0,
+    val costUsd: Double = 0.0,
+    val savedUsd: Double = 0.0,
+    val avgTtftMs: Double = 0.0,
+    val avgGenerationMs: Double = 0.0,
+    /** Средние токены по слоям контекста за запросы этого чата. */
+    val contextLayers: Map<String, Int> = emptyMap()
+) {
+    val cacheHitPercent: Double
+        get() = if (inputTokens <= 0) 0.0 else cachedTokens.toDouble() / inputTokens * 100.0
+}
+
 data class TelemetrySummary(
     val requests: Int = 0,
     val totalTokens: Int = 0,
@@ -103,7 +144,16 @@ data class TelemetrySummary(
     val outputTokens: Int = 0,
     val errorCount: Int = 0,
     val points: List<TelemetryPoint> = emptyList(),
-    val models: List<ModelUsage> = emptyList()
+    val models: List<ModelUsage> = emptyList(),
+    /** Суммарная стоимость запросов периода по тарифам моделей. */
+    val costUsd: Double = 0.0,
+    /** Экономия за счёт Prefix Cache (cache read вместо обычного ввода). */
+    val savedUsd: Double = 0.0,
+    val cacheWriteTokens: Int = 0,
+    /** Среднее время ответа: TTFT + генерация. */
+    val avgResponseMs: Double = 0.0,
+    /** Разбивка по каждому чату, активный чат идёт первым. */
+    val chats: List<ChatUsage> = emptyList()
 ) {
     val apiShare: Float
         get() {
@@ -140,7 +190,10 @@ object UsageTelemetry {
     fun summarize(
         samples: List<TelemetrySample>,
         period: UsagePeriod,
-        now: Long
+        now: Long,
+        chatTitles: Map<Long, String> = emptyMap(),
+        pricingSettings: PricingSettings = PricingSettings(),
+        activeChatId: Long? = null
     ): TelemetrySummary {
         val since = period.durationMs?.let { now - it }
         val filtered = samples
@@ -181,6 +234,45 @@ object UsageTelemetry {
             }
             .sortedByDescending { it.requests }
 
+        val costLines = filtered.map {
+            it to PricingCatalog.costOf(it, PricingCatalog.pricingFor(it, pricingSettings))
+        }
+        val totalCost = costLines.fold(CostLine()) { acc, (_, line) -> acc + line }
+        val responseTimes = filtered.map { (it.ttftMs + it.generationMs).coerceAtLeast(0) }
+            .filter { it > 0 }
+
+        val chats = filtered.groupBy { it.chatId }
+            .map { (chatId, rows) ->
+                val lines = rows.map {
+                    PricingCatalog.costOf(it, PricingCatalog.pricingFor(it, pricingSettings))
+                }
+                val summed = lines.fold(CostLine()) { acc, line -> acc + line }
+                val layerTotals = mutableMapOf<String, Int>()
+                rows.forEach { row ->
+                    row.contextLayers.forEach { (id, value) ->
+                        layerTotals[id] = (layerTotals[id] ?: 0) + value
+                    }
+                }
+                val ttfts = rows.map { it.ttftMs.toDouble() }.filter { it > 0 }
+                val generations = rows.map { it.generationMs.toDouble() }.filter { it > 0 }
+                ChatUsage(
+                    chatId = chatId,
+                    title = chatId?.let { chatTitles[it] }?.takeIf { it.isNotBlank() }
+                        ?: chatId?.let { "Чат #$it" } ?: "Без чата",
+                    requests = rows.size,
+                    inputTokens = rows.sumOf { it.inputTokens.coerceAtLeast(0) },
+                    cachedTokens = rows.sumOf { it.cachedTokens.coerceAtLeast(0) },
+                    cacheWriteTokens = rows.sumOf { it.cacheWriteTokens.coerceAtLeast(0) },
+                    outputTokens = rows.sumOf { it.outputTokens.coerceAtLeast(0) },
+                    costUsd = summed.totalUsd,
+                    savedUsd = summed.savedUsd,
+                    avgTtftMs = if (ttfts.isEmpty()) 0.0 else ttfts.average(),
+                    avgGenerationMs = if (generations.isEmpty()) 0.0 else generations.average(),
+                    contextLayers = layerTotals.mapValues { (_, value) -> value / rows.size }
+                )
+            }
+            .sortedWith(compareBy({ it.chatId != activeChatId }, { -it.costUsd }))
+
         return TelemetrySummary(
             requests = filtered.size,
             totalTokens = input + output,
@@ -200,7 +292,38 @@ object UsageTelemetry {
             outputTokens = output,
             errorCount = filtered.count { it.isError },
             points = points,
-            models = models
+            models = models,
+            costUsd = totalCost.totalUsd,
+            savedUsd = totalCost.savedUsd,
+            cacheWriteTokens = filtered.sumOf { it.cacheWriteTokens.coerceAtLeast(0) },
+            avgResponseMs = if (responseTimes.isEmpty()) 0.0 else responseTimes.average(),
+            chats = chats
         )
     }
+
+    /** Стоимость и экономия всех запросов конкретного чата (без фильтра периода). */
+    fun costForChat(
+        samples: List<TelemetrySample>,
+        chatId: Long?,
+        pricingSettings: PricingSettings
+    ): CostLine = samples
+        .filter { it.chatId == chatId }
+        .map { PricingCatalog.costOf(it, PricingCatalog.pricingFor(it, pricingSettings)) }
+        .fold(CostLine()) { acc, line -> acc + line }
+
+    /** Живая оценка ещё не завершённого запроса: ввод по контексту, вывод по символам. */
+    fun estimateLiveCost(
+        providerId: String,
+        model: String,
+        inputTokens: Int,
+        cachedTokens: Int,
+        outputTokens: Int,
+        pricingSettings: PricingSettings
+    ): CostLine = PricingCatalog.costOf(
+        inputTokens = inputTokens,
+        cachedTokens = cachedTokens,
+        cacheWriteTokens = 0,
+        outputTokens = outputTokens,
+        pricing = PricingCatalog.pricingFor(providerId, model, pricingSettings)
+    )
 }

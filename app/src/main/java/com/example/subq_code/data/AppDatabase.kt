@@ -16,7 +16,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         RequestTelemetryEntity::class,
         McpServerEntity::class
     ],
-    version = 3,
+    version = 4,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -79,6 +79,21 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * v4.0: детализация стоимости и слоёв контекста в телеметрии. Только
+         * ADD COLUMN с дефолтами — история запросов, чаты и сообщения сохраняются.
+         */
+        internal val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "ALTER TABLE `request_telemetry` ADD COLUMN `cacheWriteTokens` INTEGER NOT NULL DEFAULT 0"
+                )
+                db.execSQL(
+                    "ALTER TABLE `request_telemetry` ADD COLUMN `contextLayers` TEXT NOT NULL DEFAULT ''"
+                )
+            }
+        }
+
         fun get(context: Context): AppDatabase = instance ?: synchronized(this) {
             instance ?: build(context.applicationContext).also { instance = it }
         }
@@ -86,7 +101,7 @@ abstract class AppDatabase : RoomDatabase() {
         /** Если файловая база не открылась (повреждение/права), работаем на in-memory базе. */
         private fun build(context: Context): AppDatabase = runCatching {
             Room.databaseBuilder(context, AppDatabase::class.java, "subq_code.db")
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                 .build()
         }.getOrElse { error ->
             Log.e("FalkeDatabase", "Не удалось открыть базу, использую in-memory", error)

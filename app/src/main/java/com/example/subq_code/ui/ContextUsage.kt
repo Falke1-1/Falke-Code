@@ -34,6 +34,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.PopupPositionProvider
+import com.example.subq_code.data.PricingCatalog
 import com.example.subq_code.ui.theme.SubQAccent
 import com.example.subq_code.ui.theme.SubQAccentDim
 import com.example.subq_code.ui.theme.SubQBorder
@@ -92,7 +93,10 @@ fun ContextUsagePopover(
     isCompressing: Boolean,
     onCompress: () -> Unit,
     onDismiss: () -> Unit,
-    layers: List<ContextLayer> = emptyList()
+    layers: List<ContextLayer> = emptyList(),
+    costUsd: Double = 0.0,
+    savedUsd: Double = 0.0,
+    usdRubRate: Double = 90.0
 ) {
     val hasWindow = windowTokens > 0
     val remaining = if (hasWindow) (windowTokens - usedTokens).coerceAtLeast(0) else 0
@@ -177,6 +181,15 @@ fun ContextUsagePopover(
             if (hasWindow) {
                 Spacer(Modifier.height(8.dp))
                 ContextStatRow("Осталось", "${formatTokenCount(remaining)} токенов")
+            }
+            Spacer(Modifier.height(8.dp))
+            ContextStatRow(
+                "Потрачено",
+                "${PricingCatalog.formatUsd(costUsd)} · ${PricingCatalog.formatRub(costUsd, usdRubRate)}"
+            )
+            if (savedUsd > 0.0) {
+                Spacer(Modifier.height(8.dp))
+                ContextStatRow("Экономия кэша", PricingCatalog.formatUsd(savedUsd))
             }
             if (layers.isNotEmpty()) {
                 Spacer(Modifier.height(12.dp))

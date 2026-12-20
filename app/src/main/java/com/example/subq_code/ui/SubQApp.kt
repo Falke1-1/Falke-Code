@@ -248,6 +248,10 @@ fun SubQApp(viewModel: ChatViewModel = viewModel()) {
                     contextPercent = state.contextPercent,
                     contextLimit = state.contextLimit,
                     contextLayers = state.contextLayers,
+                    costUsd = state.chatCostUsd,
+                    liveCostUsd = state.liveCostUsd,
+                    savedUsd = state.chatSavedUsd,
+                    usdRubRate = state.pricing.usdRubRate,
                     bugMood = state.bugMood(),
                     isCompressing = state.isCompressing,
                     onCompress = { viewModel.compressContext() },
@@ -336,7 +340,8 @@ fun SubQApp(viewModel: ChatViewModel = viewModel()) {
             onUserUtterance = { viewModel.sendVoice(it) },
             onStopAgent = { viewModel.stop() },
             onApproval = { viewModel.respondApproval(it) },
-            onSynthesize = { text, voice -> viewModel.synthesizeSpeech(text, voice) }
+            onSynthesize = { text, voice -> viewModel.synthesizeSpeech(text, voice) },
+            onTranscribe = { wav -> viewModel.transcribeVoice(wav) }
         )
     }
     if (showUsage) {
@@ -356,6 +361,10 @@ fun SubQApp(viewModel: ChatViewModel = viewModel()) {
             ) {
                 UsagePanel(
                     samples = state.telemetrySamples,
+                    chatTitles = state.chats.associate { it.id to it.title },
+                    activeChatId = state.activeChatId,
+                    pricing = state.pricing,
+                    onSavePricing = { viewModel.savePricing(it) },
                     onDismiss = { showUsage = false }
                 )
             }

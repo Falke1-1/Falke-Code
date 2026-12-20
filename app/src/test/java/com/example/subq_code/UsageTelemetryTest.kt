@@ -140,6 +140,35 @@ class UsageTelemetryTest {
     }
 
     @Test
+    fun perChatCostAndLayersAreAggregated() {
+        val samples = listOf(
+            sample(1, model = "deepseek-v4.1-flash", input = 1000, cached = 400, output = 100)
+                .copy(chatId = 7, providerId = "polza", contextLayers = mapOf("MESSAGES" to 600, "SYSTEM_PROMPT" to 200)),
+            sample(2, model = "deepseek-v4.1-flash", input = 500, cached = 100, output = 50)
+                .copy(chatId = 7, providerId = "polza", contextLayers = mapOf("MESSAGES" to 400)),
+            sample(3, model = "subq-savant-1.4", input = 1000, cached = 0, output = 100)
+                .copy(chatId = 8, providerId = "subq")
+        )
+        val summary = UsageTelemetry.summarize(
+            samples = samples,
+            period = UsagePeriod.ALL,
+            now = 10,
+            chatTitles = mapOf(7L to "Парсер", 8L to "Бесплатный"),
+            activeChatId = 8L
+        )
+        assertEquals(2, summary.chats.size)
+        assertEquals(8L, summary.chats.first().chatId) // активный чат первым
+        val paid = summary.chats.first { it.chatId == 7L }
+        assertEquals("Парсер", paid.title)
+        assertEquals(2, paid.requests)
+        assertTrue(paid.costUsd > 0.0)
+        assertTrue(paid.savedUsd > 0.0)
+        assertEquals(500, paid.contextLayers["MESSAGES"]) // среднее (600+400)/2
+        assertEquals(0.0, summary.chats.first { it.chatId == 8L }.costUsd, 0.000001)
+        assertTrue(summary.costUsd > 0.0)
+    }
+
+    @Test
     fun toolCountersSumAcrossRequests() {
         val summary = UsageTelemetry.summarize(
             listOf(sample(1, toolCalls = 3, toolFailures = 1), sample(2, toolCalls = 2)),

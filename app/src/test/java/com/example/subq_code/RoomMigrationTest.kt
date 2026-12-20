@@ -48,6 +48,18 @@ class RoomMigrationTest {
     }
 
     @Test
+    fun migration3To4AddsCostColumnsWithoutDroppingData() {
+        val recorder = SqlRecorder()
+        AppDatabase.MIGRATION_3_4.migrate(recorder.database())
+
+        val sql = recorder.statements.joinToString("\n")
+        assertTrue(sql.contains("cacheWriteTokens"))
+        assertTrue(sql.contains("contextLayers"))
+        assertTrue(recorder.statements.all { it.uppercase().startsWith("ALTER TABLE") })
+        assertFalse(sql.uppercase().contains("DROP TABLE"))
+    }
+
+    @Test
     fun telemetryTableHasAllReportedColumns() {
         val recorder = SqlRecorder()
         AppDatabase.MIGRATION_2_3.migrate(recorder.database())
