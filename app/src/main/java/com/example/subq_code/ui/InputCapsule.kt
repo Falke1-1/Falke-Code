@@ -503,8 +503,18 @@ fun InputCapsule(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Box {
+                    // Плотная тёмно-синяя стеклянная пилюля под строкой контекста:
+                    // цифры и стоимость читаются поверх любых карточек при скролле.
                     Row(
-                        Modifier.padding(horizontal = 2.dp, vertical = 4.dp),
+                        Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(Color(0xE60A111E))
+                            .border(
+                                0.5.dp,
+                                FalkeIceBorder.copy(alpha = 0.35f),
+                                RoundedCornerShape(50)
+                            )
+                            .padding(horizontal = 10.dp, vertical = 3.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Box(
@@ -535,7 +545,7 @@ fun InputCapsule(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(8.dp))
                                 .clickable { onOpenUsage() }
-                                .padding(vertical = 6.dp, horizontal = 2.dp)
+                                .padding(vertical = 4.dp, horizontal = 2.dp)
                         )
                     }
                     if (contextPopupMounted) {

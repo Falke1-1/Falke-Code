@@ -38,6 +38,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -110,28 +111,14 @@ fun UsagePanel(
         )
     }
 
+    // Без собственной рамки и фона: углы и заголовок даёт GlassMenu,
+    // как в стеклянном меню «Проект».
     Column(
         Modifier
             .fillMaxWidth()
-            .background(SubQGlassDense)
-            .background(
-                Brush.verticalGradient(
-                    listOf(
-                        Color.White.copy(alpha = 0.06f),
-                        Color.Transparent,
-                        Color.Black.copy(alpha = 0.16f)
-                    )
-                )
-            )
-            .border(
-                1.dp,
-                Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.20f), SubQBorder)),
-                RoundedCornerShape(18.dp)
-            )
-            .clip(RoundedCornerShape(18.dp))
             .heightIn(max = 560.dp)
             .verticalScroll(rememberScrollState())
-            .padding(16.dp)
+            .padding(vertical = 2.dp)
     ) {
         // Заголовок и кнопка закрытия уже есть в стеклянной шапке GlassMenu.
         Text(
@@ -552,68 +539,68 @@ private fun MetricGraph(
             )
         }
         Spacer(Modifier.height(6.dp))
-        val values = points.map(value)
-        val max = (values.maxOrNull() ?: 0.0).coerceAtLeast(stats.p95).coerceAtLeast(1.0)
+        // Тяжёлая геометрия (путь, точки, градиент) пересчитывается только при
+        // смене данных или размера: drawWithCache кэширует её между кадрами.
+        val values = remember(points, stats) { points.map(value) }
+        val max = remember(values, stats) {
+            (values.maxOrNull() ?: 0.0).coerceAtLeast(stats.p95).coerceAtLeast(1.0)
+        }
+        val errorFlags = remember(points) { points.map { it.error } }
         Canvas(
             Modifier
                 .fillMaxWidth()
                 .height(64.dp)
-        ) {
-            val w = size.width
-            val h = size.height
-            // Сетка P50/P95.
-            listOf(stats.p50, stats.p95).forEach { line ->
-                if (line > 0) {
-                    val y = h - (line / max).toFloat().coerceIn(0f, 1f) * h
-                    drawLine(
-                        color = SubQAccentDim.copy(alpha = 0.45f),
-                        start = Offset(0f, y),
-                        end = Offset(w, y),
-                        strokeWidth = 1f
-                    )
-                }
-            }
-            if (values.size >= 2) {
-                val step = w / (values.size - 1)
-                val path = Path()
-                values.forEachIndexed { index, raw ->
-                    val x = index * step
-                    val y = h - (raw / max).toFloat().coerceIn(0f, 1f) * h
-                    if (index == 0) path.moveTo(x, y) else path.lineTo(x, y)
-                }
-                drawPath(
-                    path = path,
-                    brush = Brush.horizontalGradient(listOf(SubQAccentDim, SubQAccent, SubQNeon)),
-                    style = Stroke(width = 2.5f)
-                )
-                points.forEachIndexed { index, point ->
-                    val x = index * step
-                    val y = h - (value(point) / max).toFloat().coerceIn(0f, 1f) * h
-                    if (point.error) {
-                        drawLine(
-                            color = SubQError,
-                            start = Offset(x - 4f, h - 4f),
-                            end = Offset(x + 4f, h - 12f),
-                            strokeWidth = 3f
-                        )
-                        drawLine(
-                            color = SubQError,
-                            start = Offset(x + 4f, h - 4f),
-                            end = Offset(x - 4f, h - 12f),
-                            strokeWidth = 3f
-                        )
-                    } else {
-                        drawCircle(SubQAccent, radius = 2.6f, center = Offset(x, y))
+                .drawWithCache {
+                    val w = size.width
+                    val h = size.height
+                    val gridYs = listOf(stats.p50, stats.p95)
+                        .filter { it > 0 }
+                        .map { h - (it / max).toFloat().coerceIn(0f, 1f) * h }
+                    val step = if (values.size >= 2) w / (values.size - 1) else 0f
+                    val path = Path()
+                    val dotCenters = ArrayList<Offset>(values.size)
+                    values.forEachIndexed { index, raw ->
+                        val x = index * step
+                        val y = h - (raw / max).toFloat().coerceIn(0f, 1f) * h
+                        if (index == 0) path.moveTo(x, y) else path.lineTo(x, y)
+                        dotCenters += Offset(x, y)
+                    }
+                    val lineBrush = Brush.horizontalGradient(listOf(SubQAccentDim, SubQAccent, SubQNeon))
+                    onDrawBehind {
+                        gridYs.forEach { y ->
+                            drawLine(
+                                color = SubQAccentDim.copy(alpha = 0.45f),
+                                start = Offset(0f, y),
+                                end = Offset(w, y),
+                                strokeWidth = 1f
+                            )
+                        }
+                        if (values.size >= 2) {
+                            drawPath(path = path, brush = lineBrush, style = Stroke(width = 2.5f))
+                            dotCenters.forEachIndexed { index, center ->
+                                if (errorFlags.getOrElse(index) { false }) {
+                                    drawLine(
+                                        color = SubQError,
+                                        start = Offset(center.x - 4f, h - 4f),
+                                        end = Offset(center.x + 4f, h - 12f),
+                                        strokeWidth = 3f
+                                    )
+                                    drawLine(
+                                        color = SubQError,
+                                        start = Offset(center.x + 4f, h - 4f),
+                                        end = Offset(center.x - 4f, h - 12f),
+                                        strokeWidth = 3f
+                                    )
+                                } else {
+                                    drawCircle(SubQAccent, radius = 2.6f, center = center)
+                                }
+                            }
+                        } else if (values.size == 1) {
+                            drawCircle(SubQAccent, radius = 4f, center = Offset(w / 2f, h / 2f))
+                        }
                     }
                 }
-            } else if (values.size == 1) {
-                drawCircle(
-                    SubQAccent,
-                    radius = 4f,
-                    center = Offset(w / 2f, h - (values[0] / max).toFloat().coerceIn(0f, 1f) * h)
-                )
-            }
-        }
+        ) {}
     }
 }
 

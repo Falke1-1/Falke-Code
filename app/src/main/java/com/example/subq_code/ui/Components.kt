@@ -96,18 +96,18 @@ fun GlassPanel(
     content: @Composable BoxScope.() -> Unit
 ) {
     Box(modifier.fillMaxWidth()) {
-        // Свечение позади стекла (настоящий RenderEffect blur на Android 12+).
+        // Свечение позади стекла без RenderEffect blur: мягкий градиент рисуется
+        // на GPU одним проходом, а blur на каждой карточке ронял меню до 20–30 FPS.
         Box(
             Modifier
                 .matchParentSize()
                 .padding(6.dp)
-                .blur(24.dp)
                 .background(
                     Brush.linearGradient(
                         listOf(
-                            SubQAccent.copy(alpha = 0.10f),
+                            SubQAccent.copy(alpha = 0.09f),
                             Color.Transparent,
-                            SubQNeon.copy(alpha = 0.09f)
+                            SubQNeon.copy(alpha = 0.08f)
                         )
                     ),
                     shape

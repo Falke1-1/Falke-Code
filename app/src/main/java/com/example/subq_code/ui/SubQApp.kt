@@ -431,7 +431,6 @@ fun SubQApp(viewModel: ChatViewModel = viewModel()) {
     GlassMenu(
         visible = showUsage,
         onDismiss = { showUsage = false },
-        hazeState = hazeState,
         title = "Расход и время",
         icon = { FalkeLogo(size = 20.dp) }
     ) {
@@ -447,7 +446,6 @@ fun SubQApp(viewModel: ChatViewModel = viewModel()) {
     GlassMenu(
         visible = showFiles,
         onDismiss = { showFiles = false },
-        hazeState = hazeState,
         title = state.previewPath ?: "Проект",
         icon = { FalkeLogo(size = 20.dp) }
     ) {
