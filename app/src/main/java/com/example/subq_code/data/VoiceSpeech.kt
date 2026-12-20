@@ -73,10 +73,11 @@ class VoiceSpeechStreamer {
             val clean = cleanForSpeech(sentence)
             if (clean.isNotBlank()) emit(clean)
         }
-        // Очень длинная фраза без точки: отдаём кусок по запятой/пробелу, чтобы TTS не ждал.
-        if (pending.length > 240) {
-            val cut = pending.lastIndexOfAny(charArrayOf(',', ';', ':', ' '), 220)
-                .let { if (it > 80) it else 220 }
+        // Длинная фраза без точки: отдаём ~120 символов по запятой/пробелу,
+        // чтобы озвучка стартовала мгновенно, а не ждала конца абзаца.
+        if (pending.length >= 120) {
+            val cut = pending.lastIndexOfAny(charArrayOf(',', ';', ':', ' '), 110)
+                .let { if (it > 40) it else 110 }
             val chunk = pending.substring(0, cut + 1)
             pending.delete(0, cut + 1)
             val clean = cleanForSpeech(chunk)
@@ -100,7 +101,8 @@ class VoiceSpeechStreamer {
             if (endOfText && !final) return -1
             when {
                 ch in ".!?…" && (next == null || next.isWhitespace()) -> return index
-                ch == '\n' && next == '\n' -> return index
+                // Перенос строки тоже граница: списки и абзацы озвучиваются сразу.
+                ch == '\n' -> return index
             }
         }
         return -1

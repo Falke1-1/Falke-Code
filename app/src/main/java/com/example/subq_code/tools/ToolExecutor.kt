@@ -118,7 +118,9 @@ class ToolExecutor(
     private val externalRoots: List<File> = emptyList(),
     private val git: GitManager? = null,
     private val storageMounts: List<StorageMount> = emptyList(),
-    private val appContext: Context? = null
+    private val appContext: Context? = null,
+    /** Голосовой чат: один быстрый поисковый проход и короткие ответы страниц. */
+    private val voiceMode: Boolean = false
 ) {
 
     private val root: File = projectRoot.canonicalFile.also { it.mkdirs() }
@@ -772,7 +774,8 @@ class ToolExecutor(
         if (query.isBlank()) return "Пустой поисковый запрос"
         val url = "https://html.duckduckgo.com/html/?q=" + URLEncoder.encode(query, "UTF-8")
         val html = httpGet(url) ?: return "Поиск недоступен: проверьте подключение к интернету"
-        val hits = parseDuckDuckGo(html).take(5)
+        // Один проход DuckDuckGo без обхода сайтов; в голосовом режиме top-3, чтобы ответ был быстрым.
+        val hits = parseDuckDuckGo(html).take(if (voiceMode) 3 else 5)
         if (hits.isEmpty()) return "По запросу «$query» ничего не найдено"
         return buildString {
             append("Результаты поиска «$query»:\n")
@@ -822,7 +825,7 @@ class ToolExecutor(
         if (target.length <= 8) return "Укажите URL страницы"
         val html = httpGet(target)
             ?: return "Не удалось загрузить $target (нет сети или страница недоступна)"
-        val text = htmlToText(html).take(6000)
+        val text = htmlToText(html).take(if (voiceMode) 2500 else 6000)
         return if (text.isBlank()) {
             "На странице нет читаемого текста: $target"
         } else {

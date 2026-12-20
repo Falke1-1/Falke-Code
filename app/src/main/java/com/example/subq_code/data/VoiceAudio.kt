@@ -215,13 +215,38 @@ class VoiceUtteranceRecorder(private val context: Context) {
     private var job: Job? = null
     private var record: AudioRecord? = null
 
+    /** Остановка намеренная: не показываем ошибку и не отдаём обрезанное аудио. */
+    @Volatile
+    private var cancelled = false
+
+    /**
+     * Пишет одну реплику. Пороги здесь чувствительные (режим Listening, без TTS):
+     * старт речи по тихому сигналу, конец фразы после [END_SILENCE_MS] тишины,
+     * жёсткий потолок [MAX_RECORD_MS] и отсечка [NO_SPEECH_LIMIT_MS] без речи.
+     * Колбэк onAudio/onError вызывается ровно один раз, поэтому цикл не зависает.
+     */
     fun start(
         onLevel: (Float) -> Unit,
         onAudio: (ByteArray) -> Unit,
         onError: (String) -> Unit
     ) {
         if (job?.isActive == true) return
+        cancelled = false
         job = scope.launch {
+            val pcm = ByteArrayOutputStream()
+            val buffer = ShortArray(320)
+            val bytes = ByteArray(640)
+            var emitted = false
+            fun finishAudio() {
+                if (emitted) return
+                emitted = true
+                onAudio(wav(pcm.toByteArray()))
+            }
+            fun finishError(message: String) {
+                if (emitted) return
+                emitted = true
+                onError(message)
+            }
             val minBuffer = AudioRecord
                 .getMinBufferSize(SAMPLE_RATE, CHANNEL, ENCODING)
                 .coerceAtLeast(BUFFER_BYTES)
@@ -236,13 +261,10 @@ class VoiceUtteranceRecorder(private val context: Context) {
             }.getOrNull()
             if (rec == null || rec.state != AudioRecord.STATE_INITIALIZED) {
                 rec?.release()
-                onError("Микрофон занят или недоступен")
+                finishError("Микрофон занят или недоступен")
                 return@launch
             }
             record = rec
-            val pcm = ByteArrayOutputStream()
-            val buffer = ShortArray(320)
-            val bytes = ByteArray(640)
             var noiseFloor = -55.0
             var speechMs = 0
             var silenceMs = 0
@@ -250,7 +272,7 @@ class VoiceUtteranceRecorder(private val context: Context) {
             var totalMs = 0
             runCatching { rec.startRecording() }
             try {
-                while (isActive && totalMs < MAX_RECORD_MS) {
+                while (isActive) {
                     val read = rec.read(buffer, 0, buffer.size)
                     if (read <= 0) continue
                     totalMs += 20
@@ -258,43 +280,55 @@ class VoiceUtteranceRecorder(private val context: Context) {
                     onLevel(levelOf(db))
                     if (!heardSpeech) {
                         if (db < noiseFloor + 5.0) noiseFloor = noiseFloor * 0.97 + db * 0.03
-                        if (db > max(noiseFloor + 8.0, -45.0)) speechMs += 20 else speechMs = 0
+                        // Чувствительный старт: тихая речь у микрофона тоже заводит запись.
+                        if (db > max(noiseFloor + 6.0, -50.0)) speechMs += 20 else speechMs = 0
                         if (speechMs >= 120) heardSpeech = true
                         // До начала речи храним только 300 мс, чтобы не тащить тишину.
-                        if (!heardSpeech) {
-                            bufferToBytes(buffer, read, bytes)
-                            pcm.write(bytes, 0, read * 2)
-                            if (pcm.size() > PRE_ROLL_BYTES) {
-                                val all = pcm.toByteArray()
-                                pcm.reset()
-                                pcm.write(all, all.size - PRE_ROLL_BYTES, PRE_ROLL_BYTES)
+                        bufferToBytes(buffer, read, bytes)
+                        pcm.write(bytes, 0, read * 2)
+                        if (pcm.size() > PRE_ROLL_BYTES) {
+                            val all = pcm.toByteArray()
+                            pcm.reset()
+                            pcm.write(all, all.size - PRE_ROLL_BYTES, PRE_ROLL_BYTES)
+                        }
+                        if (!heardSpeech && totalMs >= NO_SPEECH_LIMIT_MS) {
+                            finishError("Не услышал речь · попробуйте ещё раз")
+                            break
+                        }
+                    } else {
+                        bufferToBytes(buffer, read, bytes)
+                        pcm.write(bytes, 0, read * 2)
+                        // Без TTS эхо нет: порог тишины ниже, чем у anti-echo gate.
+                        silenceMs = if (db < max(noiseFloor + 5.0, -46.0)) silenceMs + 20 else 0
+                        if (silenceMs >= END_SILENCE_MS) {
+                            if (pcm.size() > MIN_SPEECH_BYTES) {
+                                finishAudio()
+                            } else {
+                                finishError("Слишком короткая фраза · попробуйте ещё раз")
                             }
+                            break
                         }
                     }
-                    if (heardSpeech) {
-                        // Первый кадр речи уже записан в pre-roll ветке выше.
-                        if (speechMs > 120) {
-                            bufferToBytes(buffer, read, bytes)
-                            pcm.write(bytes, 0, read * 2)
+                    if (totalMs >= MAX_RECORD_MS) {
+                        if (heardSpeech && pcm.size() > MIN_SPEECH_BYTES) {
+                            finishAudio()
+                        } else {
+                            finishError("Не услышал речь · попробуйте ещё раз")
                         }
-                        silenceMs = if (db < max(noiseFloor + 6.0, -48.0)) silenceMs + 20 else 0
-                        if (silenceMs >= END_SILENCE_MS && pcm.size() > MIN_SPEECH_BYTES) break
+                        break
                     }
-                }
-                if (!heardSpeech) {
-                    onError("Не услышал речь · попробуйте ещё раз")
-                } else {
-                    onAudio(wav(pcm.toByteArray()))
                 }
             } finally {
                 runCatching { rec.stop() }
                 rec.release()
                 record = null
+                if (!emitted && !cancelled) finishError("Запись прервана · попробуйте ещё раз")
             }
         }
     }
 
     fun stop() {
+        cancelled = true
         job?.cancel()
         job = null
         runCatching { record?.stop() }
@@ -351,7 +385,11 @@ class VoiceUtteranceRecorder(private val context: Context) {
         const val BUFFER_BYTES = 4096
         const val PRE_ROLL_BYTES = 9600 // 300 мс PCM16 mono
         const val MIN_SPEECH_BYTES = 6400
-        const val END_SILENCE_MS = 800
+        /** Жёсткий лимит тишины после фразы: запись не висит дольше ~1.2 с. */
+        const val END_SILENCE_MS = 1200
+        /** Потолок одной реплики: даже непрерывная речь обрывается через 15 с. */
         const val MAX_RECORD_MS = 15_000
+        /** Если речи так и не было, сдаёмся через 8 с и возвращаем управление циклу. */
+        const val NO_SPEECH_LIMIT_MS = 8_000
     }
 }
