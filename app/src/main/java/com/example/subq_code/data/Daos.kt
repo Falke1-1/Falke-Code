@@ -54,6 +54,10 @@ interface ModelCacheDao {
     @Query("SELECT * FROM cached_models WHERE providerId = :providerId ORDER BY modelId ASC")
     suspend fun getModels(providerId: String): List<CachedModelEntity>
 
+    /** Все кэшированные модели: из них собирается карта цен providerId|modelId. */
+    @Query("SELECT * FROM cached_models")
+    suspend fun getAll(): List<CachedModelEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(models: List<CachedModelEntity>)
 

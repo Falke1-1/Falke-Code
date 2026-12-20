@@ -36,16 +36,20 @@ data class CostLine(
     val cacheReadUsd: Double = 0.0,
     val cacheWriteUsd: Double = 0.0,
     val outputUsd: Double = 0.0,
+    /** Точная стоимость от провайдера (usage.cost): приоритетнее расчёта по ставкам. */
+    val apiUsd: Double = 0.0,
     /** Сколько сэкономил Prefix Cache против обычной ставки ввода. */
     val savedUsd: Double = 0.0
 ) {
-    val totalUsd: Double get() = inputUsd + cacheReadUsd + cacheWriteUsd + outputUsd
+    val totalUsd: Double get() = apiUsd + inputUsd + cacheReadUsd + cacheWriteUsd + outputUsd
+    val fromApi: Boolean get() = apiUsd > 0.0
 
     operator fun plus(other: CostLine): CostLine = CostLine(
         inputUsd = inputUsd + other.inputUsd,
         cacheReadUsd = cacheReadUsd + other.cacheReadUsd,
         cacheWriteUsd = cacheWriteUsd + other.cacheWriteUsd,
         outputUsd = outputUsd + other.outputUsd,
+        apiUsd = apiUsd + other.apiUsd,
         savedUsd = savedUsd + other.savedUsd
     )
 }
@@ -60,11 +64,19 @@ object PricingCatalog {
     fun pricingFor(
         providerId: String,
         model: String,
-        settings: PricingSettings = PricingSettings()
+        settings: PricingSettings = PricingSettings(),
+        /** Цены из /v1/models, кэшированные по "$providerId|$model": приоритет 2. */
+        apiPricing: Map<String, ModelPricing> = emptyMap()
     ): ModelPricing {
+        apiPricing["${providerId.trim()}|${model.trim()}"]
+            ?.takeIf { it.inputPerMillion > 0 || it.outputPerMillion > 0 }
+            ?.let { return it }
         if (settings.useCustom) return settings.toPricing()
         val id = model.lowercase().trim()
-        if (id.startsWith("subq-savant") || id == "subq-chat") return ModelPricing(free = true)
+        // Приоритет 3: локальные тарифы SubQ (обновляются вручную).
+        if (id.startsWith("subq-snap")) return ModelPricing(0.02, 0.0, 0.002, 0.02)
+        if (id.startsWith("subq-savant-1.4")) return ModelPricing(0.05, 0.25, 0.005, 0.05)
+        if (id == "subq-chat") return ModelPricing(free = true)
         return when {
             "deepseek-v4.1-flash" in id -> ModelPricing(0.20, 0.80, 0.02, 0.25)
             "deepseek-reasoner" in id || "deepseek-r" in id -> ModelPricing(0.55, 2.19, 0.055, 0.69)
@@ -87,8 +99,11 @@ object PricingCatalog {
         }
     }
 
-    fun pricingFor(sample: TelemetrySample, settings: PricingSettings): ModelPricing =
-        pricingFor(sample.providerId, sample.model, settings)
+    fun pricingFor(
+        sample: TelemetrySample,
+        settings: PricingSettings,
+        apiPricing: Map<String, ModelPricing> = emptyMap()
+    ): ModelPricing = pricingFor(sample.providerId, sample.model, settings, apiPricing)
 
     /** Стоимость запроса по фактическим токенам: каждая статья считается отдельно. */
     fun costOf(
@@ -109,16 +124,33 @@ object PricingCatalog {
         val outputUsd = output / 1_000_000.0 * pricing.outputPerMillion
         val saved = (cached / 1_000_000.0 * (pricing.inputPerMillion - pricing.cacheReadPerMillion))
             .coerceAtLeast(0.0)
-        return CostLine(inputUsd, cacheReadUsd, cacheWriteUsd, outputUsd, saved)
+        return CostLine(
+            inputUsd = inputUsd,
+            cacheReadUsd = cacheReadUsd,
+            cacheWriteUsd = cacheWriteUsd,
+            outputUsd = outputUsd,
+            savedUsd = saved
+        )
     }
 
-    fun costOf(sample: TelemetrySample, pricing: ModelPricing): CostLine = costOf(
-        inputTokens = sample.inputTokens,
-        cachedTokens = sample.cachedTokens,
-        cacheWriteTokens = sample.cacheWriteTokens,
-        outputTokens = sample.outputTokens,
-        pricing = pricing
-    )
+    /**
+     * Стоимость запроса: приоритет 1 — точное usage.cost от провайдера,
+     * иначе расчёт по ставкам (из /v1/models, своего тарифа или каталога).
+     */
+    fun costOf(sample: TelemetrySample, pricing: ModelPricing): CostLine {
+        val byRates = costOf(
+            inputTokens = sample.inputTokens,
+            cachedTokens = sample.cachedTokens,
+            cacheWriteTokens = sample.cacheWriteTokens,
+            outputTokens = sample.outputTokens,
+            pricing = pricing
+        )
+        return if (sample.apiCostUsd > 0.0) {
+            CostLine(apiUsd = sample.apiCostUsd, savedUsd = byRates.savedUsd)
+        } else {
+            byRates
+        }
+    }
 
     /** Компактный формат денег: $0.0000 для сверхдешёвых запросов, $1.23 для крупных. */
     fun formatUsd(value: Double): String {

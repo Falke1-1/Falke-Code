@@ -60,6 +60,20 @@ class RoomMigrationTest {
     }
 
     @Test
+    fun migration4To5AddsApiCostAndModelPricingWithoutDroppingData() {
+        val recorder = SqlRecorder()
+        AppDatabase.MIGRATION_4_5.migrate(recorder.database())
+
+        val sql = recorder.statements.joinToString("\n")
+        assertTrue(sql.contains("apiCostUsd"))
+        listOf("promptPerM", "completionPerM", "cacheReadPerM", "cacheWritePerM").forEach { column ->
+            assertTrue("нет колонки $column", sql.contains(column))
+        }
+        assertTrue(recorder.statements.all { it.uppercase().startsWith("ALTER TABLE") })
+        assertFalse(sql.uppercase().contains("DROP TABLE"))
+    }
+
+    @Test
     fun telemetryTableHasAllReportedColumns() {
         val recorder = SqlRecorder()
         AppDatabase.MIGRATION_2_3.migrate(recorder.database())

@@ -22,6 +22,9 @@ class RequestTelemetryCollector(
         private set
     var completionTokens: Int = 0
         private set
+    /** Готовая стоимость запроса из usage.cost, если провайдер её прислал. */
+    var costUsd: Double = 0.0
+        private set
 
     private var streamedChars: Int = 0
     private var firstTokenAt: Long? = null
@@ -38,6 +41,8 @@ class RequestTelemetryCollector(
         chunk.cachedTokens?.let { cachedTokens = it }
         chunk.cacheWriteTokens?.let { cacheWriteTokens = it }
         chunk.completionTokens?.let { completionTokens = it }
+        // usage.cost приходит накопительно в финальном чанке: последнее значение точное.
+        chunk.costUsd?.let { costUsd = it }
         chunk.content?.let { streamedChars += it.length }
     }
 
@@ -71,7 +76,8 @@ class RequestTelemetryCollector(
             toolCalls = toolCalls.coerceAtLeast(0),
             toolFailures = toolFailures.coerceAtLeast(0),
             status = status,
-            contextLayers = contextLayers
+            contextLayers = contextLayers,
+            apiCostUsd = costUsd.coerceAtLeast(0.0)
         )
     }
 }

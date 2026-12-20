@@ -43,6 +43,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -1522,14 +1523,37 @@ private fun VoiceChatContent(
                 val subtitle = liveText.ifBlank { ui.reply }
                 if (subtitle.isNotBlank()) {
                     Spacer(Modifier.height(6.dp))
-                    Text(
-                        subtitle,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = SubQText,
-                        textAlign = TextAlign.Center,
-                        maxLines = 4,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    val subtitleScroll = rememberScrollState()
+                    var autoFollow by remember { mutableStateOf(true) }
+                    // Ручная прокрутка вверх ставит автоскролл на паузу,
+                    // возврат к низу снова включает его.
+                    LaunchedEffect(subtitleScroll) {
+                        var last = subtitleScroll.value
+                        snapshotFlow { subtitleScroll.value }.collect { value ->
+                            if (value < last - 8) autoFollow = false
+                            if (value >= subtitleScroll.maxValue - 8) autoFollow = true
+                            last = value
+                        }
+                    }
+                    LaunchedEffect(subtitle) {
+                        if (autoFollow && subtitleScroll.maxValue > subtitleScroll.value) {
+                            subtitleScroll.animateScrollTo(subtitleScroll.maxValue)
+                        }
+                    }
+                    Box(
+                        Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 72.dp, max = 210.dp)
+                            .verticalScroll(subtitleScroll)
+                    ) {
+                        Text(
+                            subtitle,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = SubQText,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
                 }
                 ui.error?.let { message ->
                     Spacer(Modifier.height(6.dp))

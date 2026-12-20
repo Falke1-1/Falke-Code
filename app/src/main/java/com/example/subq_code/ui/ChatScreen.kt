@@ -101,7 +101,11 @@ fun ChatScreen(
     onSkipAskUser: () -> Unit = {},
     onLoopGuard: (LoopGuardAction) -> Unit = {},
     onRegenerate: () -> Unit = {},
-    onPreview: (code: String, language: String) -> Unit = { _, _ -> }
+    onPreview: (code: String, language: String) -> Unit = { _, _ -> },
+    /** Высота верхней стеклянной шапки: контент начинается под ней. */
+    topInset: androidx.compose.ui.unit.Dp = 0.dp,
+    /** Высота плавающего ввода и приборки: лента прокручивается под стеклом. */
+    bottomInset: androidx.compose.ui.unit.Dp = 0.dp
 ) {
     val s = LocalAppStrings.current
     val listState = rememberLazyListState()
@@ -138,7 +142,7 @@ fun ChatScreen(
         label = "companionInset"
     )
 
-    Column(modifier.fillMaxSize()) {
+    Column(modifier.fillMaxSize().padding(top = topInset)) {
         state.error?.let { Banner(it, isError = true, onDismiss = onDismissError) }
         state.notice?.let { Banner(it, isError = false, onDismiss = onDismissNotice) }
         if (state.isStreaming && state.status != null) {
@@ -177,7 +181,12 @@ fun ChatScreen(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth(),
-                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp),
+                    contentPadding = PaddingValues(
+                        start = 16.dp,
+                        end = 16.dp,
+                        top = 8.dp,
+                        bottom = 16.dp + bottomInset
+                    ),
                     // Отступы задаём сами: части одного длинного сообщения идут встык.
                     verticalArrangement = Arrangement.spacedBy(0.dp)
                 ) {

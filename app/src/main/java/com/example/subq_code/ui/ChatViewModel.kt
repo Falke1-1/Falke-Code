@@ -35,6 +35,7 @@ import com.example.subq_code.data.McpServerEntity
 import com.example.subq_code.data.OcrReader
 import com.example.subq_code.data.ElevenLabsClient
 import com.example.subq_code.data.ModelCatalog
+import com.example.subq_code.data.ModelPricing
 import com.example.subq_code.data.ProjectRepository
 import com.example.subq_code.data.ProviderProfile
 import com.example.subq_code.data.ReasoningEffortPolicy
@@ -217,6 +218,8 @@ data class ChatUiState(
     val liveCostUsd: Double = 0.0,
     /** Реальные лимиты контекста, полученные от API для кэшированных моделей. */
     val cachedModelContexts: Map<String, Int> = emptyMap(),
+    /** Цены из /v1/models по ключу "providerId|modelId": приоритет 2 для биллинга. */
+    val apiPricing: Map<String, ModelPricing> = emptyMap(),
     val isRefreshingModels: Boolean = false,
     val permissionMode: String = "ask",
     val externalAccess: Boolean = false,
@@ -658,16 +661,21 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             val contexts = rows
                 .mapNotNull { row -> row.contextLength.takeIf { it > 0 }?.let { row.modelId to it } }
                 .toMap()
+            val pricing = db.modelCacheDao().getAll().associate { row ->
+                "${row.providerId}|${row.modelId}" to row.pricing()
+            }
             _state.update { state ->
                 val limit = contexts[state.modelId]?.takeIf { it > 0 }
                     ?: ModelCatalog.contextWindowFor(provider, state.modelId)
                 state.copy(
                     cachedModels = rows.map { it.modelId },
                     cachedModelContexts = contexts,
+                    apiPricing = pricing,
                     contextLimit = limit,
                     contextPercent = contextPercentFor(state.contextTokens, limit)
                 )
             }
+            recomputeChatCost()
         }
     }
 
@@ -732,13 +740,21 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                                 providerId = provider.id,
                                 label = model.id,
                                 cachedAt = now,
-                                contextLength = model.contextLength
+                                contextLength = model.contextLength,
+                                promptPerM = model.pricing?.inputPerMillion ?: 0.0,
+                                completionPerM = model.pricing?.outputPerMillion ?: 0.0,
+                                cacheReadPerM = model.pricing?.cacheReadPerMillion ?: 0.0,
+                                cacheWritePerM = model.pricing?.cacheWritePerMillion ?: 0.0
                             )
                         }
                     )
                 }
                 val contexts = models
                     .mapNotNull { model -> model.contextLength.takeIf { it > 0 }?.let { model.id to it } }
+                    .toMap()
+                val priced = models.count { it.pricing != null }
+                val pricing = models
+                    .mapNotNull { model -> model.pricing?.let { "${provider.id}|${model.id}" to it } }
                     .toMap()
                 _state.update {
                     val limit = contexts[it.modelId]?.takeIf { value -> value > 0 }
@@ -747,11 +763,18 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                         isRefreshingModels = false,
                         cachedModels = ids,
                         cachedModelContexts = contexts,
+                        apiPricing = it.apiPricing + pricing,
                         contextLimit = limit,
                         contextPercent = contextPercentFor(it.contextTokens, limit),
-                        notice = if (ids.isEmpty()) "Провайдер не вернул моделей" else "Загружено моделей: ${ids.size}"
+                        notice = if (ids.isEmpty()) {
+                            "Провайдер не вернул моделей"
+                        } else {
+                            "Загружено моделей: ${ids.size}" +
+                                if (priced > 0) " · с ценами: $priced" else " · цены не пришли"
+                        }
                     )
                 }
+                recomputeChatCost()
             }.onFailure { t ->
                 _state.update {
                     it.copy(
@@ -853,9 +876,19 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         val apiKey = settings.apiKey(provider).trim()
         val baseUrl = settings.baseUrl(provider).trim()
         if (apiKey.isEmpty() || baseUrl.isBlank()) return null
+        // Если пользователь не задал модель явно, берём whisper-подобную из каталога провайдера.
+        val configured = settings.sttModel
+        val sttModel = if (configured == "whisper-1") {
+            snapshot.cachedModels.firstOrNull { id ->
+                val lower = id.lowercase()
+                "whisper" in lower || "transcrib" in lower || lower.endsWith("-stt")
+            } ?: configured
+        } else {
+            configured
+        }
         // Жёсткий потолок 10 с на весь запрос: голосовой цикл не должен ждать минуту.
         val result = withTimeoutOrNull(10_000) {
-            llm.transcribe(baseUrl, apiKey, settings.sttModel, wav)
+            llm.transcribe(baseUrl, apiKey, sttModel, wav)
         } ?: return null
         result.exceptionOrNull()?.let { error ->
             val message = when {
@@ -1103,7 +1136,9 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     private fun recomputeChatCost() {
         val snapshot = _state.value
         val id = activeChatId.value ?: snapshot.activeChatId
-        val line = UsageTelemetry.costForChat(snapshot.telemetrySamples, id, snapshot.pricing)
+        val line = UsageTelemetry.costForChat(
+            snapshot.telemetrySamples, id, snapshot.pricing, snapshot.apiPricing
+        )
         _state.update { it.copy(chatCostUsd = line.totalUsd, chatSavedUsd = line.savedUsd) }
     }
 
@@ -1123,7 +1158,8 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             inputTokens = lastApiUsageTokens ?: snapshot.contextTokens,
             cachedTokens = 0,
             outputTokens = streamedChars / 4,
-            pricingSettings = snapshot.pricing
+            pricingSettings = snapshot.pricing,
+            apiPricing = snapshot.apiPricing
         )
         _state.update { it.copy(liveCostUsd = line.totalUsd) }
     }

@@ -46,8 +46,20 @@ data class CachedModelEntity(
     val providerId: String,
     val label: String,
     val cachedAt: Long,
-    val contextLength: Int = 0
-)
+    val contextLength: Int = 0,
+    /** Цены из /v1/models провайдера, USD за 1M токенов (0 — провайдер не прислал). */
+    val promptPerM: Double = 0.0,
+    val completionPerM: Double = 0.0,
+    val cacheReadPerM: Double = 0.0,
+    val cacheWritePerM: Double = 0.0
+) {
+    fun pricing(): ModelPricing = ModelPricing(
+        inputPerMillion = promptPerM,
+        outputPerMillion = completionPerM,
+        cacheReadPerMillion = cacheReadPerM,
+        cacheWritePerMillion = cacheWritePerM
+    )
+}
 
 /**
  * Детальная телеметрия одного запроса к модели: токены (включая попадание в
@@ -79,7 +91,9 @@ data class RequestTelemetryEntity(
     val toolFailures: Int = 0,
     val status: String = "ok",
     /** Слои контекста на момент запроса: "MESSAGES=123;SYSTEM_PROMPT=456;…". */
-    val contextLayers: String = ""
+    val contextLayers: String = "",
+    /** Точная стоимость от провайдера (usage.cost), USD; 0 означает «не пришла». */
+    val apiCostUsd: Double = 0.0
 )
 
 /**

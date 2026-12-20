@@ -93,6 +93,8 @@ dependencies {
     implementation(libs.slf4j.nop)
     implementation(libs.mlkit.text.recognition)
     implementation(libs.tesseract4android)
+    // Живое стекло Liquid Glass: реальное размытие фона под шапкой и приборкой.
+    implementation(libs.haze)
     testImplementation(libs.junit)
     androidTestImplementation(platform(libs.androidx.compose.bom))
     androidTestImplementation(libs.androidx.compose.ui.test.junit4)
