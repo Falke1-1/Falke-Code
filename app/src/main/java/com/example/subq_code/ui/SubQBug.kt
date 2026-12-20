@@ -482,7 +482,8 @@ private fun DrawScope.falkeMark(
     // Средняя перекладина.
     vx(u, x, y + cell * 3f, cell * 4.6f, cell * 1.5f, mid, 0.05f)
     // Подчёркивание под правой частью знака.
-    vx(u, x + cell * 4.2f, y + cell * 6.8f, cell * 2.8f, cell * 0.7f, Color(0xFFE0F2FE), 0.12f)
+    // Ровный белый штрих без сглаженной серой кромки под F_ (чистый пиксель-арт).
+    vx(u, x + cell * 4.2f, y + cell * 6.8f, cell * 2.8f, cell * 0.7f, Color(0xFFE0F2FE), 0f)
 }
 
 private fun DrawScope.vx(
