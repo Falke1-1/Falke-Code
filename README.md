@@ -16,7 +16,7 @@
   <img alt="Platform" src="https://img.shields.io/badge/platform-Android-3DDC84?logo=android&logoColor=white"/>
   <img alt="Kotlin" src="https://img.shields.io/badge/Kotlin-2.2-7F52FF?logo=kotlin&logoColor=white"/>
   <img alt="Compose" src="https://img.shields.io/badge/UI-Jetpack%20Compose%20%C2%B7%20Material%203-4285F4"/>
-  <img alt="Version" src="https://img.shields.io/badge/version-v3.9.0-2BE6B0"/>
+  <img alt="Version" src="https://img.shields.io/badge/version-v4.0-4C8DFF"/>
 </p>
 
 ---
@@ -24,6 +24,8 @@
 Falke Code is a native Android application that turns a phone into a real coding agent, not a chat viewer. It runs a full agent loop on-device: it reads and edits project files, executes sandboxed shell commands, works with USB OTG and SD-card storage, commits and pushes through JGit, listens and speaks in a hands-free voice loop, and sends camera photos directly to the selected multimodal model, with fully on-device OCR as a fallback.
 
 It is powered by the **SubQ API** and the **SubQ Savant 1.4** model with an **ultra-long 4M-token context window** — large enough to hold entire repositories, build logs and long multi-turn sessions without losing the thread.
+
+**v4.0 is the Falke Code brand release:** the new F_ launcher icon and mini-mark, the Falke Bug mascot with its F_ laptop sticker, a floating iOS-style glass dock and Apple Liquid Glass menus (Haze 1.7.3 on the compact header and dock only), noble Serif typography, per-chat automatic billing from `usage.cost` and `/v1/models`, and a low-latency streaming voice chat with barge-in, live mascot animation and automatic Whisper-STT fallback for Chinese ROMs.
 
 ## How Falke Code uses Savant
 
@@ -57,6 +59,7 @@ Savant is the only reasoning engine in the agent loop. Every turn sends the enti
 - [Download](#download)
 - [Documentation and brand assets](#documentation-and-brand-assets)
 - [Security and privacy](#security-and-privacy)
+- [License and brand protection](#license-and-brand-protection)
 - [История создания / Origin Story](#история-создания--origin-story)
 - [Team & QA Beta Testers](#team--qa-beta-testers)
 - [Copyright](#copyright)
@@ -74,7 +77,10 @@ Most mobile coding assistants retrieve a few snippets with RAG and hope the answ
 
 | Area | What it does |
 | --- | --- |
-| **Voice loop** | Speech-to-text → SubQ Savant 1.4 → ElevenLabs HD or Google TTS, with a local MP3 cache for instant replays. |
+| **Voice loop** | Streaming speech-to-text → SubQ Savant 1.4 → sentence-by-sentence ElevenLabs HD / Edge / Google TTS with prefetch, barge-in via AEC VAD, and automatic AudioRecord + Whisper fallback on HyperOS / MIUI / ColorOS / HarmonyOS. |
+| **Liquid Glass UI** | Floating iOS-style glass dock (Chat / Voice / Project / Usage) and Haze-backed header, lightweight gradient glass menus, electric-blue spring highlight and 60 FPS draw-phase mascot animations. |
+| **Per-chat billing** | Exact `usage.cost` from the provider, cached `/v1/models` pricing (prompt, completion, cache read/write), local Falke/SubQ fallbacks and a custom tariff with USD/RUB conversion; a live cost badge and per-chat breakdown in the usage panel. |
+| **Unified project** | One default `Falke Code` project with a lossless migration of old default folders (`subq-code`, `SubQ Code`, `Falke_Code`): chats, files and API keys are preserved. |
 | **Transparent reasoning** | Live SSE streaming of `reasoning_content` into a collapsible "Reasoning" block, separate from the answer. |
 | **20+ local tools** | File I/O (`read_file`, `write_file`, `edit_file`, `list_files`, `delete_file`), storage discovery, sandboxed `run_shell`, web search, URL fetch, app launch, NetBeans project generator. |
 | **Full Git via JGit** | `clone`, `init`, `status`, `diff`, `commit`, `log`, `push`, `pull`, `restore` — the agent reads saved Git settings instead of asking for the URL or token in chat. |
@@ -86,7 +92,7 @@ Most mobile coding assistants retrieve a few snippets with RAG and hope the answ
 | **Defense mode** | For educational Java/NetBeans work, answers include a compact "🎓 На защиту (кратко)" cheat-sheet of 2–3 sentences per task. |
 | **Hardware-backed security** | API keys, GitHub PATs and remote MCP tokens are encrypted with AES256-GCM through the Android Keystore; risky actions require explicit approval cards. |
 | **Remote MCP servers** | Streamable HTTP / SSE over HTTPS with Room-persisted server list, namespaced tools (`mcp__server__tool`), a fixed deterministically sorted tool list per session, a hard 30 s timeout and Deep-mode-only schemas to protect the prefix cache. |
-| **Usage & speed panel** | Per-request telemetry persisted in Room (30-day retention): cache / uncached input / output tokens, TTFT, output tok/s, nearest-rank P50/P95, API vs tool time, per-model stats and a Canvas trend graph with 5 min / 15 min / 1 hour / All periods. |
+| **Usage & speed panel** | Per-request telemetry persisted in Room (30-day retention): cache read/write, uncached input and output tokens, TTFT, output tok/s, nearest-rank P50/P95, API vs tool time, per-model stats, per-chat spend with cache savings and context-layer distribution, and a cached Canvas trend graph with 5 min / 15 min / 1 hour / All periods. |
 | **Clarify and stay in control** | In Deep mode the agent can ask structured questions with `ask_user` (single/multi choice plus a free-form comment), and a loop guard pauses the turn after 3 identical tool calls or 3 identical errors with Continue / Hint / Stop. |
 
 ## Architecture
@@ -99,7 +105,8 @@ Falke Code is a single-module, fully native Android app. There is no WebView-bas
 | UI | Jetpack Compose, Material 3 |
 | State | MVVM + `StateFlow` (`AndroidViewModel`) |
 | Persistence | Room (chats, messages, model cache), `EncryptedSharedPreferences` |
-| Networking | OkHttp with SSE streaming (`reasoning_content`, `tool_calls`, usage), coalesced into 32 ms UI updates |
+| Networking | OkHttp with SSE streaming (`reasoning_content`, `tool_calls`, usage, cost), coalesced into 32 ms UI updates |
+| Glass effects | Haze 1.7.3 on the compact header and floating dock; lightweight gradient glass for large menus to keep Helio G99 at 60 FPS |
 | Git | JGit 6.10 |
 | Vision / OCR | Native direct multimodal image pipeline (EXIF/1568px JPEG) + offline fallback ML Kit 16.0.1 & Tesseract4Android 4.8 (rus+eng) |
 | Thinking modes | On-device classifier: Auto / Fast / Deep, per-turn tool filtering (Fast keeps the web tools), a mode note appended after the stable prefix, `reasoning_effort` with a 400-driven per-model fallback, and a parser that converts raw `<web_search>` XML into real tool calls |
@@ -177,7 +184,7 @@ API keys and Git credentials are entered in the app settings at runtime and stor
 
 ## Download
 
-The latest APK is published in [GitHub Releases](https://github.com/Falke1-1/SubQ-Code/releases/latest) (**v3.9.0**). Starting with v3.8.4, release APKs are signed with the developer's official release key (`CN=Falke1-1`); the key itself is not distributed with the source. Because v3.8.3 and earlier used a development key, upgrading from them requires uninstalling the old version once.
+The latest APK is published in [GitHub Releases](https://github.com/Falke1-1/SubQ-Code/releases/latest) (**v4.0**). Release APKs are signed with the developer's official release key (`CN=Falke1-1`); the key itself is not distributed with the source. Because v3.8.3 and earlier used a development key, upgrading from them requires uninstalling the old version once.
 
 ## Documentation and brand assets
 
@@ -190,6 +197,11 @@ The latest APK is published in [GitHub Releases](https://github.com/Falke1-1/Sub
 - **SandboxGuard** canonicalizes every file path, blocks system partitions, and forces an approval card for destructive or privileged actions.
 - The agent uses Git credentials already saved in settings instead of asking for them in chat.
 - No API keys, tokens or private paths are committed to this repository.
+
+## License and brand protection
+
+- **Code:** [Business Source License 1.1](LICENSE) (BSL 1.1). Everyone may download, study, modify and use Falke Code for free for personal, educational and internal non-commercial purposes. Commercial cloning, competing services or commercial redistribution require a written license from the author. Each released version converts to the **Apache License 2.0** on **2030-12-20** (four years after release).
+- **Brand:** the **Falke Code** name, the **F_** logo and launcher icon, the interface design and the **Falke Bug** mascot are exclusive trademarks of the author. Forks may not use them. See [TRADEMARKS.md](TRADEMARKS.md) for the full policy and the privacy guarantees (API keys encrypted locally with the Android Keystore; no telemetry upload).
 
 ## История создания / Origin Story
 
@@ -213,4 +225,6 @@ The latest APK is published in [GitHub Releases](https://github.com/Falke1-1/Sub
 
 ## Copyright
 
-© 2026 Arseniy Semenov. All rights reserved.
+© 2026 Arseniy Semenov (`FALKE1_1`). All rights reserved.
+
+Falke Code source is licensed under the [Business Source License 1.1](LICENSE); the Falke Code name, the F_ logo and the Falke Bug mascot are protected trademarks described in [TRADEMARKS.md](TRADEMARKS.md).
