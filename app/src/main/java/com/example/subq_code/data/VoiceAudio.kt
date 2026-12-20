@@ -5,6 +5,7 @@ import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
 import android.media.audiofx.AcousticEchoCanceler
+import android.media.audiofx.AutomaticGainControl
 import android.media.audiofx.NoiseSuppressor
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -129,6 +130,11 @@ class BargeInMonitor(private val context: Context) {
             val ns = runCatching {
                 NoiseSuppressor.create(rec.audioSessionId)?.apply { enabled = true }
             }.getOrNull()
+            // AGC выключен: на MIUI/HyperOS он «давит» громкость голоса жучка,
+            // из-за чего звук плавает во время речи.
+            val agc = runCatching {
+                AutomaticGainControl.create(rec.audioSessionId)?.apply { enabled = false }
+            }.getOrNull()
             val gate = BargeInGate.forDevice(aecAvailable = aec != null)
             val buffer = ShortArray(320) // 20 мс при 16 кГц
             var noiseFloor = -55.0
@@ -161,6 +167,7 @@ class BargeInMonitor(private val context: Context) {
                 rec.release()
                 aec?.release()
                 ns?.release()
+                agc?.release()
                 record = null
             }
         }

@@ -187,14 +187,19 @@ class VoiceSpeaker(
     private val appContext = context.applicationContext
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val audioManager = appContext.getSystemService(AudioManager::class.java)
+    // Единые атрибуты на всю голосовую сессию: ассистентская речь, а не медиа.
     private val audioAttributes = AudioAttributes.Builder()
-        .setUsage(AudioAttributes.USAGE_MEDIA)
+        .setUsage(AudioAttributes.USAGE_ASSISTANT)
         .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
         .build()
 
     private var mediaPlayer: MediaPlayer? = null
     private var visualizer: Visualizer? = null
     private var focusRequest: AudioFocusRequest? = null
+    /** AudioFocus удерживается всю голосовую сессию, а не пересоздаётся между фразами. */
+    private var sessionActive = false
+    /** Возврат маршрута из HFP в A2DP делаем один раз за сессию. */
+    private var routeResetDone = false
     private var systemTts: TextToSpeech? = null
     private var systemTtsReady = false
     private var systemTtsFailed = false
@@ -247,9 +252,30 @@ class VoiceSpeaker(
         }
     }
 
+    /**
+     * Начало голосовой сессии: один AudioFocus и один набор AudioAttributes
+     * до [endSession]. Повторные вызовы безопасны.
+     */
+    fun beginSession() {
+        if (sessionActive) return
+        sessionActive = true
+        routeResetDone = false
+        requestFocus()
+    }
+
+    /** Конец голосовой сессии: микрофону и другим приложениям возвращается фокус. */
+    fun endSession() {
+        if (!sessionActive) return
+        sessionActive = false
+        abandonFocus()
+    }
+
     /** Озвучивает текст; onDone вызывается только при естественном завершении (не при stop()). */
     fun speak(text: String, voice: VoiceProfile, onDone: (() -> Unit)? = null) {
-        stop()
+        // Не stop(): фокус и аудиосессия остаются живыми между фразами,
+        // иначе MIUI/HyperOS «давит» громкость на каждом пересоздании.
+        stopPlayback()
+        beginSession()
         speakJob = scope.launch {
             val clean = prepareForSpeech(text)
             if (clean.isBlank()) {
@@ -257,9 +283,11 @@ class VoiceSpeaker(
                 return@launch
             }
             // Bluetooth-гарнитуре нужно ~350 мс, чтобы вернуться из HFP в A2DP,
-            // иначе обрезается начало первой фразы.
-            if (resetAudioRoute()) delay(350)
-            requestFocus()
+            // иначе обрезается начало первой фразы. Только один раз за сессию.
+            if (!routeResetDone) {
+                routeResetDone = true
+                if (resetAudioRoute()) delay(350)
+            }
             try {
                 val audio = synthesize(clean, voice)
                 val played = audio != null && playMp3(audio)
@@ -272,11 +300,27 @@ class VoiceSpeaker(
             } catch (t: Throwable) {
                 Log.w("FalkeVoice", "Ошибка озвучки: ${t.message}")
             } finally {
-                abandonFocus()
                 if (isActive) onDone?.invoke()
             }
         }
     }
+
+    /**
+     * Предзагрузка следующего блока: синтез идёт параллельно воспроизведению
+     * текущего и оседает в MP3-кэш, поэтому следующий speak() стартует мгновенно.
+     */
+    fun preload(text: String, voice: VoiceProfile) {
+        if (text.isBlank()) return
+        val key = cacheFile(text, voice).name
+        if (preloads[key]?.isActive == true) return
+        // Держим карту короткой: завершённые задачи не нужны.
+        preloads.entries.removeAll { !it.value.isActive }
+        preloads[key] = scope.launch {
+            runCatching { synthesize(prepareForSpeech(text), voice) }
+        }
+    }
+
+    private val preloads = java.util.concurrent.ConcurrentHashMap<String, Job>()
 
     private suspend fun synthesize(text: String, voice: VoiceProfile): ByteArray? {
         // MP3-кэш на диске: повторная фраза звучит мгновенно и стоит 0 кредитов.
@@ -395,13 +439,18 @@ class VoiceSpeaker(
         }
     }
 
-    fun stop() {
+    /** Обрывает текущую фразу, сохраняя AudioFocus и аудиосессию. */
+    private fun stopPlayback() {
         speakJob?.cancel()
         speakJob = null
         releasePlayer()
         systemTts?.stop()
         utteranceDone = null
-        abandonFocus()
+    }
+
+    fun stop() {
+        stopPlayback()
+        endSession()
     }
 
     fun release() {

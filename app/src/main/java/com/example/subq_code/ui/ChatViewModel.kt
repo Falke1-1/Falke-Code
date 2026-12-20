@@ -80,6 +80,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -277,6 +278,8 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     private var lastSentAt = 0L
     /** Точное число prompt-токенов из usage последнего ответа API (приоритетнее локальной оценки). */
     private var lastApiUsageTokens: Int? = null
+    /** Текст текущего раунда до сохранения в чат: при перебивании дописывается в Room. */
+    private val partialAnswer = StringBuilder()
     private var approvalDeferred: CompletableDeferred<ApprovalDecision>? = null
     private var askUserDeferred: CompletableDeferred<AskUserResponse>? = null
     private var loopGuardDeferred: CompletableDeferred<LoopGuardAction>? = null
@@ -1607,6 +1610,8 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         insertUser: Boolean
     ) {
         val projectName = _state.value.projectName
+        val voiceTurn = _state.value.voiceMode
+        partialAnswer.clear()
         streamJob = viewModelScope.launch {
             if (!demo && _state.value.contextPercent >= AUTO_COMPRESS_THRESHOLD) {
                 _state.update { it.copy(status = "Контекст заполнен · автоматическое сжатие…") }
@@ -1748,6 +1753,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                         }
                         chunk.content?.let {
                             textBuf.append(it)
+                            partialAnswer.append(it)
                             updateLiveCost(textBuf.length)
                             if (_state.value.voiceMode) {
                                 voiceStreamer.append(it) { sentence ->
@@ -1884,6 +1890,8 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                                 createdAt = System.currentTimeMillis()
                             )
                         )
+                        // Текст этого раунда уже в чате: при перебивании дубля не будет.
+                        partialAnswer.clear()
                     }
                     if (calls.isEmpty()) {
                         // Финальный текст уже есть — завершающий запрос не нужен.
@@ -2072,6 +2080,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                         }
                         chunk.content?.let {
                             finalText.append(it)
+                            partialAnswer.append(it)
                             updateLiveCost(finalText.length)
                             if (_state.value.voiceMode) {
                                 voiceStreamer.append(it) { sentence ->
@@ -2121,6 +2130,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                             createdAt = System.currentTimeMillis()
                         )
                     )
+                    partialAnswer.clear()
                 }
                 _state.update { it.copy(status = null) }
                 completed = true
@@ -2135,6 +2145,25 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             } catch (e: Exception) {
                 _state.update { it.copy(error = "Ошибка: ${e.message ?: e.javaClass.simpleName}") }
             } finally {
+                // Перебили жучка посреди ответа: недописанный текст всё равно
+                // сохраняется в чат, чтобы он не пропал вместе с потоком.
+                if (!completed && voiceTurn && partialAnswer.isNotBlank()) {
+                    val text = partialAnswer.toString().trim()
+                    partialAnswer.clear()
+                    withContext(NonCancellable) {
+                        runCatching {
+                            db.messageDao().insertMessage(
+                                MessageEntity(
+                                    chatId = chatId,
+                                    role = "assistant",
+                                    content = "$text\n\n… ответ прерван",
+                                    createdAt = System.currentTimeMillis()
+                                )
+                            )
+                        }
+                    }
+                }
+                partialAnswer.clear()
                 val startedAt = _state.value.agentStartedAt
                 _state.update {
                     it.copy(
