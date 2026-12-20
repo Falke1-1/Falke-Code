@@ -21,14 +21,82 @@ import kotlin.math.min
 import kotlin.math.sqrt
 
 /**
+ * Чистое решающее правило перебивания (без Android, проверяется в JVM-тестах).
+ *
+ * Кадр микрофона считается «речью пользователя», только если он громче сразу
+ * трёх порогов:
+ *  - жёсткого минимума речи ([hardMinDb]);
+ *  - адаптивной эхо-полки ([marginDb] над фоновым шумом);
+ *  - текущей громкости TTS минимум в 2.5–3 раза по RMS ([ratioDb] ≈ +9…+11 дБ):
+ *    звук собственного динамика не должен обрывать ответ жучка.
+ *
+ * Первые [graceMs] после старта воспроизведения VAD молчит: динамик и AEC
+ * ещё стабилизируются (перебивание тапом при этом работает всегда).
+ */
+class BargeInGate(
+    val ratioDb: Double = 9.0,
+    val marginDb: Double = 10.0,
+    val hardMinDb: Double = -38.0,
+    val requiredMs: Int = 200,
+    val frameMs: Int = 20,
+    val graceMs: Long = 500
+) {
+    private var speechMs = 0
+
+    fun reset() {
+        speechMs = 0
+    }
+
+    /** true означает устойчивую речь пользователя: можно обрывать TTS. */
+    fun onFrame(micDb: Double, ttsDb: Double, noiseFloorDb: Double, elapsedMs: Long): Boolean {
+        if (elapsedMs < graceMs) {
+            speechMs = 0
+            return false
+        }
+        val threshold = maxOf(hardMinDb, noiseFloorDb + marginDb, ttsDb + ratioDb)
+        speechMs = if (micDb > threshold) {
+            speechMs + frameMs
+        } else {
+            max(0, speechMs - frameMs * 2)
+        }
+        return speechMs >= requiredMs
+    }
+
+    companion object {
+        /**
+         * Без AcousticEchoCanceler эхо гасится только самим порогом:
+         * требуем ещё более громкую и длинную речь.
+         */
+        fun forDevice(aecAvailable: Boolean): BargeInGate = if (aecAvailable) {
+            BargeInGate()
+        } else {
+            BargeInGate(
+                ratioDb = 11.0,
+                marginDb = 13.0,
+                hardMinDb = -32.0,
+                requiredMs = 300
+            )
+        }
+    }
+}
+
+/**
  * Сторож перебивания: пока ассистент говорит, микрофон остаётся открытым в
  * режиме VOICE_COMMUNICATION с AcousticEchoCanceler. Устойчивая энергия выше
- * адаптивной эхо-полки означает, что заговорил пользователь, а не динамик.
+ * адаптивной эхо-полки и громкости TTS означает, что заговорил пользователь.
  */
 class BargeInMonitor(private val context: Context) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var job: Job? = null
     private var record: AudioRecord? = null
+
+    /** Текущая амплитуда выхода TTS (0..1), приходит из VoiceSpeaker. */
+    @Volatile
+    private var ttsLevel: Float = 0f
+
+    fun onTtsLevel(level: Float) {
+        ttsLevel = level.coerceIn(0f, 1f)
+    }
 
     fun start(onSpeech: () -> Unit, onLevel: (Float) -> Unit) {
         if (job?.isActive == true) return
@@ -50,16 +118,21 @@ class BargeInMonitor(private val context: Context) {
                 return@launch
             }
             record = rec
+            val aecAvailable = runCatching { AcousticEchoCanceler.isAvailable() }.getOrDefault(false)
             val aec = runCatching {
-                AcousticEchoCanceler.create(rec.audioSessionId)?.apply { enabled = true }
+                if (aecAvailable) {
+                    AcousticEchoCanceler.create(rec.audioSessionId)?.apply { enabled = true }
+                } else {
+                    null
+                }
             }.getOrNull()
             val ns = runCatching {
                 NoiseSuppressor.create(rec.audioSessionId)?.apply { enabled = true }
             }.getOrNull()
+            val gate = BargeInGate.forDevice(aecAvailable = aec != null)
             val buffer = ShortArray(320) // 20 мс при 16 кГц
             var noiseFloor = -55.0
-            var speechMs = 0
-            var elapsedMs = 0
+            var elapsedMs = 0L
             runCatching { rec.startRecording() }
             try {
                 while (isActive) {
@@ -68,18 +141,17 @@ class BargeInMonitor(private val context: Context) {
                     elapsedMs += 20
                     val db = dbFs(buffer, read)
                     onLevel(levelOf(db))
-                    // Первые 700 мс TTS калибруют эхо-полку: собственный голос
-                    // ассистента не должен считаться перебиванием.
-                    if (elapsedMs <= 700) {
-                        noiseFloor = max(noiseFloor, db)
+                    // В grace-окне эхо-полка быстро подстраивается под динамик,
+                    // но перебивание не инициируется.
+                    if (elapsedMs < gate.graceMs) {
+                        noiseFloor = noiseFloor * 0.9 + db * 0.1
                         continue
                     }
                     if (db < noiseFloor + 4.0) {
                         noiseFloor = noiseFloor * 0.98 + db * 0.02
                     }
-                    val threshold = noiseFloor + 8.0
-                    speechMs = if (db > threshold) speechMs + 20 else max(0, speechMs - 40)
-                    if (speechMs >= 180) {
+                    val ttsDb = levelToDb(ttsLevel)
+                    if (gate.onFrame(db, ttsDb, noiseFloor, elapsedMs)) {
                         onSpeech()
                         break
                     }
@@ -97,6 +169,7 @@ class BargeInMonitor(private val context: Context) {
     fun stop() {
         job?.cancel()
         job = null
+        ttsLevel = 0f
         runCatching { record?.stop() }
         runCatching { record?.release() }
         record = null
@@ -117,8 +190,12 @@ class BargeInMonitor(private val context: Context) {
         return 20.0 * log10(rms.coerceAtLeast(1e-6))
     }
 
+    /** Нормализованная амплитуда 0..1 ↔ дБ по той же шкале −60…0. */
     private fun levelOf(db: Double): Float =
         ((db + 60.0) / 60.0).coerceIn(0.0, 1.0).toFloat()
+
+    private fun levelToDb(level: Float): Double =
+        (level.coerceIn(0f, 1f) * 60.0 - 60.0)
 
     private companion object {
         const val SAMPLE_RATE = 16_000

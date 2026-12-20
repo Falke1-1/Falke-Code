@@ -325,10 +325,6 @@ internal fun splitSpeechChunks(
 }
 
 /**
- * Непрерывный разговорный цикл: слушаю → отправляю реплику → озвучиваю ответ → снова слушаю.
- * Ресурсы (SpeechRecognizer, MediaPlayer, TextToSpeech, AudioFocus) живут до release().
- */
-/**
  * Непрерывный разговорный цикл: слушаю → отправляю реплику → говорю по фразам →
  * снова слушаю. Во время речи микрофон остаётся открытым для перебивания
  * (AEC / VOICE_COMMUNICATION), а на прошивках без SpeechRecognizer работает
@@ -347,11 +343,15 @@ class VoiceChatController(
 ) {
     private val appContext = context.applicationContext
     private var lastAmplitudeAt = 0L
+    // Объявлен до speaker: колбэк амплитуды TTS сразу сообщает её сторожу
+    // перебивания, чтобы эхо динамика не считалось голосом пользователя.
+    private val bargeMonitor = BargeInMonitor(appContext)
     private val speaker = VoiceSpeaker(
         appContext,
         openAiSpeech,
         onReady = { onSpeechEngineReady() },
         onAmplitude = { level ->
+            bargeMonitor.onTtsLevel(level)
             val now = SystemClock.uptimeMillis()
             if (now - lastAmplitudeAt >= 60L) {
                 lastAmplitudeAt = now
@@ -359,7 +359,6 @@ class VoiceChatController(
             }
         }
     )
-    private val bargeMonitor = BargeInMonitor(appContext)
     private val recorder = VoiceUtteranceRecorder(appContext)
     /** Чтение прервано поворотом экрана и ждёт инициализации нового TextToSpeech. */
     private var resumePending = false
@@ -372,9 +371,19 @@ class VoiceChatController(
     private var errorStreak = 0
     private var tickleBlockedUntil = 0L
     private var lastRmsAt = 0L
+    /** Хвост эха TTS после перебивания: результаты распознавания в этом окне игнорируются. */
+    private var ignoreResultsUntil = 0L
     private var fallbackMode = false
+    /** Отмена была намеренной: её ERROR_CLIENT не должен пугать красной плашкой. */
+    private var suppressesNextError = false
     private val hasSttFallback: Boolean
         get() = sttEndpointAvailable && transcribeAudio != null
+
+    /** Осознанная остановка распознавания: ошибка после неё не показывается. */
+    private fun cancelRecognizer() {
+        suppressesNextError = true
+        runCatching { recognizer?.cancel() }
+    }
 
     fun start(initialVoice: VoiceProfile) {
         voice = initialVoice
@@ -382,16 +391,14 @@ class VoiceChatController(
             recognizer = runCatching { SpeechRecognizer.createSpeechRecognizer(appContext) }.getOrNull()
         }
         if (recognizer == null) {
+            // Бесшовный переход на резервный STT: тихо, без красной плашки.
+            // Красный текст остаётся только если резервного контура тоже нет.
             fallbackMode = hasSttFallback
             update {
                 it.copy(
                     fallbackActive = fallbackMode,
                     sttAvailable = hasSttFallback,
-                    error = if (fallbackMode) {
-                        "Системное распознавание недоступно · включён резервный STT"
-                    } else {
-                        "На телефоне нет сервиса распознавания речи"
-                    },
+                    error = if (fallbackMode) null else "На телефоне нет сервиса распознавания речи",
                     inputSettingsHint = !fallbackMode
                 )
             }
@@ -490,7 +497,7 @@ class VoiceChatController(
         playback.reset()
         speaker.stop()
         stopBargeMonitor()
-        recognizer?.cancel()
+        cancelRecognizer()
         recorder.stop()
         listening = false
         val line = VoiceCatalog.sampleLine(newVoice)
@@ -528,6 +535,9 @@ class VoiceChatController(
         speaker.stop()
         stopBargeMonitor()
         onInterrupt()
+        // Динамик мог не отыграть хвост последнего слога: 400 мс не принимаем
+        // распознанное за реплику пользователя.
+        ignoreResultsUntil = SystemClock.uptimeMillis() + 400
         startListening()
     }
 
@@ -544,7 +554,7 @@ class VoiceChatController(
             return
         }
         fallbackMode = true
-        recognizer?.cancel()
+        cancelRecognizer()
         recorder.stop()
         listening = false
         update { it.copy(fallbackActive = true, error = null, inputSettingsHint = false) }
@@ -557,7 +567,7 @@ class VoiceChatController(
         if (!preservePlayback) playback.reset()
         speaker.stop()
         stopBargeMonitor()
-        recognizer?.cancel()
+        cancelRecognizer()
         recorder.stop()
         listening = false
         update { it.copy(phase = VoicePhase.IDLE, partial = "", rms = 0f) }
@@ -579,7 +589,7 @@ class VoiceChatController(
         tickleBlockedUntil = now + 4000
         Log.d(VOICE_TAG, "Щекотка: «$phrase» голосом ${voice.name}")
         playback.reset()
-        recognizer?.cancel()
+        cancelRecognizer()
         recorder.stop()
         listening = false
         update { it.copy(phase = VoicePhase.SPEAKING, reply = phrase) }
@@ -598,16 +608,13 @@ class VoiceChatController(
         }
         val speech = recognizer
         if (speech == null) {
+            // Тихий переход на резервный STT; красная плашка — только без него.
             fallbackMode = hasSttFallback
             update {
                 it.copy(
                     fallbackActive = fallbackMode,
                     sttAvailable = hasSttFallback,
-                    error = if (fallbackMode) {
-                        "Системное распознавание недоступно · включён резервный STT"
-                    } else {
-                        "На телефоне нет сервиса распознавания речи"
-                    },
+                    error = if (fallbackMode) null else "На телефоне нет сервиса распознавания речи",
                     inputSettingsHint = !fallbackMode
                 )
             }
@@ -686,7 +693,7 @@ class VoiceChatController(
 
     fun stopListening() {
         listening = false
-        recognizer?.cancel()
+        cancelRecognizer()
         recorder.stop()
         update { it.copy(phase = VoicePhase.IDLE, partial = "", rms = 0f) }
     }
@@ -710,7 +717,7 @@ class VoiceChatController(
     private fun exitByVoiceCommand() {
         if (released) return
         listening = false
-        runCatching { recognizer?.cancel() }
+        cancelRecognizer()
         recorder.stop()
         stopBargeMonitor()
         playback.reset()
@@ -760,6 +767,12 @@ class VoiceChatController(
     private fun processUtterance(spoken: String) {
         listening = false
         errorStreak = 0
+        // Один символ или пустая строка — почти всегда эхо TTS или артефакт движка.
+        if (spoken.trim().length < 2) {
+            Log.d(VOICE_TAG, "Короткий артефакт распознавания проигнорирован: «$spoken»")
+            scheduleListen(250)
+            return
+        }
         Log.d(VOICE_TAG, "Распознано: $spoken")
         if (isVoiceStopCommand(spoken)) {
             Log.d(VOICE_TAG, "Стоп-команда, закрываю голосовой чат")
@@ -810,6 +823,12 @@ class VoiceChatController(
         override fun onError(error: Int) {
             listening = false
             if (released) return
+            // Отмена была нашей: не показываем ошибку и не перезапускаем слушание.
+            if (suppressesNextError) {
+                suppressesNextError = false
+                Log.d(VOICE_TAG, "SpeechRecognizer отменён намеренно (error=$error)")
+                return
+            }
             Log.w(VOICE_TAG, "SpeechRecognizer error=$error")
             when (error) {
                 SpeechRecognizer.ERROR_NO_MATCH,
@@ -830,13 +849,14 @@ class VoiceChatController(
                 SpeechRecognizer.ERROR_CLIENT -> {
                     errorStreak++
                     Log.w(VOICE_TAG, "ERROR_CLIENT: движок недоступен (streak=$errorStreak)")
-                    if (errorStreak >= 2 && hasSttFallback) {
+                    if (hasSttFallback) {
+                        // Бесшовный авто-STT: сразу резервный контур, без красной плашки.
                         fallbackMode = true
                         update {
                             it.copy(
                                 fallbackActive = true,
                                 sttAvailable = true,
-                                error = "Системное распознавание сбоит · переключился на резервный STT",
+                                error = null,
                                 inputSettingsHint = false
                             )
                         }
@@ -846,8 +866,8 @@ class VoiceChatController(
                             it.copy(
                                 error = voiceEngineErrorMessage(),
                                 inputSettingsHint = true,
-                                sttAvailable = hasSttFallback,
-                                fallbackActive = fallbackMode
+                                sttAvailable = false,
+                                fallbackActive = false
                             )
                         }
                         if (errorStreak <= 2) scheduleListen(1200)
@@ -872,6 +892,7 @@ class VoiceChatController(
         override fun onEvent(eventType: Int, params: Bundle?) {}
 
         override fun onPartialResults(partialResults: Bundle?) {
+            if (SystemClock.uptimeMillis() < ignoreResultsUntil) return
             val spoken = partialResults
                 ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                 ?.firstOrNull()
@@ -881,6 +902,11 @@ class VoiceChatController(
         override fun onResults(results: Bundle?) {
             listening = false
             errorStreak = 0
+            // Хвост собственного голоса ассистента не должен стать репликой пользователя.
+            if (SystemClock.uptimeMillis() < ignoreResultsUntil) {
+                scheduleListen(300)
+                return
+            }
             val spoken = results
                 ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                 ?.firstOrNull()
