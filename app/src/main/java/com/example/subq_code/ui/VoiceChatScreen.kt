@@ -114,7 +114,7 @@ import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.sin
 
-private const val VOICE_TAG = "SubQVoice"
+private const val VOICE_TAG = "FalkeVoice"
 
 private const val VOICE_ENGINE_ERROR_RU =
     "Не удалось запустить голосовой движок (код 5). Проверьте разрешение на микрофон и выберите " +
@@ -1337,7 +1337,7 @@ private fun VoicePickerSheet(
                 .padding(bottom = 18.dp)
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                SubQLogo(size = 22.dp)
+                FalkeLogo(size = 22.dp)
                 Spacer(Modifier.width(10.dp))
                 Column(Modifier.weight(1f)) {
                     Text("Голос", style = MaterialTheme.typography.titleLarge)

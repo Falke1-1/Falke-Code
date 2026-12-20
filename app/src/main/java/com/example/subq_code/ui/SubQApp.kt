@@ -127,7 +127,7 @@ private fun openInBrowser(context: Context, url: String) {
     runCatching {
         context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
     }.onFailure {
-        Log.w("SubQUpdate", "Не удалось открыть $url", it)
+        Log.w("FalkeUpdate", "Не удалось открыть $url", it)
     }
 }
 
@@ -221,7 +221,7 @@ fun SubQApp(viewModel: ChatViewModel = viewModel()) {
             containerColor = Color.Transparent,
             topBar = {
                 TopBar(
-                    title = state.activeChatTitle.ifBlank { "SubQ Code" },
+                    title = state.activeChatTitle.ifBlank { "Falke Code" },
                     projectName = state.projectName,
                     onMenu = { scope.launch { drawerState.open() } },
                     onFiles = {
@@ -455,7 +455,7 @@ private fun TopBar(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     TopBarIcon(Icons.Default.Menu, s.t("Чаты", "Chats"), onMenu)
-                    SubQLogo(size = 18.dp)
+                    FalkeLogo(size = 18.dp)
                     Spacer(Modifier.width(8.dp))
                     Column(Modifier.weight(1f)) {
                         Row(

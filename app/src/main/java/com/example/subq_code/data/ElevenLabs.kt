@@ -17,7 +17,7 @@ import java.util.concurrent.TimeUnit
  * встроенными Free API голосами. Ключ никогда не логируется.
  */
 object ElevenLabsClient {
-    private const val TAG = "SubQVoice"
+    private const val TAG = "FalkeVoice"
     private const val BASE = "https://api.elevenlabs.io/v1"
     private const val MODEL = "eleven_flash_v2_5"
     private const val OUTPUT_FORMAT = "mp3_22050_32"

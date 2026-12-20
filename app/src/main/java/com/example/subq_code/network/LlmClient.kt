@@ -541,6 +541,6 @@ class LlmClient {
 
     companion object {
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
-        private const val USER_AGENT = "SubQCode/1.0 (Android; personal AI agent) OkHttp/4.12.1"
+        private const val USER_AGENT = "FalkeCode/4.0 (Android; personal AI agent) OkHttp/4.12.1"
     }
 }

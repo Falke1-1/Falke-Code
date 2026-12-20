@@ -226,7 +226,7 @@ fun FilesSheet(
                 if (state.projectFiles.isEmpty()) {
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         Text(
-                            "Проект пока пуст.\nПопросите SubQ Code создать файлы.",
+                            "Проект пока пуст.\nПопросите Falke Code создать файлы.",
                             color = SubQMuted,
                             textAlign = TextAlign.Center
                         )
@@ -328,7 +328,7 @@ private fun ExternalStorageDialog(
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 Text(
                     "Воткните флешку в телефон через USB-C переходник и выберите её ниже: " +
-                        "SubQ Code сможет читать задания и записывать готовый код прямо на накопитель.",
+                        "Falke Code сможет читать задания и записывать готовый код прямо на накопитель.",
                     style = MaterialTheme.typography.bodySmall,
                     color = SubQMuted
                 )
@@ -426,7 +426,7 @@ private fun GitPanel(
     onPush: () -> Unit,
     onPull: () -> Unit
 ) {
-    var message by remember { mutableStateOf("Update from SubQ Code") }
+    var message by remember { mutableStateOf("Update from Falke Code") }
     Surface(
         color = SubQSurface.copy(alpha = 0.65f),
         shape = RoundedCornerShape(14.dp),

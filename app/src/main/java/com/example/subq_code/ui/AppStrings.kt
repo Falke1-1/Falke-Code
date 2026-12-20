@@ -2,7 +2,7 @@ package com.example.subq_code.ui
 
 import androidx.compose.runtime.staticCompositionLocalOf
 
-/** Язык интерфейса SubQ Code. */
+/** Язык интерфейса Falke Code. */
 enum class AppLanguage(val code: String) {
     RU("ru"),
     EN("en");

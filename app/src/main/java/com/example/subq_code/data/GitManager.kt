@@ -37,8 +37,8 @@ class GitManager(
     private val root: File,
     private val remoteUrl: String = "",
     private val token: String = "",
-    private val authorName: String = "SubQ Code",
-    private val authorEmail: String = "subq@code.local"
+    private val authorName: String = "Falke Code",
+    private val authorEmail: String = "falke@code.local"
 ) {
 
     private fun isInitialized(): Boolean = File(root, ".git").isDirectory
@@ -69,7 +69,7 @@ class GitManager(
         config.save()
     }
 
-    private fun person(): PersonIdent = PersonIdent(authorName.ifBlank { "SubQ Code" }, authorEmail.ifBlank { "subq@code.local" })
+    private fun person(): PersonIdent = PersonIdent(authorName.ifBlank { "Falke Code" }, authorEmail.ifBlank { "falke@code.local" })
 
     /**
      * Ветка по умолчанию — main. Если JGit когда-то создал master (или другая ветка
@@ -92,8 +92,8 @@ class GitManager(
             config.setString("branch", MAIN, "merge", "refs/heads/$MAIN")
         }
         // Идентичность нужна merge-коммиту (rebase/merge читают её из конфига).
-        config.setString("user", null, "name", authorName.ifBlank { "SubQ Code" })
-        config.setString("user", null, "email", authorEmail.ifBlank { "subq@code.local" })
+        config.setString("user", null, "name", authorName.ifBlank { "Falke Code" })
+        config.setString("user", null, "email", authorEmail.ifBlank { "falke@code.local" })
         config.save()
         return MAIN
     }
@@ -175,7 +175,7 @@ class GitManager(
     }
 
     fun commit(message: String): String {
-        val text = message.trim().ifBlank { "Update from SubQ Code" }
+        val text = message.trim().ifBlank { "Update from Falke Code" }
         return withGit { git ->
             git.add().addFilepattern(".").call()
             val status = git.status().call()

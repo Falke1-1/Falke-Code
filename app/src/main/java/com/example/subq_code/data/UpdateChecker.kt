@@ -35,7 +35,7 @@ sealed interface UpdateResult {
  */
 object UpdateChecker {
 
-    private const val TAG = "SubQUpdate"
+    private const val TAG = "FalkeUpdate"
     const val RELEASES_API = "https://api.github.com/repos/Falke1-1/SubQ-Code/releases/latest"
 
     private val client = OkHttpClient.Builder()
@@ -53,7 +53,7 @@ object UpdateChecker {
                 val request = Request.Builder()
                     .url(RELEASES_API)
                     .header("Accept", "application/vnd.github+json")
-                    .header("User-Agent", "SubQ-Code-App")
+                    .header("User-Agent", "Falke-Code-App")
                     .build()
                 client.newCall(request).execute().use { response ->
                     if (!response.isSuccessful) {

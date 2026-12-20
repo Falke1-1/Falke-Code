@@ -154,7 +154,7 @@ class SettingsStore(context: Context) {
         }
 
     var activeProject: String
-        get() = plain.getString("active_project", "subq-code") ?: "subq-code"
+        get() = plain.getString("active_project", "falke-code") ?: "falke-code"
         set(value) {
             plain.edit().putString("active_project", value).apply()
         }
@@ -223,13 +223,13 @@ class SettingsStore(context: Context) {
         }
 
     var gitAuthorName: String
-        get() = plain.getString("git_author_name", "SubQ Code").orEmpty().trim()
+        get() = plain.getString("git_author_name", "Falke Code").orEmpty().trim()
         set(value) {
             plain.edit().putString("git_author_name", value.trim()).apply()
         }
 
     var gitAuthorEmail: String
-        get() = plain.getString("git_author_email", "subq@code.local").orEmpty().trim()
+        get() = plain.getString("git_author_email", "falke@code.local").orEmpty().trim()
         set(value) {
             plain.edit().putString("git_author_email", value.trim()).apply()
         }
@@ -286,7 +286,7 @@ class SettingsStore(context: Context) {
     }
 
     private companion object {
-        const val TAG = "SubQSettings"
+        const val TAG = "FalkeSettings"
         const val ANDROID_KEYSTORE = "AndroidKeyStore"
         const val MCP_KEY_ALIAS = "subq_mcp_token_key"
     }

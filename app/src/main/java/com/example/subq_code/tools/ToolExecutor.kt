@@ -187,11 +187,11 @@ class ToolExecutor(
                 args.optString("query").takeIf { it.isNotBlank() },
                 args.optString("uri").takeIf { it.isNotBlank() }
             )
-            "git_clone" -> gitClone(args.optString("path", "/sdcard/Download/subq-sync"))
+            "git_clone" -> gitClone(args.optString("path", "/sdcard/Download/falke-sync"))
             "git_init" -> gitTool("git_init")
             "git_status" -> gitTool("git_status")
             "git_diff" -> gitTool("git_diff")
-            "git_commit" -> gitTool("git_commit", args.optString("message", "Update from SubQ Code"))
+            "git_commit" -> gitTool("git_commit", args.optString("message", "Update from Falke Code"))
             "git_log" -> gitTool("git_log", limit = args.optInt("limit", 10))
             "git_push" -> gitTool("git_push")
             "git_pull" -> gitTool("git_pull")
@@ -468,7 +468,7 @@ class ToolExecutor(
 
         val buildXml = """
             |<?xml version="1.0" encoding="UTF-8"?>
-            |<!-- Учебный проект NetBeans (Java 8 / Ant), сгенерирован SubQ Code. -->
+            |<!-- Учебный проект NetBeans (Java 8 / Ant), сгенерирован Falke Code. -->
             |<project name="$projectName" default="default" basedir=".">
             |    <description>Builds, tests, and runs the project $projectName.</description>
             |    <import file="nbproject/build-impl.xml"/>
@@ -714,7 +714,7 @@ class ToolExecutor(
 
     private fun gitClone(path: String): String {
         val manager = git ?: return "Git недоступен в этом проекте"
-        val target = resolve(path.ifBlank { "/sdcard/Download/subq-sync" })
+        val target = resolve(path.ifBlank { "/sdcard/Download/falke-sync" })
         return runCatching { manager.cloneTo(target) }.getOrElse { error ->
             val reason = error.message?.lineSequence()?.firstOrNull()?.takeIf { it.isNotBlank() }
                 ?: error.javaClass.simpleName
@@ -1148,10 +1148,10 @@ class ToolExecutor(
         put(
             tool(
                 "git_clone",
-                "Склонировать Git Remote URL из настроек в папку (по умолчанию /sdcard/Download/subq-sync); " +
+                "Склонировать Git Remote URL из настроек в папку (по умолчанию /sdcard/Download/falke-sync); " +
                     "токен и автор коммитов берутся из настроек",
                 JSONObject().apply {
-                    put("path", stringProperty("Необязательно: папка для клона, по умолчанию /sdcard/Download/subq-sync"))
+                    put("path", stringProperty("Необязательно: папка для клона, по умолчанию /sdcard/Download/falke-sync"))
                 },
                 emptyList()
             )

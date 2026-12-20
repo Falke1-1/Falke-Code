@@ -269,7 +269,7 @@ private fun injectViewport(code: String): String {
 private fun openInBrowser(context: Context, html: String) {
     runCatching {
         val dir = File(context.cacheDir, "preview").apply { mkdirs() }
-        val file = File(dir, "subq-preview.html")
+        val file = File(dir, "falke-preview.html")
         file.writeText(html)
         val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
         context.startActivity(

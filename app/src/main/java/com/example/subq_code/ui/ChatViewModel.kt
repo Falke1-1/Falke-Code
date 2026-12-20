@@ -310,7 +310,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
         runCatching { loadSettings() }
-            .onFailure { Log.e("SubQChat", "Не удалось загрузить настройки", it) }
+            .onFailure { Log.e("FalkeChat", "Не удалось загрузить настройки", it) }
         launchSafe {
             val existing = db.chatDao().observeChats().first()
             if (existing.isEmpty()) createChat() else selectChat(existing.first().id)
@@ -325,7 +325,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             } catch (e: CancellationException) {
                 throw e
             } catch (t: Throwable) {
-                Log.e("SubQChat", "Ошибка инициализации", t)
+                Log.e("FalkeChat", "Ошибка инициализации", t)
             }
         }
     }
@@ -1149,7 +1149,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             text.append(
                 "ЖЁСТКОЕ ПРАВИЛО: НИКОГДА не проси у пользователя ссылку на репозиторий или Git Token " +
                     "в чате, если в настройках уже указан Git Remote URL и Git Token configured — сразу " +
-                    "используй локальную папку /sdcard/Download/subq-sync (склонируй туда репозиторий " +
+                    "используй локальную папку /sdcard/Download/falke-sync (склонируй туда репозиторий " +
                     "через git_clone при необходимости) и пушь через встроенные Git-инструменты."
             )
         }
@@ -2155,7 +2155,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             val transcript = toCompress.joinToString("\n\n") { message ->
                 val role = when (message.role) {
                     "user" -> "Пользователь"
-                    "assistant" -> "SubQ"
+                    "assistant" -> "Falke"
                     "tool" -> "Инструмент ${message.toolName ?: ""}"
                     "summary" -> "Сводка"
                     else -> message.role
@@ -2608,7 +2608,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         private const val DEMO_TOOL_RESULT =
             "Создан app/src/test/DemoParserTest.kt · 24 строки · тест на граничные случаи"
         private val DEMO_RESPONSE = """
-## Демо-ответ SubQ Code
+## Демо-ответ Falke Code
 
 Это офлайн-демо: API-ключ не нужен, токены не тратятся. Я разобрал запрос как настоящий агент и подготовил результат.
 
@@ -2649,7 +2649,7 @@ def summarize(items: list[str]) -> dict[str, int]:
                 "продолжай работу до полного завершения."
 
         private const val SYSTEM_PROMPT =
-            "Ты SubQ Code — персональный мобильный ИИ-агент разработчика. Работаешь в песочнице проекта " +
+            "Ты Falke Code — персональный мобильный ИИ-агент разработчика. Работаешь в песочнице проекта " +
                 "«{project}» на Android-телефоне, при разрешении пользователя можешь читать и писать внешние " +
                 "папки (/storage/emulated/0/Documents, Download, Projects и др.) и USB OTG-флешки, " +
                 "подключённые через переходник (/storage/<UUID>/...); список накопителей показывает " +

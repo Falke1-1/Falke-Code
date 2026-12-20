@@ -538,14 +538,14 @@ object OfficeDocumentWriter {
             "<a:chOff x=\"0\" y=\"0\"/><a:chExt cx=\"0\" cy=\"0\"/></a:xfrm></p:grpSpPr>"
 
     private fun themeXml(): String =
-        XML_DECL + "<a:theme xmlns:a=\"$NS_DRAWING\" name=\"SubQ Theme\"><a:themeElements>" +
-            "<a:clrScheme name=\"SubQ\">" +
+        XML_DECL + "<a:theme xmlns:a=\"$NS_DRAWING\" name=\"Falke Theme\"><a:themeElements>" +
+            "<a:clrScheme name=\"Falke\">" +
             "<a:dk1><a:sysClr val=\"windowText\" lastClr=\"000000\"/></a:dk1>" +
             "<a:lt1><a:sysClr val=\"window\" lastClr=\"FFFFFF\"/></a:lt1>" +
             "<a:dk2><a:srgbClr val=\"1F1F1F\"/></a:dk2>" +
             "<a:lt2><a:srgbClr val=\"EEEEEE\"/></a:lt2>" +
-            "<a:accent1><a:srgbClr val=\"0F6B4F\"/></a:accent1>" +
-            "<a:accent2><a:srgbClr val=\"2BE6B0\"/></a:accent2>" +
+            "<a:accent1><a:srgbClr val=\"1D4ED8\"/></a:accent1>" +
+            "<a:accent2><a:srgbClr val=\"4C8DFF\"/></a:accent2>" +
             "<a:accent3><a:srgbClr val=\"A5A5A5\"/></a:accent3>" +
             "<a:accent4><a:srgbClr val=\"FFC000\"/></a:accent4>" +
             "<a:accent5><a:srgbClr val=\"5B9BD5\"/></a:accent5>" +
@@ -553,11 +553,11 @@ object OfficeDocumentWriter {
             "<a:hlink><a:srgbClr val=\"0563C1\"/></a:hlink>" +
             "<a:folHlink><a:srgbClr val=\"954F72\"/></a:folHlink>" +
             "</a:clrScheme>" +
-            "<a:fontScheme name=\"SubQ\">" +
+            "<a:fontScheme name=\"Falke\">" +
             "<a:majorFont><a:latin typeface=\"Calibri Light\"/><a:ea typeface=\"\"/><a:cs typeface=\"\"/></a:majorFont>" +
             "<a:minorFont><a:latin typeface=\"Calibri\"/><a:ea typeface=\"\"/><a:cs typeface=\"\"/></a:minorFont>" +
             "</a:fontScheme>" +
-            "<a:fmtScheme name=\"SubQ\">" +
+            "<a:fmtScheme name=\"Falke\">" +
             "<a:fillStyleLst>" +
             "<a:solidFill><a:schemeClr val=\"phClr\"/></a:solidFill>" +
             "<a:solidFill><a:schemeClr val=\"phClr\"/></a:solidFill>" +

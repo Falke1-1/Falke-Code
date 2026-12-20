@@ -1,7 +1,7 @@
 package com.example.subq_code.ui
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -43,6 +43,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.LocalClipboard
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -54,12 +55,11 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import android.content.ClipData
+import com.example.subq_code.R
 import com.example.subq_code.ui.theme.CodeFontFamily
 import com.example.subq_code.ui.theme.SubQAccent
 import com.example.subq_code.ui.theme.SubQBlack
-import com.example.subq_code.ui.theme.SubQBlueLogo
 import com.example.subq_code.ui.theme.SubQBorder
-import com.example.subq_code.ui.theme.SubQGray
 import com.example.subq_code.ui.theme.SubQGreen
 import com.example.subq_code.ui.theme.SubQMuted
 import com.example.subq_code.ui.theme.SubQNeon
@@ -67,10 +67,9 @@ import com.example.subq_code.ui.theme.SubQOrange
 import com.example.subq_code.ui.theme.SubQSurface
 import com.example.subq_code.ui.theme.SubQSurfaceHigh
 import com.example.subq_code.ui.theme.SubQText
-import com.example.subq_code.ui.theme.SubQYellow
 
-const val APP_VERSION = "3.9.0"
-const val APP_VERSION_LABEL = "v3.9.0 · Personal"
+const val APP_VERSION = "4.0"
+const val APP_VERSION_LABEL = "v4.0 · Personal"
 
 /**
  * Стеклянная панель в стиле iOS Liquid Glass: полупрозрачная подложка,
@@ -144,25 +143,14 @@ fun GlassPanel(
     }
 }
 
-/** Пиксельный X-логотип SubQ из пяти квадратов. */
+/** Мини-знак Falke Code: фирменная буква F_ электрик-синим градиентом. */
 @Composable
-fun SubQLogo(modifier: Modifier = Modifier, size: Dp = 20.dp) {
-    Canvas(modifier = modifier.size(size)) {
-        val gap = this.size.width * 0.055f
-        val cell = (this.size.width - gap * 2f) / 3f
-        fun square(col: Int, row: Int, color: Color) {
-            drawRect(
-                color = color,
-                topLeft = Offset(col * (cell + gap), row * (cell + gap)),
-                size = Size(cell, cell)
-            )
-        }
-        square(0, 0, SubQYellow)
-        square(2, 0, SubQBlueLogo)
-        square(1, 1, SubQGray)
-        square(0, 2, SubQOrange)
-        square(2, 2, SubQGreen)
-    }
+fun FalkeLogo(modifier: Modifier = Modifier, size: Dp = 20.dp) {
+    Image(
+        painter = painterResource(R.drawable.falke_mark),
+        contentDescription = null,
+        modifier = modifier.size(size)
+    )
 }
 
 @Composable
@@ -217,7 +205,7 @@ fun CopyChip(
             .minimumInteractiveComponentSize()
             .clickable {
                 scope.launch {
-                    clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("SubQ Code", text)))
+                    clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("Falke Code", text)))
                     copied = true
                 }
             }
