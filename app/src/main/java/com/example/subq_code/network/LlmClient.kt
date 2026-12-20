@@ -86,6 +86,24 @@ class LlmClient {
         .writeTimeout(3, TimeUnit.SECONDS)
         .build()
 
+    /**
+     * Голосовой режим: первый токен и паузы в стриме не должны держать
+     * пользователя дольше 15 с. Тело ответа читается построчно, поэтому
+     * таймаут сбрасывается на каждой строке SSE.
+     */
+    private val voiceClient = client.newBuilder()
+        .connectTimeout(10, TimeUnit.SECONDS)
+        .readTimeout(15, TimeUnit.SECONDS)
+        .build()
+
+    /** Резервная транскрибация: весь запрос WAV → текст ограничен 10 секундами. */
+    private val sttClient = client.newBuilder()
+        .connectTimeout(5, TimeUnit.SECONDS)
+        .writeTimeout(10, TimeUnit.SECONDS)
+        .readTimeout(10, TimeUnit.SECONDS)
+        .callTimeout(10, TimeUnit.SECONDS)
+        .build()
+
     fun cancel() {
         activeCall?.cancel()
     }
@@ -201,13 +219,19 @@ class LlmClient {
                 .header("User-Agent", USER_AGENT)
                 .post(body)
                 .build()
-            speechClient.newCall(request).execute().use { response ->
+            sttClient.newCall(request).execute().use { response ->
                 val text = response.body?.string().orEmpty()
                 if (!response.isSuccessful) {
+                    // 404/405: провайдер просто не умеет /audio/transcriptions.
+                    val hint = if (response.code == 404 || response.code == 405) {
+                        "провайдер не поддерживает /audio/transcriptions"
+                    } else {
+                        text.take(160)
+                    }
                     return@use Result.failure(
                         LlmHttpException(
                             code = response.code,
-                            message = "HTTP ${response.code} на /audio/transcriptions: ${text.take(200)}",
+                            message = "HTTP ${response.code}: $hint",
                             retryable = response.code == 429 || response.code in 500..599
                         )
                     )
@@ -285,6 +309,8 @@ class LlmClient {
         messages: JSONArray,
         tools: JSONArray?,
         reasoningEffort: String?,
+        /** Голосовой чат: короткие таймауты, чтобы ответ не ждался минуту. */
+        fastMode: Boolean = false,
         onChunk: (StreamChunk) -> Unit
     ): Result<Unit> = withContext(Dispatchers.IO) {
         val batcher = SseChunkBatcher(sink = onChunk)
@@ -309,7 +335,7 @@ class LlmClient {
                 .header("User-Agent", USER_AGENT)
                 .post(body.toString().toRequestBody(JSON_MEDIA_TYPE))
                 .build()
-            val call = client.newCall(request)
+            val call = (if (fastMode) voiceClient else client).newCall(request)
             activeCall = call
             call.execute().use { response ->
                 if (!response.isSuccessful) {

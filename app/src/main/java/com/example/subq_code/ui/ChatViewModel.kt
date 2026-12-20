@@ -76,6 +76,7 @@ import com.example.subq_code.tools.TEACHER_TASK_PATTERN
 import com.example.subq_code.tools.ToolExecutor
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
@@ -93,6 +94,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
@@ -848,10 +850,21 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         val apiKey = settings.apiKey(provider).trim()
         val baseUrl = settings.baseUrl(provider).trim()
         if (apiKey.isEmpty() || baseUrl.isBlank()) return null
-        return llm.transcribe(baseUrl, apiKey, settings.sttModel, wav)
-            .getOrNull()
-            ?.trim()
-            ?.takeIf { it.isNotBlank() }
+        // Жёсткий потолок 10 с на весь запрос: голосовой цикл не должен ждать минуту.
+        val result = withTimeoutOrNull(10_000) {
+            llm.transcribe(baseUrl, apiKey, settings.sttModel, wav)
+        } ?: return null
+        result.exceptionOrNull()?.let { error ->
+            val message = when {
+                error is LlmHttpException && (error.code == 404 || error.code == 405) ->
+                    "Резервный STT недоступен: провайдер не поддерживает /audio/transcriptions"
+                error is LlmHttpException && error.code == 0 ->
+                    "Резервный STT: нет связи или таймаут 10 с"
+                else -> "Резервный STT: ${error.message ?: "ошибка"}"
+            }
+            _state.update { it.copy(error = message, voiceSttAvailable = false) }
+        }
+        return result.getOrNull()?.trim()?.takeIf { it.isNotBlank() }
     }
 
     // ---------------- Доступ и разрешения ----------------
@@ -1646,7 +1659,8 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                     externalStorageRoots(mounts),
                     gitManager(),
                     mounts,
-                    getApplication()
+                    getApplication(),
+                    voiceMode = _state.value.voiceMode
                 )
                 val profileText = userText.ifBlank {
                     _state.value.messages.lastOrNull { it.role == MessageRole.USER }?.content.orEmpty()
@@ -1697,6 +1711,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                     }
                 }
                 var rounds = 0
+                var announcedVoiceSearch = false
                 val loopGuard = ToolLoopGuard()
                 val completedCalls = mutableSetOf<String>()
                 var needsFinalAnswer = true
@@ -1718,7 +1733,8 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                     )
                     val telemetry = RequestTelemetryCollector(chatId, provider.id, model, requestStartedAt)
                     val result = runWithRetry(
-                        baseUrl, apiKey, model, payload, toolsForTurn, turnPlan.reasoningEffort
+                        baseUrl, apiKey, model, payload, toolsForTurn, turnPlan.reasoningEffort,
+                        fastMode = _state.value.voiceMode
                     ) { chunk ->
                         telemetry.onChunk(chunk, System.currentTimeMillis())
                         chunk.promptTokens?.let { tokens ->
@@ -1886,11 +1902,17 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                     }
 
                     for (call in calls) {
+                        val voiceTurn = _state.value.voiceMode
                         _state.update { st ->
                             st.copy(
-                                status = "Инструмент: ${call.name}",
+                                status = if (voiceTurn) voiceStatusFor(call.name) else "Инструмент: ${call.name}",
                                 agentStage = stageForTool(call.name)
                             )
+                        }
+                        // Голосом предупреждаем один раз за ход, чтобы не было тишины.
+                        if (voiceTurn && call.name == "web_search" && !announcedVoiceSearch) {
+                            announcedVoiceSearch = true
+                            _voiceReplies.tryEmit(VoiceReplyEvent.Say("Секунду, гляну новости."))
                         }
                         roundToolCalls++
                         val callKey = loopGuard.key(call.name, call.arguments)
@@ -1912,17 +1934,29 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                                     "Отклонено пользователем"
                                 } else {
                                     val toolStartedAt = System.currentTimeMillis()
-                                    val executed = withContext(Dispatchers.IO) {
-                                        if (mcpTool != null) {
-                                            mcp.callTool(
-                                                mcpTool.server,
-                                                mcpSession.sessionIds[mcpTool.server.id],
-                                                mcpTool.toolName,
-                                                call.arguments
-                                            )
-                                        } else {
-                                            executor.execute(call.name, call.arguments)
+                                    val runTool: suspend () -> String = {
+                                        withContext(Dispatchers.IO) {
+                                            if (mcpTool != null) {
+                                                mcp.callTool(
+                                                    mcpTool.server,
+                                                    mcpSession.sessionIds[mcpTool.server.id],
+                                                    mcpTool.toolName,
+                                                    call.arguments
+                                                )
+                                            } else {
+                                                executor.execute(call.name, call.arguments)
+                                            }
                                         }
+                                    }
+                                    // Голосовой чат: сетевой инструмент не держит ответ дольше 15 с.
+                                    val networkTool = mcpTool != null ||
+                                        call.name == "web_search" || call.name == "fetch_url"
+                                    val executed = if (_state.value.voiceMode && networkTool) {
+                                        val task = viewModelScope.async(Dispatchers.IO) { runTool() }
+                                        withTimeoutOrNull(VOICE_TOOL_TIMEOUT_MS) { task.await() }
+                                            ?: "Инструмент не ответил за 15 с · отвечаю без него"
+                                    } else {
+                                        runTool()
                                     }
                                     roundToolMs += System.currentTimeMillis() - toolStartedAt
                                     executed
@@ -1984,7 +2018,8 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                                 )
                             )
                         }
-                        delay(1600L)
+                        // В голосовом чате не задерживаем разговор: карточку и так видно.
+                        delay(if (_state.value.voiceMode) 250L else 1600L)
                     }
                     recordTelemetry(
                         telemetry.finish(
@@ -2005,7 +2040,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                             status = "Продолжение…"
                         )
                     }
-                    delay(1600L)
+                    delay(if (_state.value.voiceMode) 150L else 1600L)
                 }
                 if (needsFinalAnswer) {
                     // Лимит раундов исчерпан (или модель замолчала): один запрос
@@ -2021,7 +2056,10 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                     )
                     val finalTelemetry = RequestTelemetryCollector(chatId, provider.id, model, finalStartedAt)
                     // tools = emptyList(): провайдер не получает описаний инструментов.
-                    val result = runWithRetry(baseUrl, apiKey, model, payload, JSONArray(), null) { chunk ->
+                    val result = runWithRetry(
+                        baseUrl, apiKey, model, payload, JSONArray(), null,
+                        fastMode = _state.value.voiceMode
+                    ) { chunk ->
                         finalTelemetry.onChunk(chunk, System.currentTimeMillis())
                         chunk.promptTokens?.let { tokens ->
                             lastApiUsageTokens = tokens
@@ -2364,9 +2402,11 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         messages: JSONArray,
         tools: JSONArray?,
         reasoningEffort: String?,
+        /** Голосовой чат: без долгих повторов и с коротким таймаутом первого токена. */
+        fastMode: Boolean = false,
         onChunk: (StreamChunk) -> Unit
     ): Result<Unit> {
-        val delays = listOf(2_000L, 5_000L, 12_000L)
+        val delays = if (fastMode) emptyList() else listOf(2_000L, 5_000L, 12_000L)
         var attempt = 0
         // Модель, единожды ответившая 400 на reasoning_effort, больше его не получает.
         var effort = if (model in reasoningUnsupportedModels) null else reasoningEffort
@@ -2379,7 +2419,8 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                 model = model,
                 messages = messages,
                 tools = tools,
-                reasoningEffort = effort
+                reasoningEffort = effort,
+                fastMode = fastMode
             ) { chunk ->
                 emitted = true
                 onChunk(chunk)
@@ -2701,6 +2742,17 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     private data class ToolCallRequest(val id: String, val name: String, val arguments: String)
 
     companion object {
+        /** Голосовой режим: потолок одного сетевого инструмента, чтобы ответ не ждался минуту. */
+        private const val VOICE_TOOL_TIMEOUT_MS = 15_000L
+
+        /** Статус под жучком, пока инструмент работает в голосовом чате. */
+        private fun voiceStatusFor(name: String): String = when (name) {
+            "web_search" -> "Ищу свежие новости…"
+            "fetch_url" -> "Открываю страницу…"
+            "read_file", "list_files", "search_text" -> "Смотрю проект…"
+            else -> "Выполняю $name…"
+        }
+
         /** Единый дефолтный проект бренда: с пробелом, без подчёркивания. */
         const val DEFAULT_PROJECT_NAME = "Falke Code"
 

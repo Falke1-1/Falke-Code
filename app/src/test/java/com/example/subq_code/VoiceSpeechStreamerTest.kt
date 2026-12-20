@@ -53,6 +53,21 @@ class VoiceSpeechStreamerTest {
     }
 
     @Test
+    fun newlineAndLongFragmentsFlushEarly() {
+        val streamer = VoiceSpeechStreamer()
+        val spoken = mutableListOf<String>()
+        streamer.append("Первая строка списка\nвторая строка ещё пиш") { spoken += it }
+        assertTrue(spoken.any { it.contains("Первая строка") })
+        assertFalse(spoken.any { it.contains("вторая") })
+
+        val long = VoiceSpeechStreamer()
+        val longSpoken = mutableListOf<String>()
+        long.append("слово ".repeat(40)) { longSpoken += it }
+        assertTrue("длинный фрагмент должен озвучиться без точки", longSpoken.isNotEmpty())
+        assertTrue(longSpoken.first().length <= 160)
+    }
+
+    @Test
     fun splitFenceAcrossChunksIsStillDetected() {
         val spoken = collect(listOf("Текст до кода. ``", "`python\nprint(1)\n``", "` После кода."))
         val text = spoken.joinToString(" ")

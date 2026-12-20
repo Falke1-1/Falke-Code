@@ -120,6 +120,9 @@ import kotlin.math.sin
 
 private const val VOICE_TAG = "FalkeVoice"
 
+/** Потолок одного сеанса системного распознавания: дольше 15 с не ждём. */
+private const val LISTEN_WATCHDOG_MS = 15_000L
+
 private const val VOICE_ENGINE_ERROR_RU =
     "Системное распознавание не запустилось (код 5) на HyperOS/MIUI, ColorOS или HarmonyOS. " +
         "Можно включить резервный режим (AudioRecord + Whisper) или разрешить фоновый доступ " +
@@ -209,7 +212,9 @@ data class VoiceChatUi(
     /** Работает резервный контур AudioRecord + STT-endpoint вместо SpeechRecognizer. */
     val fallbackActive: Boolean = false,
     /** У провайдера есть STT endpoint, резервный режим можно включить вручную. */
-    val sttAvailable: Boolean = false
+    val sttAvailable: Boolean = false,
+    /** Записанная реплика ушла на транскрибацию: показываем «Распознаю…». */
+    val transcribing: Boolean = false
 )
 
 /**
@@ -373,6 +378,8 @@ class VoiceChatController(
     private var lastRmsAt = 0L
     /** Хвост эха TTS после перебивания: результаты распознавания в этом окне игнорируются. */
     private var ignoreResultsUntil = 0L
+    /** Поколение прослушивания: старый watchdog не перезапускает новый сеанс. */
+    private var listenGeneration = 0
     private var fallbackMode = false
     /** Отмена была намеренной: её ERROR_CLIENT не должен пугать красной плашкой. */
     private var suppressesNextError = false
@@ -628,6 +635,27 @@ class VoiceChatController(
             listening = false
             update { it.copy(error = "Микрофон недоступен: ${error.message}") }
         }
+        // Watchdog: системный движок на китайских прошивках умеет молча висеть.
+        // Через 15 с без результата принудительно перезапускаем (или уходим в резерв).
+        val generation = ++listenGeneration
+        scope.launch {
+            delay(LISTEN_WATCHDOG_MS)
+            if (released || !listening || generation != listenGeneration) return@launch
+            Log.w(VOICE_TAG, "Распознавание висит ${LISTEN_WATCHDOG_MS} мс · перезапуск")
+            listening = false
+            cancelRecognizer()
+            if (hasSttFallback) {
+                fallbackMode = true
+                update {
+                    it.copy(fallbackActive = true, sttAvailable = true, error = null, inputSettingsHint = false)
+                }
+                startFallbackListening()
+            } else {
+                update {
+                    it.copy(phase = VoicePhase.IDLE, error = "Распознавание не ответило · попробуйте ещё раз")
+                }
+            }
+        }
     }
 
     /** Резервный контур: AudioRecord + VAD → WAV → Whisper/STT endpoint. */
@@ -665,12 +693,16 @@ class VoiceChatController(
             onAudio = { wav ->
                 scope.launch {
                     listening = false
-                    update { it.copy(phase = VoicePhase.THINKING, partial = "", rms = 0f) }
+                    // Сразу видно, что реплика записана и ушла на распознавание.
+                    update {
+                        it.copy(phase = VoicePhase.THINKING, partial = "", rms = 0f, transcribing = true)
+                    }
                     val text = runCatching { transcribeAudio?.invoke(wav) }.getOrNull()?.trim()
                     if (text.isNullOrBlank()) {
                         update {
                             it.copy(
                                 phase = VoicePhase.IDLE,
+                                transcribing = false,
                                 error = "Резервный STT не распознал речь · проверьте Whisper endpoint",
                                 inputSettingsHint = true
                             )
@@ -780,7 +812,10 @@ class VoiceChatController(
             exitByVoiceCommand()
             return
         }
-        update { it.copy(phase = VoicePhase.THINKING, heard = spoken, partial = "", rms = 0f) }
+        // Распознанный текст сразу на экране: видно, что фраза ушла в LLM.
+        update {
+            it.copy(phase = VoicePhase.THINKING, heard = spoken, partial = "", rms = 0f, transcribing = false)
+        }
         playback.awaitingReply = true
         onUserUtterance(spoken)
     }
@@ -1211,7 +1246,7 @@ private fun VoiceChatContent(
     }
     val status = when (ui.phase) {
         VoicePhase.LISTENING -> "Слушаю…"
-        VoicePhase.THINKING -> "Думаю…"
+        VoicePhase.THINKING -> if (ui.transcribing) "Распознаю…" else "Думаю…"
         VoicePhase.SPEAKING -> "Говорю…"
         VoicePhase.IDLE -> "Готов слушать"
     }
