@@ -188,7 +188,9 @@ fun GitHubAuthScreen(
             Spacer(Modifier.height(8.dp))
             when {
                 state.githubLogin.isNotBlank() -> ConnectedGitHubCard(
-                    state = state,
+                    githubLogin = state.githubLogin,
+                    githubAvatar = state.githubAvatar,
+                    githubRepos = state.githubRepos,
                     onLogout = onLogout,
                     onRefreshRepos = onRefreshRepos,
                     onCloneRepo = onCloneRepo
@@ -478,12 +480,14 @@ private fun OpenRouterSetupCard(
 /** Карточка вошедшего аккаунта + быстрый выбор репозитория для клонирования. */
 @Composable
 fun ConnectedGitHubCard(
-    state: ChatUiState,
+    githubLogin: String,
+    githubAvatar: String,
+    githubRepos: List<GitHubRepo>,
     onLogout: () -> Unit,
     onRefreshRepos: () -> Unit,
     onCloneRepo: (GitHubRepo) -> Unit
 ) {
-    val avatar = rememberGitHubAvatar(state.githubAvatar)
+    val avatar = rememberGitHubAvatar(githubAvatar)
     Column(Modifier.fillMaxWidth()) {
         GlassCard(borderColor = SubQAccent.copy(alpha = 0.45f)) {
             Row(
@@ -513,7 +517,7 @@ fun ConnectedGitHubCard(
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
                     Text(
-                        "@${state.githubLogin}",
+                        "@$githubLogin",
                         fontFamily = SerifFontFamily,
                         fontWeight = FontWeight.Medium,
                         style = MaterialTheme.typography.titleMedium,
@@ -557,7 +561,7 @@ fun ConnectedGitHubCard(
             )
         }
         Spacer(Modifier.height(6.dp))
-        if (state.githubRepos.isEmpty()) {
+        if (githubRepos.isEmpty()) {
             Text(
                 "Список пуст · нажмите «Обновить» или создайте репозиторий на GitHub",
                 style = MaterialTheme.typography.bodySmall,
@@ -571,7 +575,7 @@ fun ConnectedGitHubCard(
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                state.githubRepos.forEach { repo ->
+                githubRepos.forEach { repo ->
                     RepoRow(repo = repo, onClone = { onCloneRepo(repo) })
                 }
             }

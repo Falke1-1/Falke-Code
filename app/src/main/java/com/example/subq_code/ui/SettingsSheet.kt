@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -16,9 +17,8 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -34,7 +34,9 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextFieldColors
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -51,12 +53,14 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.subq_code.data.AppTheme
 import com.example.subq_code.data.GitHubRepo
+import com.example.subq_code.data.McpServerEntity
 import com.example.subq_code.data.ProviderProfile
 import com.example.subq_code.data.ThinkingMode
 import com.example.subq_code.data.VoiceProfile
@@ -72,10 +76,137 @@ import com.example.subq_code.ui.theme.SubQSurface
 import com.example.subq_code.ui.theme.SubQSurfaceHigh
 import com.example.subq_code.ui.theme.SubQText
 
+/**
+ * Срез состояния, нужный только шторке настроек: каждая секция получает
+ * свои неизменяемые поля и не зависит от остальных частей ChatUiState.
+ */
+@Immutable
+data class SettingsUiState(
+    val appTheme: AppTheme,
+    val provider: ProviderProfile,
+    val modelId: String,
+    val baseUrl: String,
+    val hasApiKey: Boolean,
+    val githubLogin: String,
+    val githubAvatar: String,
+    val githubRepos: List<GitHubRepo>,
+    val hasGitToken: Boolean,
+    val gitRemoteUrl: String,
+    val gitAuthorName: String,
+    val gitAuthorEmail: String,
+    val contextLimit: Int,
+    val contextPercent: Float,
+    val thinkingMode: ThinkingMode,
+    val permissionMode: String,
+    val externalAccess: Boolean,
+    val hasElevenKey: Boolean,
+    val elevenError: String?,
+    val voiceId: String,
+    val mcpServers: List<McpServerEntity>,
+    val language: AppLanguage
+)
+
+fun ChatUiState.toSettingsUiState(): SettingsUiState = SettingsUiState(
+    appTheme = appTheme,
+    provider = provider,
+    modelId = modelId,
+    baseUrl = baseUrl,
+    hasApiKey = hasApiKey,
+    githubLogin = githubLogin,
+    githubAvatar = githubAvatar,
+    githubRepos = githubRepos,
+    hasGitToken = hasGitToken,
+    gitRemoteUrl = gitRemoteUrl,
+    gitAuthorName = gitAuthorName,
+    gitAuthorEmail = gitAuthorEmail,
+    contextLimit = contextLimit,
+    contextPercent = contextPercent,
+    thinkingMode = thinkingMode,
+    permissionMode = permissionMode,
+    externalAccess = externalAccess,
+    hasElevenKey = hasElevenKey,
+    elevenError = elevenError,
+    voiceId = voiceId,
+    mcpServers = mcpServers,
+    language = language
+)
+
+/**
+ * Введённые, но ещё не сохранённые значения шторки. Живут на уровне SettingsSheet,
+ * поэтому переживают выгрузку секции LazyColumn; чтение/запись свойств происходит
+ * внутри соответствующей секции и не перерисовывает соседние карточки.
+ */
+@Stable
+private class AccountInputs(
+    initialRemote: String,
+    initialAuthor: String,
+    initialEmail: String
+) {
+    var gitRemote by mutableStateOf(initialRemote)
+    var gitToken by mutableStateOf("")
+    var gitAuthor by mutableStateOf(initialAuthor)
+    var gitEmail by mutableStateOf(initialEmail)
+}
+
+@Stable
+private class AiInputs(initialModel: String, initialBaseUrl: String) {
+    var apiKey by mutableStateOf("")
+    var model by mutableStateOf(initialModel)
+    var baseUrl by mutableStateOf(initialBaseUrl)
+}
+
+@Stable
+private class ToolsInputs {
+    var elevenKey by mutableStateOf("")
+    var mcpName by mutableStateOf("")
+    var mcpUrl by mutableStateOf("")
+    var mcpToken by mutableStateOf("")
+    var mcpAuthHeader by mutableStateOf("Authorization")
+    var mcpTransport by mutableStateOf("http")
+}
+
+@Immutable
+private data class AccountSectionState(
+    val githubLogin: String,
+    val githubAvatar: String,
+    val githubRepos: List<GitHubRepo>,
+    val hasGitToken: Boolean,
+    val gitRemoteUrl: String,
+    val gitAuthorName: String,
+    val gitAuthorEmail: String
+)
+
+@Immutable
+private data class AiSectionState(
+    val provider: ProviderProfile,
+    val modelId: String,
+    val baseUrl: String,
+    val hasApiKey: Boolean
+)
+
+@Immutable
+private data class AppearanceSectionState(
+    val theme: AppTheme,
+    val language: AppLanguage
+)
+
+@Immutable
+private data class ToolsSectionState(
+    val contextLimit: Int,
+    val contextPercent: Float,
+    val thinkingMode: ThinkingMode,
+    val permissionMode: String,
+    val externalAccess: Boolean,
+    val hasElevenKey: Boolean,
+    val elevenError: String?,
+    val voiceId: String,
+    val mcpServers: List<McpServerEntity>
+)
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsSheet(
-    state: ChatUiState,
+    state: SettingsUiState,
     onDismiss: () -> Unit,
     onSelectProvider: (ProviderProfile) -> Unit,
     onOpenModelPicker: () -> Unit,
@@ -101,37 +232,14 @@ fun SettingsSheet(
     onRefreshGithubRepos: () -> Unit = {},
     onCloneGithubRepo: (GitHubRepo) -> Unit = {}
 ) {
-    val s = LocalAppStrings.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val scrollState = rememberScrollState()
     val terminal = state.appTheme == AppTheme.PRO_TERMINAL
-    var apiKey by remember { mutableStateOf("") }
-    var elevenKey by remember { mutableStateOf("") }
-    var model by remember { mutableStateOf(state.modelId) }
-    var baseUrl by remember { mutableStateOf(state.baseUrl) }
-    var gitRemote by remember { mutableStateOf(state.gitRemoteUrl) }
-    var gitToken by remember { mutableStateOf("") }
-    var gitAuthor by remember { mutableStateOf(state.gitAuthorName) }
-    var gitEmail by remember { mutableStateOf(state.gitAuthorEmail) }
-    var mcpName by remember { mutableStateOf("") }
-    var mcpUrl by remember { mutableStateOf("") }
-    var mcpToken by remember { mutableStateOf("") }
-    var mcpAuthHeader by remember { mutableStateOf("Authorization") }
-    var mcpTransport by remember { mutableStateOf("http") }
 
-    LaunchedEffect(state.provider.id) {
-        apiKey = ""
-        model = state.modelId
-        baseUrl = state.baseUrl
+    val accountInputs = remember {
+        AccountInputs(state.gitRemoteUrl, state.gitAuthorName, state.gitAuthorEmail)
     }
-    LaunchedEffect(state.modelId) {
-        model = state.modelId
-    }
-    LaunchedEffect(state.gitRemoteUrl, state.gitAuthorName, state.gitAuthorEmail) {
-        gitRemote = state.gitRemoteUrl
-        gitAuthor = state.gitAuthorName
-        gitEmail = state.gitAuthorEmail
-    }
+    val aiInputs = remember { AiInputs(state.modelId, state.baseUrl) }
+    val toolsInputs = remember { ToolsInputs() }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -141,637 +249,958 @@ fun SettingsSheet(
         scrimColor = SubQScrim,
         dragHandle = { BottomSheetDefaults.DragHandle(color = SubQBorder) }
     ) {
-        Column(
-            Modifier
+        // Ленивый список: на Helio G99 компонуются только видимые секции,
+        // а не все 4 тяжёлые карточки разом при открытии шторки.
+        LazyColumn(
+            modifier = Modifier
                 .fillMaxWidth()
-                .navigationBarsPadding()
-                .padding(horizontal = 18.dp)
-                .padding(bottom = 28.dp)
-                .verticalScroll(scrollState),
+                .navigationBarsPadding(),
+            contentPadding = PaddingValues(
+                start = 18.dp,
+                end = 18.dp,
+                top = 4.dp,
+                bottom = 28.dp
+            ),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                FalkeLogo(size = 24.dp)
-                Spacer(Modifier.width(10.dp))
-                Column(Modifier.weight(1f)) {
-                    Text("Настройки", style = MaterialTheme.typography.titleLarge)
-                    Text(
-                        s.t(
-                            "Провайдеры, GitHub, тема и инструменты",
-                            "Providers, GitHub, theme and tools"
-                        ),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = SubQMuted
-                    )
-                }
-                VersionBadge(compact = true)
+            item(key = "settings_header") {
+                SettingsHeader()
             }
 
-            // 1. Аккаунт и GitHub
-            SettingsSection(
-                title = s.t("Аккаунт и GitHub", "Account & GitHub"),
-                subtitle = s.t(
-                    "Статус подключения, аватар, @username и клонирование репо",
-                    "Connection status, avatar, @username and repo cloning"
-                ),
-                icon = SettingsSectionIcon.ACCOUNT,
-                tint = SubQAccent,
-                terminal = terminal
-            ) {
-                if (state.githubLogin.isNotBlank()) {
-                    ConnectedGitHubCard(
-                        state = state,
-                        onLogout = onGithubLogout,
-                        onRefreshRepos = onRefreshGithubRepos,
-                        onCloneRepo = onCloneGithubRepo
-                    )
-                } else {
-                    Text(
-                        s.t(
-                            "Войдите через свой GitHub: токен сам подставится в Git и откроет ваши репозитории.",
-                            "Sign in with GitHub: the token is wired into Git and unlocks your repositories."
-                        ),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = SubQMuted
-                    )
-                    OutlinedButton(
-                        onClick = onGithubLogin,
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(s.t("Войти через GitHub", "Sign in with GitHub"), color = SubQAccent)
-                    }
-                }
-                SettingsDivider()
-                Text(
-                    s.t("Git проекта", "Project Git"),
-                    style = MaterialTheme.typography.titleSmall,
-                    color = SubQText
-                )
-                OutlinedTextField(
-                    value = gitRemote,
-                    onValueChange = { gitRemote = it },
-                    label = { Text("Git Remote URL (HTTPS)") },
-                    placeholder = { Text("https://github.com/user/repo.git") },
-                    modifier = Modifier.fillMaxWidth(),
-                    singleLine = true,
-                    colors = subqFieldColors()
-                )
-                OutlinedTextField(
-                    value = gitToken,
-                    onValueChange = { gitToken = it },
-                    label = { Text("Git Token (PAT)") },
-                    placeholder = {
-                        Text(
-                            if (state.hasGitToken) "Токен сохранён. Введите новый, чтобы заменить"
-                            else "ghp_…"
-                        )
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                    singleLine = true,
-                    visualTransformation = PasswordVisualTransformation(),
-                    colors = subqFieldColors()
-                )
-                OutlinedTextField(
-                    value = gitAuthor,
-                    onValueChange = { gitAuthor = it },
-                    label = { Text("Автор коммитов") },
-                    modifier = Modifier.fillMaxWidth(),
-                    singleLine = true,
-                    colors = subqFieldColors()
-                )
-                OutlinedTextField(
-                    value = gitEmail,
-                    onValueChange = { gitEmail = it },
-                    label = { Text("Email автора") },
-                    modifier = Modifier.fillMaxWidth(),
-                    singleLine = true,
-                    colors = subqFieldColors()
-                )
-                Button(
-                    onClick = { onSaveGit(gitRemote, gitToken, gitAuthor, gitEmail) },
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = SubQAccent,
-                        contentColor = SubQBlack
+            item(key = "section_account") {
+                AccountSection(
+                    state = AccountSectionState(
+                        githubLogin = state.githubLogin,
+                        githubAvatar = state.githubAvatar,
+                        githubRepos = state.githubRepos,
+                        hasGitToken = state.hasGitToken,
+                        gitRemoteUrl = state.gitRemoteUrl,
+                        gitAuthorName = state.gitAuthorName,
+                        gitAuthorEmail = state.gitAuthorEmail
                     ),
-                    shape = RoundedCornerShape(12.dp)
-                ) {
-                    Text(s.t("Сохранить Git", "Save Git"))
-                }
-                Text(
-                    s.t(
-                        "JGit работает полностью на телефоне: коммиты локально, push/pull в облако. Токен хранится в EncryptedSharedPreferences.",
-                        "JGit runs fully on the phone: commits locally, push/pull to the cloud. The token is stored in EncryptedSharedPreferences."
-                    ),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = SubQMuted
-                )
-            }
-
-            // 2. Провайдер и модель AI
-            SettingsSection(
-                title = s.t("Провайдер и модель AI", "AI provider & model"),
-                subtitle = s.t(
-                    "Провайдер, API-ключ, модель и Base URL",
-                    "Provider, API key, model and Base URL"
-                ),
-                icon = SettingsSectionIcon.AI,
-                tint = state.provider.brand().accent,
-                terminal = terminal
-            ) {
-                Text(
-                    s.t("Выберите провайдера", "Choose a provider"),
-                    style = MaterialTheme.typography.labelLarge,
-                    color = SubQMuted
-                )
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    ProviderProfile.entries.forEach { provider ->
-                        ProviderBrandCard(
-                            provider = provider,
-                            selected = state.provider == provider,
-                            terminal = terminal,
-                            onClick = { onSelectProvider(provider) }
-                        )
-                    }
-                }
-                OutlinedTextField(
-                    value = apiKey,
-                    onValueChange = { apiKey = it },
-                    label = { Text("API-ключ ${state.provider.label}") },
-                    placeholder = {
-                        Text(
-                            if (state.hasApiKey) "Ключ сохранён. Введите новый, чтобы заменить"
-                            else "sk-…"
-                        )
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                    singleLine = true,
-                    visualTransformation = PasswordVisualTransformation(),
-                    colors = subqFieldColors()
-                )
-                ModelPickerRow(
-                    provider = state.provider,
-                    model = model,
+                    inputs = accountInputs,
                     terminal = terminal,
-                    onClick = onOpenModelPicker
-                )
-                OutlinedTextField(
-                    value = baseUrl,
-                    onValueChange = { baseUrl = it },
-                    label = { Text("Base URL") },
-                    placeholder = {
-                        Text(state.provider.defaultBaseUrl.ifBlank { "https://api.example.com/v1" })
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                    singleLine = true,
-                    colors = subqFieldColors()
-                )
-                Text(
-                    "Для SubQ, OpenRouter и Custom адрес можно изменить. Polza.ai использует https://api.polza.ai/api/v1.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = SubQMuted
-                )
-                if (state.provider == ProviderProfile.OPENROUTER) {
-                    OutlinedButton(
-                        onClick = onOpenOpenRouter,
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(
-                            "Получить бесплатный ключ OpenRouter за 15 сек",
-                            color = OpenRouterLime
-                        )
-                    }
-                }
-                Button(
-                    onClick = { onSave(state.provider, apiKey, model, baseUrl) },
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = SubQAccent,
-                        contentColor = SubQBlack
-                    ),
-                    shape = RoundedCornerShape(12.dp)
-                ) {
-                    Text(s.t("Сохранить", "Save"))
-                }
-                Text(
-                    "Быстрое переключение: выберите профиль и нажмите «Сохранить». Ключи разных провайдеров хранятся отдельно.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = SubQMuted
+                    onGithubLogin = onGithubLogin,
+                    onGithubLogout = onGithubLogout,
+                    onRefreshGithubRepos = onRefreshGithubRepos,
+                    onCloneGithubRepo = onCloneGithubRepo,
+                    onSaveGit = onSaveGit
                 )
             }
 
-            // 3. Режим и внешний вид
-            SettingsSection(
-                title = s.t("Режим и внешний вид", "Mode & appearance"),
-                subtitle = s.t("Тема интерфейса и язык", "Interface theme and language"),
-                icon = SettingsSectionIcon.APPEARANCE,
-                tint = OpenRouterLime,
-                terminal = terminal
-            ) {
-                Text(
-                    s.t("Тема интерфейса", "Interface theme"),
-                    style = MaterialTheme.typography.labelLarge,
-                    color = SubQMuted
-                )
-                Row(
-                    Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    AppTheme.entries.forEach { theme ->
-                        ThemeOptionCard(
-                            theme = theme,
-                            selected = state.appTheme == theme,
-                            modifier = Modifier.weight(1f),
-                            onClick = { onSetTheme(theme) }
-                        )
-                    }
-                }
-                Text(
-                    if (terminal) {
-                        "Pro Terminal: плотные панели, острые углы, моноширинные акценты и сетка."
-                    } else {
-                        "Liquid Glass: стеклянные карточки, мягкие градиенты и скругления."
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = SubQMuted
-                )
-                SettingsDivider()
-                Text(
-                    s.t("Язык / Language", "Language / Язык"),
-                    style = MaterialTheme.typography.labelLarge,
-                    color = SubQMuted
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(
-                        selected = state.language == AppLanguage.RU,
-                        onClick = { onSetLanguage(AppLanguage.RU) },
-                        label = { Text("Русский") }
-                    )
-                    FilterChip(
-                        selected = state.language == AppLanguage.EN,
-                        onClick = { onSetLanguage(AppLanguage.EN) },
-                        label = { Text("English") }
-                    )
-                }
-                Text(
-                    s.t(
-                        "При первом запуске язык определяется по системе: русский → Русский, остальные → English.",
-                        "On first launch the language follows the system: Russian → Русский, everything else → English."
+            item(key = "section_ai") {
+                AiSection(
+                    state = AiSectionState(
+                        provider = state.provider,
+                        modelId = state.modelId,
+                        baseUrl = state.baseUrl,
+                        hasApiKey = state.hasApiKey
                     ),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = SubQMuted
+                    inputs = aiInputs,
+                    terminal = terminal,
+                    onSelectProvider = onSelectProvider,
+                    onOpenModelPicker = onOpenModelPicker,
+                    onSave = onSave,
+                    onOpenOpenRouter = onOpenOpenRouter
                 )
             }
 
-            // 4. Инструменты и система
-            SettingsSection(
-                title = s.t("Инструменты и система", "Tools & system"),
-                subtitle = s.t(
-                    "Обновления, контекст, голос, файлы и MCP",
-                    "Updates, context, voice, files and MCP"
-                ),
-                icon = SettingsSectionIcon.SYSTEM,
-                tint = Color(0xFF4ADE80),
-                terminal = terminal
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text(
-                            s.t("Обновления", "Updates"),
-                            style = MaterialTheme.typography.titleSmall,
-                            color = SubQText
-                        )
-                        Text(
-                            s.t("Текущая версия", "Current version") + " $APP_VERSION · Personal",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = SubQMuted
-                        )
-                    }
-                    VersionBadge(compact = true)
-                }
-                OutlinedButton(
-                    onClick = onCheckUpdates,
-                    enabled = !checkingUpdates,
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp)
-                ) {
-                    Text(
-                        if (checkingUpdates) s.t("Проверяю обновления…", "Checking for updates…")
-                        else s.t("Проверить обновления", "Check for updates")
-                    )
-                }
-
-                SettingsDivider()
-                Text(
-                    s.t("Параметры контекста", "Context parameters"),
-                    style = MaterialTheme.typography.titleSmall,
-                    color = SubQText
-                )
-                Row(
-                    Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    ContextStat(
-                        label = s.t("Лимит", "Limit"),
-                        value = if (state.contextLimit > 0) formatTokenShort(state.contextLimit) else "авто",
-                        modifier = Modifier.weight(1f)
-                    )
-                    ContextStat(
-                        label = s.t("Занято", "Used"),
-                        value = "${(state.contextPercent * 100).toInt()}%",
-                        modifier = Modifier.weight(1f)
-                    )
-                    ContextStat(
-                        label = s.t("Режим", "Mode"),
-                        value = when (state.thinkingMode) {
-                            ThinkingMode.AUTO -> s.t("Авто", "Auto")
-                            ThinkingMode.FAST -> s.t("Быстро", "Fast")
-                            ThinkingMode.DEEP -> s.t("Глубокое", "Deep")
-                        },
-                        modifier = Modifier.weight(1.2f)
-                    )
-                }
-                Text(
-                    s.t("Режим ответа", "Response mode"),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = SubQMuted
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    ThinkingMode.entries.forEach { mode ->
-                        FilterChip(
-                            selected = state.thinkingMode == mode,
-                            onClick = { onSetThinkingMode(mode) },
-                            label = {
-                                Text(
-                                    when (mode) {
-                                        ThinkingMode.AUTO -> s.t("Авто", "Auto")
-                                        ThinkingMode.FAST -> s.t("Быстро", "Fast")
-                                        ThinkingMode.DEEP -> s.t("Глубокое", "Deep")
-                                    }
-                                )
-                            }
-                        )
-                    }
-                }
-                Text(
-                    s.t(
-                        "«Авто» выбирает Быстро для простого диалога и Глубокое для кода, файлов, Git и фото. Лимит контекста берётся из каталога модели или ответа API.",
-                        "Auto picks Fast for simple chat and Deep for code, files, Git and photos. The context limit comes from the model catalog or the API."
+            item(key = "section_appearance") {
+                AppearanceSection(
+                    state = AppearanceSectionState(
+                        theme = state.appTheme,
+                        language = state.language
                     ),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = SubQMuted
+                    terminal = terminal,
+                    onSetTheme = onSetTheme,
+                    onSetLanguage = onSetLanguage
                 )
+            }
 
-                SettingsDivider()
-                Text(
-                    s.t("Доступ агента", "Agent access"),
-                    style = MaterialTheme.typography.titleSmall,
-                    color = SubQText
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(
-                        selected = state.permissionMode == "ask",
-                        onClick = { onSetPermissionMode("ask") },
-                        label = { Text("Спрашивать") }
-                    )
-                    FilterChip(
-                        selected = state.permissionMode == "full",
-                        onClick = { onSetPermissionMode("full") },
-                        label = { Text("Полный доступ") }
-                    )
-                }
-                Text(
-                    "Чтение и поиск выполняются сразу. В режиме «Спрашивать» shell, удаление файлов, запись вне " +
-                        "песочницы и откат Git подтверждаются карточкой: «Разрешить один раз / в этом чате / Отклонить».",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = SubQMuted
-                )
-                OutlinedButton(
-                    onClick = onOpenStorageSettings,
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp)
-                ) {
-                    Text(
-                        if (state.externalAccess) "Доступ ко всем файлам выдан ✓"
-                        else "Выдать доступ ко всем файлам",
-                        color = if (state.externalAccess) SubQAccent else SubQText
-                    )
-                }
-                Text(
-                    "Внешние папки: Documents, Download, Projects и другие. Системные разделы Android остаются закрытыми.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = SubQMuted
-                )
-
-                SettingsDivider()
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        s.t("Голосовой чат / ElevenLabs", "Voice chat / ElevenLabs"),
-                        style = MaterialTheme.typography.titleSmall,
-                        color = SubQText,
-                        modifier = Modifier.weight(1f)
-                    )
-                    FreeApiBadge()
-                }
-                Text(
-                    "Живые русские голоса ElevenLabs (eleven_flash_v2_5) с MP3-кэшем: повторные фразы " +
-                        "звучат мгновенно и бесплатно. Без ключа или сети жучок говорит системным TTS.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = SubQMuted
-                )
-                OutlinedTextField(
-                    value = elevenKey,
-                    onValueChange = { elevenKey = it },
-                    label = { Text("ElevenLabs API Key") },
-                    placeholder = {
-                        Text(
-                            if (state.hasElevenKey) "Ключ сохранён. Введите новый, чтобы заменить"
-                            else "xi-…"
-                        )
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                    singleLine = true,
-                    visualTransformation = PasswordVisualTransformation(),
-                    colors = subqFieldColors()
-                )
-                Button(
-                    onClick = {
-                        onSaveElevenKey(elevenKey)
-                        elevenKey = ""
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = SubQAccent,
-                        contentColor = SubQBlack
+            item(key = "section_tools") {
+                ToolsSection(
+                    state = ToolsSectionState(
+                        contextLimit = state.contextLimit,
+                        contextPercent = state.contextPercent,
+                        thinkingMode = state.thinkingMode,
+                        permissionMode = state.permissionMode,
+                        externalAccess = state.externalAccess,
+                        hasElevenKey = state.hasElevenKey,
+                        elevenError = state.elevenError,
+                        voiceId = state.voiceId,
+                        mcpServers = state.mcpServers
                     ),
-                    shape = RoundedCornerShape(12.dp)
-                ) {
-                    Text("Сохранить ключ")
-                }
-                state.elevenError?.let { message ->
-                    Text(
-                        message,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = SubQError
-                    )
-                }
-                Text(
-                    s.t("Встроенные (Free API)", "Built-in (Free API)"),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = SubQMuted
-                )
-                VoiceChipStrip(
-                    selectedId = state.voiceId,
-                    onSelect = { voice ->
-                        onSelectVoice(voice)
-                        onPreviewVoice(voice)
-                    }
-                )
-
-                SettingsDivider()
-                Text(
-                    s.t("MCP-серверы", "MCP servers"),
-                    style = MaterialTheme.typography.titleSmall,
-                    color = SubQText
-                )
-                Text(
-                    "Удалённые MCP-серверы (Streamable HTTP / SSE). Инструменты подключаются на старт " +
-                        "хода и передаются модели только в режиме «Глубокое», чтобы не ломать Prefix Cache " +
-                        "в быстром ответе. Жёсткий таймаут: 30 с.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = SubQMuted
-                )
-                if (state.mcpServers.isEmpty()) {
-                    Text(
-                        "Пока нет серверов. Добавьте URL и токен ниже.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = SubQMuted
-                    )
-                } else {
-                    state.mcpServers.forEach { server ->
-                        Surface(
-                            color = SubQSurfaceHigh.copy(alpha = 0.7f),
-                            shape = RoundedCornerShape(14.dp),
-                            border = BorderStroke(1.dp, SubQBorder),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Row(
-                                Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column(Modifier.weight(1f)) {
-                                    Text(
-                                        server.name,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = SubQText,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Text(
-                                        "${server.transport.uppercase()} · ${server.url}",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = SubQMuted,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                                Text(
-                                    if (server.enabled) "вкл" else "выкл",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = if (server.enabled) SubQAccent else SubQMuted,
-                                    modifier = Modifier
-                                        .clickable { onToggleMcp(server.id, !server.enabled) }
-                                        .padding(horizontal = 8.dp, vertical = 6.dp)
-                                )
-                                Text(
-                                    "✕",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = SubQError,
-                                    modifier = Modifier
-                                        .clickable { onDeleteMcp(server.id) }
-                                        .padding(8.dp)
-                                )
-                            }
-                        }
-                    }
-                }
-                OutlinedTextField(
-                    value = mcpName,
-                    onValueChange = { mcpName = it },
-                    label = { Text("Имя сервера (namespace mcp__<имя>__)") },
-                    placeholder = { Text("github") },
-                    modifier = Modifier.fillMaxWidth(),
-                    singleLine = true,
-                    colors = subqFieldColors()
-                )
-                OutlinedTextField(
-                    value = mcpUrl,
-                    onValueChange = { mcpUrl = it },
-                    label = { Text("URL MCP-сервера") },
-                    placeholder = { Text("https://mcp.example.com/mcp") },
-                    modifier = Modifier.fillMaxWidth(),
-                    singleLine = true,
-                    colors = subqFieldColors()
-                )
-                OutlinedTextField(
-                    value = mcpToken,
-                    onValueChange = { mcpToken = it },
-                    label = { Text("Токен / значение заголовка") },
-                    placeholder = { Text("Bearer … или ghp_…") },
-                    modifier = Modifier.fillMaxWidth(),
-                    singleLine = true,
-                    visualTransformation = PasswordVisualTransformation(),
-                    colors = subqFieldColors()
-                )
-                OutlinedTextField(
-                    value = mcpAuthHeader,
-                    onValueChange = { mcpAuthHeader = it },
-                    label = { Text("Заголовок авторизации") },
-                    placeholder = { Text("Authorization") },
-                    modifier = Modifier.fillMaxWidth(),
-                    singleLine = true,
-                    colors = subqFieldColors()
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(
-                        selected = mcpTransport == "http",
-                        onClick = { mcpTransport = "http" },
-                        label = { Text("HTTP") }
-                    )
-                    FilterChip(
-                        selected = mcpTransport == "sse",
-                        onClick = { mcpTransport = "sse" },
-                        label = { Text("SSE") }
-                    )
-                }
-                Button(
-                    onClick = {
-                        onSaveMcp(null, mcpName, mcpUrl, mcpTransport, mcpAuthHeader, mcpToken)
-                        mcpName = ""
-                        mcpUrl = ""
-                        mcpToken = ""
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = SubQAccent,
-                        contentColor = SubQBlack
-                    ),
-                    shape = RoundedCornerShape(12.dp)
-                ) {
-                    Text("Добавить MCP-сервер")
-                }
-                Text(
-                    "Токен шифруется Android Keystore (AES256-GCM) и никогда не пишется в логи или промпт. " +
-                        "Изменяющие MCP-инструменты подтверждаются карточкой.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = SubQMuted
+                    inputs = toolsInputs,
+                    terminal = terminal,
+                    checkingUpdates = checkingUpdates,
+                    onCheckUpdates = onCheckUpdates,
+                    onSetPermissionMode = onSetPermissionMode,
+                    onOpenStorageSettings = onOpenStorageSettings,
+                    onSetThinkingMode = onSetThinkingMode,
+                    onSelectVoice = onSelectVoice,
+                    onPreviewVoice = onPreviewVoice,
+                    onSaveElevenKey = onSaveElevenKey,
+                    onSaveMcp = onSaveMcp,
+                    onDeleteMcp = onDeleteMcp,
+                    onToggleMcp = onToggleMcp
                 )
             }
         }
     }
 }
+
+@Composable
+private fun SettingsHeader() {
+    val s = LocalAppStrings.current
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        FalkeLogo(size = 24.dp)
+        Spacer(Modifier.width(10.dp))
+        Column(Modifier.weight(1f)) {
+            Text("Настройки", style = MaterialTheme.typography.titleLarge)
+            Text(
+                s.t(
+                    "Провайдеры, GitHub, тема и инструменты",
+                    "Providers, GitHub, theme and tools"
+                ),
+                style = MaterialTheme.typography.bodySmall,
+                color = SubQMuted
+            )
+        }
+        VersionBadge(compact = true)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 1. Аккаунт и GitHub
+// ---------------------------------------------------------------------------
+
+@Composable
+private fun AccountSection(
+    state: AccountSectionState,
+    inputs: AccountInputs,
+    terminal: Boolean,
+    onGithubLogin: () -> Unit,
+    onGithubLogout: () -> Unit,
+    onRefreshGithubRepos: () -> Unit,
+    onCloneGithubRepo: (GitHubRepo) -> Unit,
+    onSaveGit: (String, String, String, String) -> Unit
+) {
+    val s = LocalAppStrings.current
+    LaunchedEffect(state.gitRemoteUrl, state.gitAuthorName, state.gitAuthorEmail) {
+        inputs.gitRemote = state.gitRemoteUrl
+        inputs.gitAuthor = state.gitAuthorName
+        inputs.gitEmail = state.gitAuthorEmail
+    }
+    SettingsSection(
+        title = s.t("Аккаунт и GitHub", "Account & GitHub"),
+        subtitle = s.t(
+            "Статус подключения, аватар, @username и клонирование репо",
+            "Connection status, avatar, @username and repo cloning"
+        ),
+        icon = SettingsSectionIcon.ACCOUNT,
+        tint = SubQAccent,
+        terminal = terminal
+    ) {
+        if (state.githubLogin.isNotBlank()) {
+            ConnectedGitHubCard(
+                githubLogin = state.githubLogin,
+                githubAvatar = state.githubAvatar,
+                githubRepos = state.githubRepos,
+                onLogout = onGithubLogout,
+                onRefreshRepos = onRefreshGithubRepos,
+                onCloneRepo = onCloneGithubRepo
+            )
+        } else {
+            Text(
+                s.t(
+                    "Войдите через свой GitHub: токен сам подставится в Git и откроет ваши репозитории.",
+                    "Sign in with GitHub: the token is wired into Git and unlocks your repositories."
+                ),
+                style = MaterialTheme.typography.bodySmall,
+                color = SubQMuted
+            )
+            OutlinedButton(
+                onClick = onGithubLogin,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(s.t("Войти через GitHub", "Sign in with GitHub"), color = SubQAccent)
+            }
+        }
+        SettingsDivider()
+        GitProjectFields(
+            inputs = inputs,
+            hasGitToken = state.hasGitToken,
+            onSaveGit = onSaveGit
+        )
+    }
+}
+
+/** Поля Git изолированы: ввод символа перерисовывает только этот блок. */
+@Composable
+private fun GitProjectFields(
+    inputs: AccountInputs,
+    hasGitToken: Boolean,
+    onSaveGit: (String, String, String, String) -> Unit
+) {
+    val s = LocalAppStrings.current
+    Text(
+        s.t("Git проекта", "Project Git"),
+        style = MaterialTheme.typography.titleSmall,
+        color = SubQText
+    )
+    OutlinedTextField(
+        value = inputs.gitRemote,
+        onValueChange = { inputs.gitRemote = it },
+        label = { Text("Git Remote URL (HTTPS)") },
+        placeholder = { Text("https://github.com/user/repo.git") },
+        modifier = Modifier.fillMaxWidth(),
+        singleLine = true,
+        colors = subqFieldColors()
+    )
+    OutlinedTextField(
+        value = inputs.gitToken,
+        onValueChange = { inputs.gitToken = it },
+        label = { Text("Git Token (PAT)") },
+        placeholder = {
+            Text(
+                if (hasGitToken) "Токен сохранён. Введите новый, чтобы заменить"
+                else "ghp_…"
+            )
+        },
+        modifier = Modifier.fillMaxWidth(),
+        singleLine = true,
+        visualTransformation = PasswordVisualTransformation(),
+        colors = subqFieldColors()
+    )
+    OutlinedTextField(
+        value = inputs.gitAuthor,
+        onValueChange = { inputs.gitAuthor = it },
+        label = { Text("Автор коммитов") },
+        modifier = Modifier.fillMaxWidth(),
+        singleLine = true,
+        colors = subqFieldColors()
+    )
+    OutlinedTextField(
+        value = inputs.gitEmail,
+        onValueChange = { inputs.gitEmail = it },
+        label = { Text("Email автора") },
+        modifier = Modifier.fillMaxWidth(),
+        singleLine = true,
+        colors = subqFieldColors()
+    )
+    Button(
+        onClick = {
+            onSaveGit(
+                inputs.gitRemote,
+                inputs.gitToken,
+                inputs.gitAuthor,
+                inputs.gitEmail
+            )
+        },
+        modifier = Modifier.fillMaxWidth(),
+        colors = ButtonDefaults.buttonColors(
+            containerColor = SubQAccent,
+            contentColor = SubQBlack
+        ),
+        shape = RoundedCornerShape(12.dp)
+    ) {
+        Text(s.t("Сохранить Git", "Save Git"))
+    }
+    Text(
+        s.t(
+            "JGit работает полностью на телефоне: коммиты локально, push/pull в облако. Токен хранится в EncryptedSharedPreferences.",
+            "JGit runs fully on the phone: commits locally, push/pull to the cloud. The token is stored in EncryptedSharedPreferences."
+        ),
+        style = MaterialTheme.typography.bodySmall,
+        color = SubQMuted
+    )
+}
+
+// ---------------------------------------------------------------------------
+// 2. Провайдер и модель AI
+// ---------------------------------------------------------------------------
+
+@Composable
+private fun AiSection(
+    state: AiSectionState,
+    inputs: AiInputs,
+    terminal: Boolean,
+    onSelectProvider: (ProviderProfile) -> Unit,
+    onOpenModelPicker: () -> Unit,
+    onSave: (ProviderProfile, String, String, String) -> Unit,
+    onOpenOpenRouter: () -> Unit
+) {
+    val s = LocalAppStrings.current
+    LaunchedEffect(state.provider.id) {
+        inputs.apiKey = ""
+        inputs.model = state.modelId
+        inputs.baseUrl = state.baseUrl
+    }
+    LaunchedEffect(state.modelId) {
+        inputs.model = state.modelId
+    }
+    SettingsSection(
+        title = s.t("Провайдер и модель AI", "AI provider & model"),
+        subtitle = s.t(
+            "Провайдер, API-ключ, модель и Base URL",
+            "Provider, API key, model and Base URL"
+        ),
+        icon = SettingsSectionIcon.AI,
+        tint = state.provider.brand().accent,
+        terminal = terminal
+    ) {
+        Text(
+            s.t("Выберите провайдера", "Choose a provider"),
+            style = MaterialTheme.typography.labelLarge,
+            color = SubQMuted
+        )
+        ProviderBrandList(
+            selectedProvider = state.provider,
+            terminal = terminal,
+            onSelectProvider = onSelectProvider
+        )
+        ApiKeyField(
+            inputs = inputs,
+            provider = state.provider,
+            hasApiKey = state.hasApiKey
+        )
+        ModelPickerRow(
+            provider = state.provider,
+            model = inputs.model,
+            terminal = terminal,
+            onClick = onOpenModelPicker
+        )
+        BaseUrlField(
+            inputs = inputs,
+            provider = state.provider
+        )
+        Text(
+            "Для SubQ, OpenRouter и Custom адрес можно изменить. Polza.ai использует https://api.polza.ai/api/v1.",
+            style = MaterialTheme.typography.bodySmall,
+            color = SubQMuted
+        )
+        if (state.provider == ProviderProfile.OPENROUTER) {
+            OutlinedButton(
+                onClick = onOpenOpenRouter,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    "Получить бесплатный ключ OpenRouter за 15 сек",
+                    color = OpenRouterLime
+                )
+            }
+        }
+        Button(
+            onClick = {
+                onSave(state.provider, inputs.apiKey, inputs.model, inputs.baseUrl)
+            },
+            modifier = Modifier.fillMaxWidth(),
+            colors = ButtonDefaults.buttonColors(
+                containerColor = SubQAccent,
+                contentColor = SubQBlack
+            ),
+            shape = RoundedCornerShape(12.dp)
+        ) {
+            Text(s.t("Сохранить", "Save"))
+        }
+        Text(
+            "Быстрое переключение: выберите профиль и нажмите «Сохранить». Ключи разных провайдеров хранятся отдельно.",
+            style = MaterialTheme.typography.bodySmall,
+            color = SubQMuted
+        )
+    }
+}
+
+@Composable
+private fun ProviderBrandList(
+    selectedProvider: ProviderProfile,
+    terminal: Boolean,
+    onSelectProvider: (ProviderProfile) -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        ProviderProfile.entries.forEach { provider ->
+            ProviderBrandCard(
+                provider = provider,
+                selected = selectedProvider == provider,
+                terminal = terminal,
+                onClick = { onSelectProvider(provider) }
+            )
+        }
+    }
+}
+
+/** Ввод ключа живёт в отдельном composable: соседние карточки не рекомпозируются. */
+@Composable
+private fun ApiKeyField(
+    inputs: AiInputs,
+    provider: ProviderProfile,
+    hasApiKey: Boolean
+) {
+    OutlinedTextField(
+        value = inputs.apiKey,
+        onValueChange = { inputs.apiKey = it },
+        label = { Text("API-ключ ${provider.label}") },
+        placeholder = {
+            Text(
+                if (hasApiKey) "Ключ сохранён. Введите новый, чтобы заменить"
+                else "sk-…"
+            )
+        },
+        modifier = Modifier.fillMaxWidth(),
+        singleLine = true,
+        visualTransformation = PasswordVisualTransformation(),
+        colors = subqFieldColors()
+    )
+}
+
+@Composable
+private fun BaseUrlField(inputs: AiInputs, provider: ProviderProfile) {
+    OutlinedTextField(
+        value = inputs.baseUrl,
+        onValueChange = { inputs.baseUrl = it },
+        label = { Text("Base URL") },
+        placeholder = {
+            Text(provider.defaultBaseUrl.ifBlank { "https://api.example.com/v1" })
+        },
+        modifier = Modifier.fillMaxWidth(),
+        singleLine = true,
+        colors = subqFieldColors()
+    )
+}
+
+// ---------------------------------------------------------------------------
+// 3. Режим и внешний вид
+// ---------------------------------------------------------------------------
+
+@Composable
+private fun AppearanceSection(
+    state: AppearanceSectionState,
+    terminal: Boolean,
+    onSetTheme: (AppTheme) -> Unit,
+    onSetLanguage: (AppLanguage) -> Unit
+) {
+    val s = LocalAppStrings.current
+    SettingsSection(
+        title = s.t("Режим и внешний вид", "Mode & appearance"),
+        subtitle = s.t("Тема интерфейса и язык", "Interface theme and language"),
+        icon = SettingsSectionIcon.APPEARANCE,
+        tint = OpenRouterLime,
+        terminal = terminal
+    ) {
+        Text(
+            s.t("Тема интерфейса", "Interface theme"),
+            style = MaterialTheme.typography.labelLarge,
+            color = SubQMuted
+        )
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            AppTheme.entries.forEach { theme ->
+                ThemeOptionCard(
+                    theme = theme,
+                    selected = state.theme == theme,
+                    modifier = Modifier.weight(1f),
+                    onClick = { onSetTheme(theme) }
+                )
+            }
+        }
+        Text(
+            if (state.theme == AppTheme.PRO_TERMINAL) {
+                "Pro Terminal: плотные панели, острые углы, моноширинные акценты и сетка."
+            } else {
+                "Liquid Glass: стеклянные карточки, мягкие градиенты и скругления."
+            },
+            style = MaterialTheme.typography.bodySmall,
+            color = SubQMuted
+        )
+        SettingsDivider()
+        Text(
+            s.t("Язык / Language", "Language / Язык"),
+            style = MaterialTheme.typography.labelLarge,
+            color = SubQMuted
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilterChip(
+                selected = state.language == AppLanguage.RU,
+                onClick = { onSetLanguage(AppLanguage.RU) },
+                label = { Text("Русский") }
+            )
+            FilterChip(
+                selected = state.language == AppLanguage.EN,
+                onClick = { onSetLanguage(AppLanguage.EN) },
+                label = { Text("English") }
+            )
+        }
+        Text(
+            s.t(
+                "При первом запуске язык определяется по системе: русский → Русский, остальные → English.",
+                "On first launch the language follows the system: Russian → Русский, everything else → English."
+            ),
+            style = MaterialTheme.typography.bodySmall,
+            color = SubQMuted
+        )
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 4. Инструменты и система
+// ---------------------------------------------------------------------------
+
+@Composable
+private fun ToolsSection(
+    state: ToolsSectionState,
+    inputs: ToolsInputs,
+    terminal: Boolean,
+    checkingUpdates: Boolean,
+    onCheckUpdates: () -> Unit,
+    onSetPermissionMode: (String) -> Unit,
+    onOpenStorageSettings: () -> Unit,
+    onSetThinkingMode: (ThinkingMode) -> Unit,
+    onSelectVoice: (VoiceProfile) -> Unit,
+    onPreviewVoice: (VoiceProfile) -> Unit,
+    onSaveElevenKey: (String) -> Unit,
+    onSaveMcp: (Long?, String, String, String, String, String) -> Unit,
+    onDeleteMcp: (Long) -> Unit,
+    onToggleMcp: (Long, Boolean) -> Unit
+) {
+    val s = LocalAppStrings.current
+    SettingsSection(
+        title = s.t("Инструменты и система", "Tools & system"),
+        subtitle = s.t(
+            "Обновления, контекст, голос, файлы и MCP",
+            "Updates, context, voice, files and MCP"
+        ),
+        icon = SettingsSectionIcon.SYSTEM,
+        tint = Color(0xFF4ADE80),
+        terminal = terminal
+    ) {
+        UpdatesBlock(
+            checkingUpdates = checkingUpdates,
+            onCheckUpdates = onCheckUpdates
+        )
+        SettingsDivider()
+        ContextBlock(
+            contextLimit = state.contextLimit,
+            contextPercent = state.contextPercent,
+            thinkingMode = state.thinkingMode,
+            onSetThinkingMode = onSetThinkingMode
+        )
+        SettingsDivider()
+        AgentAccessBlock(
+            permissionMode = state.permissionMode,
+            externalAccess = state.externalAccess,
+            onSetPermissionMode = onSetPermissionMode,
+            onOpenStorageSettings = onOpenStorageSettings
+        )
+        SettingsDivider()
+        ElevenLabsBlock(
+            hasElevenKey = state.hasElevenKey,
+            elevenError = state.elevenError,
+            voiceId = state.voiceId,
+            inputs = inputs,
+            onSelectVoice = onSelectVoice,
+            onPreviewVoice = onPreviewVoice,
+            onSaveElevenKey = onSaveElevenKey
+        )
+        SettingsDivider()
+        McpBlock(
+            servers = state.mcpServers,
+            inputs = inputs,
+            onSaveMcp = onSaveMcp,
+            onDeleteMcp = onDeleteMcp,
+            onToggleMcp = onToggleMcp
+        )
+    }
+}
+
+@Composable
+private fun UpdatesBlock(
+    checkingUpdates: Boolean,
+    onCheckUpdates: () -> Unit
+) {
+    val s = LocalAppStrings.current
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(
+                s.t("Обновления", "Updates"),
+                style = MaterialTheme.typography.titleSmall,
+                color = SubQText
+            )
+            Text(
+                s.t("Текущая версия", "Current version") + " $APP_VERSION · Personal",
+                style = MaterialTheme.typography.bodySmall,
+                color = SubQMuted
+            )
+        }
+        VersionBadge(compact = true)
+    }
+    OutlinedButton(
+        onClick = onCheckUpdates,
+        enabled = !checkingUpdates,
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(12.dp)
+    ) {
+        Text(
+            if (checkingUpdates) s.t("Проверяю обновления…", "Checking for updates…")
+            else s.t("Проверить обновления", "Check for updates")
+        )
+    }
+}
+
+@Composable
+private fun ContextBlock(
+    contextLimit: Int,
+    contextPercent: Float,
+    thinkingMode: ThinkingMode,
+    onSetThinkingMode: (ThinkingMode) -> Unit
+) {
+    val s = LocalAppStrings.current
+    Text(
+        s.t("Параметры контекста", "Context parameters"),
+        style = MaterialTheme.typography.titleSmall,
+        color = SubQText
+    )
+    Row(
+        Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        ContextStat(
+            label = s.t("Лимит", "Limit"),
+            value = if (contextLimit > 0) formatTokenShort(contextLimit) else "авто",
+            modifier = Modifier.weight(1f)
+        )
+        ContextStat(
+            label = s.t("Занято", "Used"),
+            value = "${(contextPercent * 100).toInt()}%",
+            modifier = Modifier.weight(1f)
+        )
+        ContextStat(
+            label = s.t("Режим", "Mode"),
+            value = when (thinkingMode) {
+                ThinkingMode.AUTO -> s.t("Авто", "Auto")
+                ThinkingMode.FAST -> s.t("Быстро", "Fast")
+                ThinkingMode.DEEP -> s.t("Глубокое", "Deep")
+            },
+            modifier = Modifier.weight(1.2f)
+        )
+    }
+    Text(
+        s.t("Режим ответа", "Response mode"),
+        style = MaterialTheme.typography.labelSmall,
+        color = SubQMuted
+    )
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        ThinkingMode.entries.forEach { mode ->
+            FilterChip(
+                selected = thinkingMode == mode,
+                onClick = { onSetThinkingMode(mode) },
+                label = {
+                    Text(
+                        when (mode) {
+                            ThinkingMode.AUTO -> s.t("Авто", "Auto")
+                            ThinkingMode.FAST -> s.t("Быстро", "Fast")
+                            ThinkingMode.DEEP -> s.t("Глубокое", "Deep")
+                        }
+                    )
+                }
+            )
+        }
+    }
+    Text(
+        s.t(
+            "«Авто» выбирает Быстро для простого диалога и Глубокое для кода, файлов, Git и фото. Лимит контекста берётся из каталога модели или ответа API.",
+            "Auto picks Fast for simple chat and Deep for code, files, Git and photos. The context limit comes from the model catalog or the API."
+        ),
+        style = MaterialTheme.typography.bodySmall,
+        color = SubQMuted
+    )
+}
+
+@Composable
+private fun AgentAccessBlock(
+    permissionMode: String,
+    externalAccess: Boolean,
+    onSetPermissionMode: (String) -> Unit,
+    onOpenStorageSettings: () -> Unit
+) {
+    Text(
+        "Доступ агента",
+        style = MaterialTheme.typography.titleSmall,
+        color = SubQText
+    )
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        FilterChip(
+            selected = permissionMode == "ask",
+            onClick = { onSetPermissionMode("ask") },
+            label = { Text("Спрашивать") }
+        )
+        FilterChip(
+            selected = permissionMode == "full",
+            onClick = { onSetPermissionMode("full") },
+            label = { Text("Полный доступ") }
+        )
+    }
+    Text(
+        "Чтение и поиск выполняются сразу. В режиме «Спрашивать» shell, удаление файлов, запись вне " +
+            "песочницы и откат Git подтверждаются карточкой: «Разрешить один раз / в этом чате / Отклонить».",
+        style = MaterialTheme.typography.bodySmall,
+        color = SubQMuted
+    )
+    OutlinedButton(
+        onClick = onOpenStorageSettings,
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(12.dp)
+    ) {
+        Text(
+            if (externalAccess) "Доступ ко всем файлам выдан ✓"
+            else "Выдать доступ ко всем файлам",
+            color = if (externalAccess) SubQAccent else SubQText
+        )
+    }
+    Text(
+        "Внешние папки: Documents, Download, Projects и другие. Системные разделы Android остаются закрытыми.",
+        style = MaterialTheme.typography.bodySmall,
+        color = SubQMuted
+    )
+}
+
+@Composable
+private fun ElevenLabsBlock(
+    hasElevenKey: Boolean,
+    elevenError: String?,
+    voiceId: String,
+    inputs: ToolsInputs,
+    onSelectVoice: (VoiceProfile) -> Unit,
+    onPreviewVoice: (VoiceProfile) -> Unit,
+    onSaveElevenKey: (String) -> Unit
+) {
+    val s = LocalAppStrings.current
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(
+            s.t("Голосовой чат / ElevenLabs", "Voice chat / ElevenLabs"),
+            style = MaterialTheme.typography.titleSmall,
+            color = SubQText,
+            modifier = Modifier.weight(1f)
+        )
+        FreeApiBadge()
+    }
+    Text(
+        "Живые русские голоса ElevenLabs (eleven_flash_v2_5) с MP3-кэшем: повторные фразы " +
+            "звучат мгновенно и бесплатно. Без ключа или сети жучок говорит системным TTS.",
+        style = MaterialTheme.typography.bodySmall,
+        color = SubQMuted
+    )
+    OutlinedTextField(
+        value = inputs.elevenKey,
+        onValueChange = { inputs.elevenKey = it },
+        label = { Text("ElevenLabs API Key") },
+        placeholder = {
+            Text(
+                if (hasElevenKey) "Ключ сохранён. Введите новый, чтобы заменить"
+                else "xi-…"
+            )
+        },
+        modifier = Modifier.fillMaxWidth(),
+        singleLine = true,
+        visualTransformation = PasswordVisualTransformation(),
+        colors = subqFieldColors()
+    )
+    Button(
+        onClick = {
+            onSaveElevenKey(inputs.elevenKey)
+            inputs.elevenKey = ""
+        },
+        modifier = Modifier.fillMaxWidth(),
+        colors = ButtonDefaults.buttonColors(
+            containerColor = SubQAccent,
+            contentColor = SubQBlack
+        ),
+        shape = RoundedCornerShape(12.dp)
+    ) {
+        Text("Сохранить ключ")
+    }
+    if (elevenError != null) {
+        Text(
+            elevenError,
+            style = MaterialTheme.typography.bodySmall,
+            color = SubQError
+        )
+    }
+    Text(
+        s.t("Встроенные (Free API)", "Built-in (Free API)"),
+        style = MaterialTheme.typography.labelSmall,
+        color = SubQMuted
+    )
+    VoiceChipStrip(
+        selectedId = voiceId,
+        onSelect = { voice ->
+            onSelectVoice(voice)
+            onPreviewVoice(voice)
+        }
+    )
+}
+
+@Composable
+private fun McpBlock(
+    servers: List<McpServerEntity>,
+    inputs: ToolsInputs,
+    onSaveMcp: (Long?, String, String, String, String, String) -> Unit,
+    onDeleteMcp: (Long) -> Unit,
+    onToggleMcp: (Long, Boolean) -> Unit
+) {
+    val s = LocalAppStrings.current
+    Text(
+        s.t("MCP-серверы", "MCP servers"),
+        style = MaterialTheme.typography.titleSmall,
+        color = SubQText
+    )
+    Text(
+        "Удалённые MCP-серверы (Streamable HTTP / SSE). Инструменты подключаются на старт " +
+            "хода и передаются модели только в режиме «Глубокое», чтобы не ломать Prefix Cache " +
+            "в быстром ответе. Жёсткий таймаут: 30 с.",
+        style = MaterialTheme.typography.bodySmall,
+        color = SubQMuted
+    )
+    if (servers.isEmpty()) {
+        Text(
+            "Пока нет серверов. Добавьте URL и токен ниже.",
+            style = MaterialTheme.typography.bodySmall,
+            color = SubQMuted
+        )
+    } else {
+        servers.forEach { server ->
+            Surface(
+                color = SubQSurfaceHigh.copy(alpha = 0.7f),
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, SubQBorder),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            server.name,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = SubQText,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            "${server.transport.uppercase()} · ${server.url}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = SubQMuted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Text(
+                        if (server.enabled) "вкл" else "выкл",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = if (server.enabled) SubQAccent else SubQMuted,
+                        modifier = Modifier
+                            .clickable { onToggleMcp(server.id, !server.enabled) }
+                            .padding(horizontal = 8.dp, vertical = 6.dp)
+                    )
+                    Text(
+                        "✕",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = SubQError,
+                        modifier = Modifier
+                            .clickable { onDeleteMcp(server.id) }
+                            .padding(8.dp)
+                    )
+                }
+            }
+        }
+    }
+    OutlinedTextField(
+        value = inputs.mcpName,
+        onValueChange = { inputs.mcpName = it },
+        label = { Text("Имя сервера (namespace mcp__<имя>__)") },
+        placeholder = { Text("github") },
+        modifier = Modifier.fillMaxWidth(),
+        singleLine = true,
+        colors = subqFieldColors()
+    )
+    OutlinedTextField(
+        value = inputs.mcpUrl,
+        onValueChange = { inputs.mcpUrl = it },
+        label = { Text("URL MCP-сервера") },
+        placeholder = { Text("https://mcp.example.com/mcp") },
+        modifier = Modifier.fillMaxWidth(),
+        singleLine = true,
+        colors = subqFieldColors()
+    )
+    OutlinedTextField(
+        value = inputs.mcpToken,
+        onValueChange = { inputs.mcpToken = it },
+        label = { Text("Токен / значение заголовка") },
+        placeholder = { Text("Bearer … или ghp_…") },
+        modifier = Modifier.fillMaxWidth(),
+        singleLine = true,
+        visualTransformation = PasswordVisualTransformation(),
+        colors = subqFieldColors()
+    )
+    OutlinedTextField(
+        value = inputs.mcpAuthHeader,
+        onValueChange = { inputs.mcpAuthHeader = it },
+        label = { Text("Заголовок авторизации") },
+        placeholder = { Text("Authorization") },
+        modifier = Modifier.fillMaxWidth(),
+        singleLine = true,
+        colors = subqFieldColors()
+    )
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        FilterChip(
+            selected = inputs.mcpTransport == "http",
+            onClick = { inputs.mcpTransport = "http" },
+            label = { Text("HTTP") }
+        )
+        FilterChip(
+            selected = inputs.mcpTransport == "sse",
+            onClick = { inputs.mcpTransport = "sse" },
+            label = { Text("SSE") }
+        )
+    }
+    Button(
+        onClick = {
+            onSaveMcp(
+                null,
+                inputs.mcpName,
+                inputs.mcpUrl,
+                inputs.mcpTransport,
+                inputs.mcpAuthHeader,
+                inputs.mcpToken
+            )
+            inputs.mcpName = ""
+            inputs.mcpUrl = ""
+            inputs.mcpToken = ""
+        },
+        modifier = Modifier.fillMaxWidth(),
+        colors = ButtonDefaults.buttonColors(
+            containerColor = SubQAccent,
+            contentColor = SubQBlack
+        ),
+        shape = RoundedCornerShape(12.dp)
+    ) {
+        Text("Добавить MCP-сервер")
+    }
+    Text(
+        "Токен шифруется Android Keystore (AES256-GCM) и никогда не пишется в логи или промпт. " +
+            "Изменяющие MCP-инструменты подтверждаются карточкой.",
+        style = MaterialTheme.typography.bodySmall,
+        color = SubQMuted
+    )
+}
+
+// ---------------------------------------------------------------------------
+// Общие элементы секций
+// ---------------------------------------------------------------------------
 
 private enum class SettingsSectionIcon { ACCOUNT, AI, APPEARANCE, SYSTEM }
 
@@ -785,15 +1214,25 @@ private fun SettingsSection(
     terminal: Boolean,
     content: @Composable ColumnScope.() -> Unit
 ) {
-    val shape = RoundedCornerShape(if (terminal) 12.dp else 22.dp)
+    val shape = remember(terminal) {
+        RoundedCornerShape(if (terminal) 12.dp else 22.dp)
+    }
     Surface(
-        color = if (terminal) SubQSurfaceHigh.copy(alpha = 0.86f) else SubQSurface.copy(alpha = 0.88f),
+        color = if (terminal) SubQSurfaceHigh.copy(alpha = 0.86f)
+        else SubQSurface.copy(alpha = 0.88f),
         shape = shape,
         border = BorderStroke(
             width = 1.dp,
             color = if (terminal) tint.copy(alpha = 0.34f) else SubQBorder
         ),
-        modifier = Modifier.fillMaxWidth()
+        // Отдельный слой для скругления/переключения темы без перерастеризации
+        // содержимого: отрисовка идёт на render-thread.
+        modifier = Modifier
+            .fillMaxWidth()
+            .graphicsLayer {
+                this.shape = shape
+                clip = true
+            }
     ) {
         Column(
             Modifier
@@ -960,9 +1399,9 @@ private fun ProviderBrandCard(
     onClick: () -> Unit
 ) {
     val brand = remember(provider) { provider.brand() }
-    val shape = RoundedCornerShape(
-        if (terminal) 10.dp else if (selected) 20.dp else 16.dp
-    )
+    val shape = remember(terminal, selected) {
+        RoundedCornerShape(if (terminal) 10.dp else if (selected) 20.dp else 16.dp)
+    }
     Surface(
         color = if (selected) brand.accent.copy(alpha = 0.10f)
         else SubQSurfaceHigh.copy(alpha = 0.55f),
@@ -973,6 +1412,10 @@ private fun ProviderBrandCard(
         ),
         modifier = Modifier
             .fillMaxWidth()
+            .graphicsLayer {
+                this.shape = shape
+                clip = true
+            }
             .clickable(onClick = onClick)
     ) {
         Row(
@@ -1111,12 +1554,20 @@ private fun ThemeOptionCard(
     onClick: () -> Unit
 ) {
     val accent = if (theme == AppTheme.PRO_TERMINAL) Color(0xFF4ADE80) else SubQAccent
+    val shape = remember(theme) {
+        RoundedCornerShape(if (theme == AppTheme.PRO_TERMINAL) 8.dp else 16.dp)
+    }
     Surface(
         color = if (selected) accent.copy(alpha = 0.12f)
         else SubQSurfaceHigh.copy(alpha = 0.6f),
-        shape = RoundedCornerShape(if (theme == AppTheme.PRO_TERMINAL) 8.dp else 16.dp),
+        shape = shape,
         border = BorderStroke(1.dp, if (selected) accent else SubQBorder),
-        modifier = modifier.clickable(onClick = onClick)
+        modifier = modifier
+            .graphicsLayer {
+                this.shape = shape
+                clip = true
+            }
+            .clickable(onClick = onClick)
     ) {
         Column(Modifier.padding(horizontal = 10.dp, vertical = 9.dp)) {
             if (theme == AppTheme.LIQUID_GLASS) {

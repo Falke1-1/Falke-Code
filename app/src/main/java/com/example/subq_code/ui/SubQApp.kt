@@ -375,7 +375,7 @@ fun SubQApp(viewModel: ChatViewModel = viewModel()) {
             viewModel.synthesizeSpeech(text, voice)
         }
         SettingsSheet(
-            state = state,
+            state = state.toSettingsUiState(),
             onDismiss = { showSettings = false },
             onSelectProvider = { viewModel.selectProvider(it) },
             onOpenModelPicker = {

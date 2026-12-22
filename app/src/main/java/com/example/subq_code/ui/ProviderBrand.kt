@@ -1,7 +1,7 @@
 package com.example.subq_code.ui
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Image
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -12,14 +12,15 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
-import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.drawscope.Fill
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.vector.PathParser
-import androidx.compose.ui.graphics.vector.rememberVectorPainter
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.example.subq_code.data.ProviderProfile
@@ -35,6 +36,9 @@ import com.example.subq_code.data.ProviderProfile
 // - Polza.ai: https://polza.ai/favicon.svg
 //   (9 контуров знака #B2F72A в viewBox 0 0 120 120)
 // - Custom: собственный минималистичный терминал «>_».
+//
+// Path-объекты логотипов разбираются один раз и кэшируются через remember
+// в ProviderBrandIcon; в Canvas-лямбде нет создания Path / Brush / Paint.
 // ---------------------------------------------------------------------------
 
 /** Официальный лайм OpenRouter из их SVG-логотипа. */
@@ -106,45 +110,6 @@ fun ProviderProfile.brand(): ProviderBrand = when (this) {
 private const val OPENROUTER_GLYPH_PATH =
     "M303.9475,17.19926c42.79734,0,77.48933,34.69327,77.48933,77.48933s-34.69199,77.48933-77.48933,77.48933l76.86166,76.86244c9.76367,9.76313,2.84903,26.45667-10.95697,26.45667h-220.88335c-71.32686,0-129.14889-57.82202-129.14889-129.14889S77.64197,17.19926,148.96884,17.19926h154.97866ZM148.96884,68.85881c-42.79607,0-77.48933,34.69327-77.48933,77.48933s34.69327,77.48933,77.48933,77.48933,77.48933-34.69327,77.48933-77.48933-34.69327-77.48933-77.48933-77.48933Z"
 
-private val OpenRouterLogoVector: ImageVector by lazy {
-    ImageVector.Builder(
-        name = "OpenRouterGlyph",
-        defaultWidth = 40.dp,
-        defaultHeight = 40.dp,
-        viewportWidth = 361.61688f,
-        viewportHeight = 258.29777f
-    ).apply {
-        // Сдвигаем оригинальные координаты так, чтобы глиф начинался в (0, 0),
-        // сохраняя пропорции исходного SVG один в один.
-        addGroup(
-            translationX = -19.81995f,
-            translationY = -17.19926f
-        )
-        addPath(
-            pathData = PathParser().parsePathString(OPENROUTER_GLYPH_PATH).toNodes(),
-            fill = SolidColor(OpenRouterLime)
-        )
-        clearGroup()
-    }.build()
-}
-
-val SubQSymbolVector: ImageVector by lazy {
-    ImageVector.Builder(
-        name = "SubQSymbol",
-        defaultWidth = 40.dp,
-        defaultHeight = 40.dp,
-        viewportWidth = 600f,
-        viewportHeight = 600f
-    ).apply {
-        // Точные rect-ы и цвета из symbol-color.svg.
-        addPath(rectPath(84.81f, 85.57f, 143.13f, 143.13f), fill = SolidColor(SubQYellow))
-        addPath(rectPath(227.94f, 228.7f, 143.13f, 143.13f), fill = SolidColor(SubQGray))
-        addPath(rectPath(371.07f, 85.57f, 143.13f, 143.13f), fill = SolidColor(SubQBlue))
-        addPath(rectPath(371.07f, 371.84f, 143.13f, 143.13f), fill = SolidColor(SubQGreenOfficial))
-        addPath(rectPath(84.81f, 371.84f, 143.13f, 143.13f), fill = SolidColor(SubQOrange))
-    }.build()
-}
-
 /** 9 оригинальных контуров знака Polza.ai из favicon.svg (viewBox 120×120). */
 private val POLZA_LOGO_PATHS = listOf(
     "M48.2197 0C45.4301 0 43.1688 2.26136 43.1688 5.05088V19.3733C43.1688 20.7546 43.7345 22.0756 44.7342 23.0288L56.515 34.2615C58.466 36.1217 61.5339 36.122 63.4852 34.2622L75.2712 23.0289C75.2968 23.0046 75.3221 22.9799 75.3471 22.9551C76.2999 22.0081 76.8373 20.719 76.8373 19.3727V19.3546V5.05088C76.8373 2.26135 74.576 0 71.7865 0H48.2197Z",
@@ -158,49 +123,99 @@ private val POLZA_LOGO_PATHS = listOf(
     "M76.8373 19.3546V19.3727C76.8373 20.719 76.2999 22.0081 75.3471 22.9551C75.3472 22.989 75.3477 23.023 75.3485 23.057L75.7349 39.3355C75.7989 42.0311 77.9689 44.2011 80.6645 44.2651L96.9437 44.6515C96.9793 44.6524 97.0149 44.6529 97.0504 44.6529C97.9968 43.7039 99.2832 43.1688 100.627 43.1688H100.64L110.76 33.0486C112.733 31.0759 112.732 27.8775 110.76 25.9051L94.0941 9.24421C92.1218 7.27248 88.9247 7.27236 86.9523 9.24395L76.8373 19.3546Z"
 )
 
-val PolzaSymbolVector: ImageVector by lazy {
-    ImageVector.Builder(
-        name = "PolzaSymbol",
-        defaultWidth = 40.dp,
-        defaultHeight = 40.dp,
+/**
+ * Описание векторного знака бренда в исходной SVG-системе координат.
+ * Хранится отдельно от [Path], чтобы тесты могли проверять геометрию без Android.
+ */
+data class ProviderLogoSpec(
+    val viewportWidth: Float,
+    val viewportHeight: Float,
+    val paths: List<ProviderLogoPath>,
+    val translateX: Float = 0f,
+    val translateY: Float = 0f
+)
+
+data class ProviderLogoPath(
+    val pathData: String,
+    val color: Color,
+    val stroke: Stroke? = null
+)
+
+fun providerLogoSpec(provider: ProviderProfile): ProviderLogoSpec = when (provider) {
+    ProviderProfile.OPENROUTER -> ProviderLogoSpec(
+        viewportWidth = 361.61688f,
+        viewportHeight = 258.29777f,
+        translateX = -19.81995f,
+        translateY = -17.19926f,
+        paths = listOf(ProviderLogoPath(OPENROUTER_GLYPH_PATH, OpenRouterLime))
+    )
+
+    ProviderProfile.SUBQ -> ProviderLogoSpec(
+        viewportWidth = 600f,
+        viewportHeight = 600f,
+        paths = listOf(
+            ProviderLogoPath("M84.81,85.57h143.13v143.13h-143.13Z", SubQYellow),
+            ProviderLogoPath("M227.94,228.7h143.13v143.13h-143.13Z", SubQGray),
+            ProviderLogoPath("M371.07,85.57h143.13v143.13h-143.13Z", SubQBlue),
+            ProviderLogoPath("M371.07,371.84h143.13v143.13h-143.13Z", SubQGreenOfficial),
+            ProviderLogoPath("M84.81,371.84h143.13v143.13h-143.13Z", SubQOrange)
+        )
+    )
+
+    ProviderProfile.POLZA -> ProviderLogoSpec(
         viewportWidth = 120f,
-        viewportHeight = 120f
-    ).apply {
-        POLZA_LOGO_PATHS.forEach { d ->
-            addPath(
-                pathData = PathParser().parsePathString(d).toNodes(),
-                fill = SolidColor(PolzaLime)
-            )
-        }
-    }.build()
-}
+        viewportHeight = 120f,
+        paths = POLZA_LOGO_PATHS.map { ProviderLogoPath(it, PolzaLime) }
+    )
 
-private val CustomTerminalVector: ImageVector by lazy {
-    ImageVector.Builder(
-        name = "CustomTerminal",
-        defaultWidth = 40.dp,
-        defaultHeight = 40.dp,
+    ProviderProfile.CUSTOM -> ProviderLogoSpec(
         viewportWidth = 24f,
-        viewportHeight = 24f
-    ).apply {
-        addPath(
-            pathData = PathParser().parsePathString("M4.5,6.5L10.5,12L4.5,17.5").toNodes(),
-            stroke = SolidColor(CustomIce),
-            strokeLineWidth = 2.2f,
-            strokeLineCap = StrokeCap.Round,
-            strokeLineJoin = StrokeJoin.Round
+        viewportHeight = 24f,
+        paths = listOf(
+            ProviderLogoPath(
+                pathData = "M4.5,6.5L10.5,12L4.5,17.5",
+                color = CustomIce,
+                stroke = Stroke(width = 2.2f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+            ),
+            ProviderLogoPath(
+                pathData = "M12.5,17.5L19,17.5",
+                color = CustomSteel,
+                stroke = Stroke(width = 2.2f, cap = StrokeCap.Round)
+            )
         )
-        addPath(
-            pathData = PathParser().parsePathString("M12.5,17.5L19,17.5").toNodes(),
-            stroke = SolidColor(CustomSteel),
-            strokeLineWidth = 2.2f,
-            strokeLineCap = StrokeCap.Round
-        )
-    }.build()
+    )
 }
 
-private fun rectPath(x: Float, y: Float, width: Float, height: Float): List<androidx.compose.ui.graphics.vector.PathNode> =
-    PathParser().parsePathString("M$x,$y h$width v$height h-$width Z").toNodes()
+/** Готовый к отрисовке знак: Path-объекты созданы один раз и переиспользуются. */
+private class LogoShape(
+    val path: Path,
+    val color: Color,
+    val stroke: Stroke?
+)
+
+private class LogoArt(
+    val viewportWidth: Float,
+    val viewportHeight: Float,
+    val shapes: List<LogoShape>
+)
+
+private fun buildLogoArt(provider: ProviderProfile): LogoArt {
+    val spec = providerLogoSpec(provider)
+    val shapes = spec.paths.map { item ->
+        val path = PathParser().parsePathString(item.pathData).toPath()
+        if (spec.translateX != 0f || spec.translateY != 0f) {
+            path.translate(Offset(spec.translateX, spec.translateY))
+        }
+        LogoShape(path = path, color = item.color, stroke = item.stroke)
+    }
+    return LogoArt(
+        viewportWidth = spec.viewportWidth,
+        viewportHeight = spec.viewportHeight,
+        shapes = shapes
+    )
+}
+
+private val BadgeShape = RoundedCornerShape(12.dp)
 
 /**
  * Бейдж-подложка 40×40 dp со скруглением и официальным векторным знаком бренда:
@@ -214,21 +229,20 @@ fun ProviderBrandIcon(
     size: Dp = 40.dp
 ) {
     val brand = remember(provider) { provider.brand() }
-    val padding = when (provider) {
-        ProviderProfile.OPENROUTER -> 6.dp
-        ProviderProfile.SUBQ -> 4.dp
-        ProviderProfile.POLZA -> 5.dp
-        ProviderProfile.CUSTOM -> 7.dp
+    val padding = remember(provider) {
+        when (provider) {
+            ProviderProfile.OPENROUTER -> 6.dp
+            ProviderProfile.SUBQ -> 4.dp
+            ProviderProfile.POLZA -> 5.dp
+            ProviderProfile.CUSTOM -> 7.dp
+        }
     }
-    val vector = when (provider) {
-        ProviderProfile.OPENROUTER -> OpenRouterLogoVector
-        ProviderProfile.SUBQ -> SubQSymbolVector
-        ProviderProfile.POLZA -> PolzaSymbolVector
-        ProviderProfile.CUSTOM -> CustomTerminalVector
-    }
+    // Path-объекты логотипа парсятся один раз на провайдера и живут в remember.
+    val art = remember(provider) { buildLogoArt(provider) }
+
     Surface(
         color = brand.badgeColor,
-        shape = RoundedCornerShape(12.dp),
+        shape = BadgeShape,
         border = BorderStroke(1.dp, brand.accent.copy(alpha = 0.55f)),
         modifier = modifier.size(size)
     ) {
@@ -238,12 +252,28 @@ fun ProviderBrandIcon(
                 .padding(padding),
             contentAlignment = Alignment.Center
         ) {
-            Image(
-                painter = rememberVectorPainter(vector),
-                contentDescription = provider.label,
-                contentScale = ContentScale.Fit,
-                modifier = Modifier.fillMaxSize()
-            )
+            Canvas(Modifier.fillMaxSize()) {
+                val fit = minOf(
+                    this.size.width / art.viewportWidth,
+                    this.size.height / art.viewportHeight
+                )
+                val dx = (this.size.width - art.viewportWidth * fit) / 2f
+                val dy = (this.size.height - art.viewportHeight * fit) / 2f
+                withTransform({
+                    translate(dx, dy)
+                    scale(fit, fit, pivot = Offset.Zero)
+                }) {
+                    val shapes = art.shapes
+                    for (i in shapes.indices) {
+                        val shape = shapes[i]
+                        drawPath(
+                            path = shape.path,
+                            color = shape.color,
+                            style = shape.stroke ?: Fill
+                        )
+                    }
+                }
+            }
         }
     }
 }

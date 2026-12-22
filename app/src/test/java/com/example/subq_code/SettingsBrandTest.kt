@@ -6,10 +6,13 @@ import com.example.subq_code.data.ModelCatalog
 import com.example.subq_code.data.ProviderProfile
 import com.example.subq_code.ui.OpenRouterLime
 import com.example.subq_code.ui.PolzaLime
-import com.example.subq_code.ui.PolzaSymbolVector
-import com.example.subq_code.ui.SubQSymbolVector
+import com.example.subq_code.ui.SubQBlue
+import com.example.subq_code.ui.SubQGray
+import com.example.subq_code.ui.SubQGreenOfficial
+import com.example.subq_code.ui.SubQOrange
 import com.example.subq_code.ui.SubQYellow
 import com.example.subq_code.ui.brand
+import com.example.subq_code.ui.providerLogoSpec
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -61,10 +64,26 @@ class SettingsBrandTest {
         assertEquals(SubQYellow, ProviderProfile.SUBQ.brand().accent)
         assertEquals(PolzaLime, ProviderProfile.POLZA.brand().accent)
         // Официальные SVG-знаки сохранены в исходной системе координат.
-        assertEquals(600f, SubQSymbolVector.viewportWidth, 0.001f)
-        assertEquals(600f, SubQSymbolVector.viewportHeight, 0.001f)
-        assertEquals(120f, PolzaSymbolVector.viewportWidth, 0.001f)
-        assertEquals(120f, PolzaSymbolVector.viewportHeight, 0.001f)
+        val openRouter = providerLogoSpec(ProviderProfile.OPENROUTER)
+        assertEquals(361.61688f, openRouter.viewportWidth, 0.01f)
+        assertEquals(258.29777f, openRouter.viewportHeight, 0.01f)
+        assertEquals(1, openRouter.paths.size)
+        assertEquals(OpenRouterLime, openRouter.paths.first().color)
+
+        val subQ = providerLogoSpec(ProviderProfile.SUBQ)
+        assertEquals(600f, subQ.viewportWidth, 0.001f)
+        assertEquals(600f, subQ.viewportHeight, 0.001f)
+        assertEquals(5, subQ.paths.size)
+        assertEquals(
+            listOf(SubQYellow, SubQGray, SubQBlue, SubQGreenOfficial, SubQOrange),
+            subQ.paths.map { it.color }
+        )
+
+        val polza = providerLogoSpec(ProviderProfile.POLZA)
+        assertEquals(120f, polza.viewportWidth, 0.001f)
+        assertEquals(120f, polza.viewportHeight, 0.001f)
+        assertEquals(9, polza.paths.size)
+        assertTrue(polza.paths.all { it.color == PolzaLime })
     }
 
     @Test
