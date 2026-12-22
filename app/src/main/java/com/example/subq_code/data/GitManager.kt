@@ -321,6 +321,69 @@ class GitManager(
         }
     }
 
+    /**
+     * Переключается на ветку исправления Issue (создаёт от текущей, если её ещё нет).
+     * Незакоммиченные правки агента переносятся в новую ветку без потерь.
+     */
+    fun checkoutFixBranch(branch: String): String {
+        val name = branch.trim()
+        if (name.isBlank()) return "Пустое имя ветки"
+        return withGit { git ->
+            runCatching { ensureMainBranch(git) }
+            val exists = git.repository.resolve("refs/heads/$name") != null
+            if (exists) {
+                git.checkout().setName(name).call()
+                "Ветка $name уже существует: переключён на неё"
+            } else {
+                git.checkout().setCreateBranch(true).setName(name).call()
+                "Создана ветка $name"
+            }
+        }
+    }
+
+    /** Коммит всех изменений в текущей ветке (main при этом не меняется). */
+    fun commitCurrentBranch(message: String): String {
+        val text = message.trim().ifBlank { "Update from Falke Code" }
+        return withGit { git ->
+            git.add().addFilepattern(".").call()
+            val status = git.status().call()
+            if (status.changed.isEmpty() && status.added.isEmpty() && status.modified.isEmpty() &&
+                status.removed.isEmpty() && status.untracked.isEmpty()
+            ) {
+                "Нечего коммитить: рабочее дерево чистое"
+            } else {
+                val commit = git.commit()
+                    .setMessage(text)
+                    .setAuthor(person())
+                    .setCommitter(person())
+                    .call()
+                "Коммит ${commit.name.take(7)}: $text"
+            }
+        }
+    }
+
+    /** Публикует текущую ветку (например fix/issue-N) в origin без merge/pull main. */
+    fun pushCurrentBranch(): String = withGit { git ->
+        if (remoteUrl.isBlank()) return@withGit "Не задан Git Remote URL в настройках проекта"
+        configureRemote(git.repository)
+        val branch = git.repository.branch ?: MAIN
+        val updates = git.push()
+            .setRemote("origin")
+            .setRefSpecs(RefSpec("refs/heads/$branch:refs/heads/$branch"))
+            .setCredentialsProvider(credentials())
+            .call()
+            .flatMap { it.remoteUpdates }
+        val failed = updates.firstOrNull {
+            it.status != RemoteRefUpdate.Status.OK && it.status != RemoteRefUpdate.Status.UP_TO_DATE
+        }
+        if (failed != null) {
+            val reason = failed.message?.takeIf { it.isNotBlank() } ?: failed.status.name
+            "Push не выполнен ($branch): $reason"
+        } else {
+            "Push выполнен: $branch -> origin/$branch"
+        }
+    }
+
     fun pull(): String = withGit { git ->
         if (remoteUrl.isBlank()) return@withGit "Не задан Git Remote URL в настройках проекта"
         configureRemote(git.repository)

@@ -157,6 +157,7 @@ fun SubQApp(viewModel: ChatViewModel = viewModel()) {
     val scope = rememberCoroutineScope()
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     var showSettings by remember { mutableStateOf(false) }
+    var showGithubIssues by remember { mutableStateOf(false) }
     var showFiles by remember { mutableStateOf(false) }
     var showUsage by remember { mutableStateOf(false) }
     // Голосовой чат переживает поворот экрана: иначе Activity пересоздаётся и режим теряется.
@@ -225,6 +226,11 @@ fun SubQApp(viewModel: ChatViewModel = viewModel()) {
                     showUsage = true
                     scope.launch { drawerState.close() }
                 },
+                onGithubIssues = {
+                    showGithubIssues = true
+                    viewModel.loadGithubIssues()
+                    scope.launch { drawerState.close() }
+                },
                 onSelectChat = { id ->
                     viewModel.selectChat(id)
                     scope.launch { drawerState.close() }
@@ -268,6 +274,7 @@ fun SubQApp(viewModel: ChatViewModel = viewModel()) {
                     onLoopGuard = { viewModel.respondLoopGuard(it) },
                     onRegenerate = { viewModel.regenerate() },
                     onPreview = { code, language -> preview = PreviewContent(code, language) },
+                    onOpenPullRequest = { url -> openExternalUrl(context, url) },
                     topInset = topBarHeight,
                     bottomInset = bottomOverlayHeight
                 )
@@ -426,7 +433,25 @@ fun SubQApp(viewModel: ChatViewModel = viewModel()) {
             },
             onGithubLogout = { viewModel.logoutGithub() },
             onRefreshGithubRepos = { viewModel.refreshGithubRepos() },
-            onCloneGithubRepo = { viewModel.cloneGithubRepo(it) }
+            onCloneGithubRepo = { viewModel.cloneGithubRepo(it) },
+            onOpenGithubIssues = {
+                showSettings = false
+                showGithubIssues = true
+                viewModel.loadGithubIssues()
+            },
+            onRunTermux = { command -> viewModel.runInTermux(command) }
+        )
+    }
+    if (showGithubIssues) {
+        GitHubIssuesSheet(
+            state = state,
+            onDismiss = { showGithubIssues = false },
+            onRefresh = { viewModel.loadGithubIssues() },
+            onFixIssue = { issue ->
+                showGithubIssues = false
+                viewModel.fixGithubIssue(issue)
+            },
+            onOpenUrl = { url -> openExternalUrl(context, url) }
         )
     }
     if (showVoiceChat) {

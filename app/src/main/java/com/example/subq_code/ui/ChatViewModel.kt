@@ -28,7 +28,9 @@ import com.example.subq_code.data.ExternalStorage
 import com.example.subq_code.data.FileNode
 import com.example.subq_code.data.GitHubDeviceAuthManager
 import com.example.subq_code.data.GitHubDeviceCode
+import com.example.subq_code.data.GitHubIssue
 import com.example.subq_code.data.GitHubPollResult
+import com.example.subq_code.data.GitHubPullRequest
 import com.example.subq_code.data.GitHubRepo
 import com.example.subq_code.data.GitManager
 import com.example.subq_code.data.GitState
@@ -68,6 +70,7 @@ import com.example.subq_code.data.VoiceReplyEvent
 import com.example.subq_code.data.VoiceSpeechStreamer
 import com.example.subq_code.mcp.McpClient
 import com.example.subq_code.mcp.McpNaming
+import com.example.subq_code.tools.TermuxRunner
 import com.example.subq_code.mcp.McpRemoteTool
 import com.example.subq_code.mcp.McpSession
 import com.example.subq_code.network.CircuitOpenException
@@ -280,6 +283,21 @@ data class ChatUiState(
     /** Сколько секунд ещё действует код. */
     val githubSecondsLeft: Int = 0,
     val githubError: String? = null,
+    // ---------------- GitHub Issues → Fix → PR ----------------
+    /** Открытые Issues подключённого репозитория (PR отфильтрованы). */
+    val githubIssues: List<GitHubIssue> = emptyList(),
+    /** "owner/repo", для которого загружены Issues. */
+    val githubIssuesRepo: String = "",
+    val githubIssuesBusy: Boolean = false,
+    val githubIssuesError: String? = null,
+    /** Issue, который сейчас исправляет агент. */
+    val issueFixIssue: GitHubIssue? = null,
+    val issueFixStatus: String = "",
+    /** Созданный Pull Request для карточки со ссылкой. */
+    val issuePullRequest: GitHubPullRequest? = null,
+    // ---------------- Termux ----------------
+    /** Последний ответ Termux для кнопки «Запустить в Termux». */
+    val termuxStatus: String? = null,
     /** Первый запуск без единого ключа: экран входа. */
     val showOnboarding: Boolean = false
 )
@@ -1557,6 +1575,223 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    // ---------------- GitHub Issues → Fix → Pull Request ----------------
+
+    /** owner/repo из Git Remote URL проекта или из подключённого GitHub-репозитория. */
+    fun resolveGithubRepo(): Pair<String, String>? {
+        GitHubDeviceAuthManager.parseGitHubRepo(settings.gitRemoteUrl)?.let { return it }
+        val current = _state.value
+        val byName = current.githubRepos.firstOrNull {
+            it.name.equals(current.projectName, ignoreCase = true)
+        } ?: current.githubRepos.firstOrNull()
+        return byName?.let { it.owner to it.name }
+    }
+
+    /** GET https://api.github.com/repos/{owner}/{repo}/issues?state=open (без PR). */
+    fun loadGithubIssues() {
+        val token = settings.githubToken()
+        if (token.isBlank()) {
+            _state.update {
+                it.copy(
+                    githubIssuesError = "Войдите через GitHub, чтобы загрузить Issues",
+                    githubIssuesRepo = "",
+                    githubIssues = emptyList()
+                )
+            }
+            return
+        }
+        val slug = resolveGithubRepo()
+        if (slug == null) {
+            _state.update {
+                it.copy(
+                    githubIssuesError = "Не найден GitHub-репозиторий: укажите Git Remote URL вида https://github.com/owner/repo.git",
+                    githubIssuesRepo = "",
+                    githubIssues = emptyList()
+                )
+            }
+            return
+        }
+        val (owner, repo) = slug
+        _state.update {
+            it.copy(
+                githubIssuesBusy = true,
+                githubIssuesError = null,
+                githubIssuesRepo = "$owner/$repo"
+            )
+        }
+        viewModelScope.launch {
+            githubAuth.fetchIssues(token, owner, repo).onSuccess { issues ->
+                _state.update {
+                    it.copy(
+                        githubIssuesBusy = false,
+                        githubIssues = issues,
+                        githubIssuesError = null
+                    )
+                }
+            }.onFailure { error ->
+                _state.update {
+                    it.copy(
+                        githubIssuesBusy = false,
+                        githubIssuesError = "GitHub Issues: ${error.message ?: "ошибка сети"}"
+                    )
+                }
+            }
+        }
+    }
+
+    /**
+     * Один тап «Исправить и создать PR»:
+     * 1) запускает агента с контекстом Issue и ждёт окончания хода;
+     * 2) через JGit создаёт ветку fix/issue-{number}, коммитит и пушит в origin;
+     * 3) открывает Pull Request с описанием Closes #{number} и показывает карточку со ссылкой.
+     */
+    fun fixGithubIssue(issue: GitHubIssue) {
+        if (_state.value.isStreaming) {
+            _state.update {
+                it.copy(issueFixStatus = "Агент уже выполняет другой запрос — дождитесь завершения")
+            }
+            return
+        }
+        val token = settings.githubToken()
+        if (token.isBlank()) {
+            _state.update { it.copy(issueFixStatus = "Войдите через GitHub, чтобы создать PR") }
+            return
+        }
+        val slug = resolveGithubRepo()
+        if (slug == null) {
+            _state.update {
+                it.copy(issueFixStatus = "Укажите Git Remote URL GitHub-репозитория")
+            }
+            return
+        }
+        val (owner, repo) = slug
+        val provider = _state.value.provider
+        val apiKey = settings.apiKey(provider).trim()
+        val baseUrl = settings.baseUrl(provider).trim()
+        val model = settings.selectedModel(provider).trim()
+        if (apiKey.isEmpty() || baseUrl.isBlank() || model.isBlank()) {
+            _state.update {
+                it.copy(
+                    issueFixStatus = "Нужны API-ключ, Base URL и модель для ${provider.label}"
+                )
+            }
+            return
+        }
+        _state.update {
+            it.copy(
+                issueFixIssue = issue,
+                issueFixStatus = "Агент исправляет Issue #${issue.number}…",
+                issuePullRequest = null,
+                error = null
+            )
+        }
+        viewModelScope.launch {
+            try {
+                val projectName = _state.value.projectName.ifBlank { settings.activeProject }
+                val root = projects.projectDir(projectName)
+                val remoteUrl = settings.gitRemoteUrl.ifBlank {
+                    "https://github.com/$owner/$repo.git"
+                }
+                val prompt = buildIssueFixPrompt(issue)
+                send(prompt)
+                streamJob?.join()
+                _state.value.error?.let { error ->
+                    throw IllegalStateException("Агент завершился с ошибкой: $error")
+                }
+                _state.update {
+                    it.copy(issueFixStatus = "Создаю ветку fix/issue-${issue.number}…")
+                }
+                val manager = GitManager(
+                    root,
+                    remoteUrl,
+                    token,
+                    settings.gitAuthorName.ifBlank { "Falke Code" },
+                    settings.gitAuthorEmail.ifBlank { "falke@code.local" }
+                )
+                if (!File(root, ".git").isDirectory) {
+                    manager.init()
+                    settings.gitRemoteUrl = remoteUrl
+                }
+                val branch = GitHubDeviceAuthManager.issueBranch(issue.number)
+                manager.checkoutFixBranch(branch)
+                val commitMessage = "fix: issue #${issue.number} — ${issue.title}"
+                val commitResult = manager.commitCurrentBranch(commitMessage)
+                if (!commitResult.startsWith("Коммит")) {
+                    throw IllegalStateException("Агент не внёс изменений: $commitResult")
+                }
+                val pushResult = manager.pushCurrentBranch()
+                if (!pushResult.startsWith("Push выполнен") && !pushResult.startsWith("Push:")) {
+                    throw IllegalStateException(pushResult)
+                }
+                _state.update { it.copy(issueFixStatus = "Создаю Pull Request…") }
+                val pullRequest = githubAuth.createPullRequest(
+                    token = token,
+                    owner = owner,
+                    repo = repo,
+                    title = GitHubDeviceAuthManager.issueFixTitle(issue),
+                    head = branch,
+                    base = "main",
+                    body = GitHubDeviceAuthManager.pullRequestBody(issue)
+                ).getOrElse { error ->
+                    throw IllegalStateException("Pull Request: ${error.message ?: "ошибка"}")
+                }
+                _state.update {
+                    it.copy(
+                        issueFixStatus = "Готово: PR #${pullRequest.number} создан",
+                        issuePullRequest = pullRequest,
+                        notice = "PR #${pullRequest.number} создан: ${pullRequest.htmlUrl}",
+                        gitBranch = branch
+                    )
+                }
+                refreshProjectFiles()
+                gitRefresh()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (t: Throwable) {
+                _state.update {
+                    it.copy(
+                        issueFixStatus = "Ошибка: ${t.message ?: t.javaClass.simpleName}",
+                        error = "Issue #${issue.number}: ${t.message ?: t.javaClass.simpleName}"
+                    )
+                }
+            }
+        }
+    }
+
+    private fun buildIssueFixPrompt(issue: GitHubIssue): String = buildString {
+        appendLine("Исправь GitHub Issue #${issue.number} в этом проекте.")
+        appendLine("Заголовок: ${issue.title}")
+        if (issue.body.isNotBlank()) {
+            appendLine()
+            appendLine("Описание Issue:")
+            appendLine(issue.body.take(6000))
+        }
+        appendLine()
+        append("Найди причину в коде, внеси исправление в файлы проекта и кратко ответь, что изменено.")
+    }
+
+    // ---------------- Termux ----------------
+
+    /** Кнопка «Запустить в Termux»: синхронизирует проект и открывает Termux с командой. */
+    fun runInTermux(command: String) {
+        val cmd = command.trim()
+        if (cmd.isEmpty()) {
+            _state.update { it.copy(termuxStatus = "Введите команду, например ./gradlew test") }
+            return
+        }
+        val projectName = _state.value.projectName.ifBlank { settings.activeProject }
+        _state.update { it.copy(termuxStatus = "Синхронизирую проект и открываю Termux…") }
+        viewModelScope.launch(Dispatchers.IO) {
+            val result = TermuxRunner.runInteractive(
+                context = getApplication(),
+                command = cmd,
+                projectDir = projects.projectDir(projectName),
+                projectName = projectName
+            )
+            _state.update { it.copy(termuxStatus = result) }
+        }
+    }
+
     fun dismissOnboarding() {
         _state.update { it.copy(showOnboarding = false) }
     }
@@ -2611,6 +2846,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     private fun stageForTool(name: String): String = when {
         name.startsWith("git_") -> "Работаю с Git…"
         name == "run_shell" -> "Выполняю команду…"
+        name == "run_termux" -> "Запускаю в Termux…"
         name == "search_text" -> "Ищу по проекту…"
         name == "read_file" || name == "list_files" -> "Читаю файлы…"
         name == "write_file" || name == "edit_file" || name == "delete_file" -> "Пишу код…"
@@ -3245,7 +3481,8 @@ def summarize(items: list[str]) -> dict[str, int]:
                 "подключённые через переходник (/storage/<UUID>/...); список накопителей показывает " +
                 "инструмент list_storages. Инструменты: read_file, " +
                 "write_file, edit_file, list_files, list_storages, search_text, delete_file, run_shell (shell проекта, " +
-                "системные команды заблокированы защитой), web_search и fetch_url (поиск в интернете и чтение сайтов), " +
+                "системные команды заблокированы защитой), run_termux (запуск javac/python/./gradlew test/node на телефоне через Termux), " +
+                "web_search и fetch_url (поиск в интернете и чтение сайтов), " +
                 "launch_app (открыть приложение на телефоне: app_name — название, query — трек, видео, канал @name, " +
                 "адрес или раздел настроек, uri — прямой диплинк tg://, https://, tel:, mailto:) " +
                 "и git_init/status/diff/commit/log/push/pull/restore. " +

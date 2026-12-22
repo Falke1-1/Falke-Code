@@ -4,8 +4,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import okhttp3.FormBody
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
@@ -40,6 +42,27 @@ data class GitHubRepo(
     val description: String = "",
     val language: String = "",
     val updatedAt: String = ""
+)
+
+/** Открытый Issue GitHub (элементы с полем pull_request отфильтрованы). */
+data class GitHubIssue(
+    val number: Int,
+    val title: String,
+    val body: String = "",
+    val state: String = "open",
+    val htmlUrl: String = "",
+    val userLogin: String = "",
+    val labels: List<String> = emptyList(),
+    val comments: Int = 0
+)
+
+/** Созданный Pull Request GitHub. */
+data class GitHubPullRequest(
+    val number: Int,
+    val title: String,
+    val htmlUrl: String,
+    val headBranch: String = "",
+    val baseBranch: String = ""
 )
 
 /** Результат одного шага поллинга токена. */
@@ -138,6 +161,50 @@ class GitHubDeviceAuthManager(
             parseRepos(json)
         }
 
+    /** Открытые Issues репозитория: GET /repos/{owner}/{repo}/issues?state=open. */
+    suspend fun fetchIssues(
+        token: String,
+        owner: String,
+        repo: String
+    ): Result<List<GitHubIssue>> = apiGet(issuesUrl(owner, repo), token) { json ->
+        parseIssues(json)
+    }
+
+    /** Создаёт Pull Request: POST /repos/{owner}/{repo}/pulls. */
+    suspend fun createPullRequest(
+        token: String,
+        owner: String,
+        repo: String,
+        title: String,
+        head: String,
+        base: String = "main",
+        body: String = ""
+    ): Result<GitHubPullRequest> = withContext(Dispatchers.IO) {
+        runCatching {
+            val payload = JSONObject().apply {
+                put("title", title)
+                put("head", head)
+                put("base", base)
+                put("body", body)
+            }.toString()
+            val request = Request.Builder()
+                .url(pullsUrl(owner, repo))
+                .header("Accept", "application/vnd.github+json")
+                .header("Authorization", "Bearer ${token.trim()}")
+                .header("X-GitHub-Api-Version", "2022-11-28")
+                .header("User-Agent", USER_AGENT)
+                .post(payload.toRequestBody(JSON_MEDIA_TYPE))
+                .build()
+            client.newCall(request).execute().use { response ->
+                val text = response.body?.string().orEmpty()
+                if (!response.isSuccessful) {
+                    error("GitHub HTTP ${response.code}: ${text.take(200)}")
+                }
+                parsePullRequest(text) ?: error("GitHub не вернул Pull Request")
+            }
+        }
+    }
+
     private suspend fun <T> apiGet(url: String, token: String, parse: (String) -> T): Result<T> =
         withContext(Dispatchers.IO) {
             runCatching {
@@ -167,8 +234,99 @@ class GitHubDeviceAuthManager(
         const val TOKEN_URL = "https://github.com/login/oauth/access_token"
         const val USER_URL = "https://api.github.com/user"
         const val REPOS_URL = "https://api.github.com/user/repos"
+        const val API_ROOT = "https://api.github.com"
         const val VERIFICATION_URI = "https://github.com/login/device"
         private const val USER_AGENT = "FalkeCode/4.0 (Android; GitHub device login)"
+        private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
+
+        fun issuesUrl(owner: String, repo: String): String =
+            "$API_ROOT/repos/${owner.trim()}/${repo.trim()}/issues?state=open&per_page=100"
+
+        fun pullsUrl(owner: String, repo: String): String =
+            "$API_ROOT/repos/${owner.trim()}/${repo.trim()}/pulls"
+
+        fun issueBranch(number: Int): String = "fix/issue-$number"
+
+        fun issueFixTitle(issue: GitHubIssue): String =
+            "Fix #${issue.number}: ${issue.title}".take(120)
+
+        /** Описание PR с обязательной строкой Closes #N. */
+        fun pullRequestBody(issue: GitHubIssue): String = buildString {
+            appendLine("Closes #${issue.number}")
+            appendLine()
+            appendLine("## GitHub Issue #${issue.number}")
+            appendLine(issue.title)
+            if (issue.body.isNotBlank()) {
+                appendLine()
+                appendLine(issue.body.take(4000))
+            }
+            appendLine()
+            append("Подготовлено автоматически Falke Code на Android (Issue → Fix → Pull Request).")
+        }
+
+        /** owner/repo из https://github.com/owner/repo(.git) или git@github.com:owner/repo.git. */
+        fun parseGitHubRepo(remoteUrl: String): Pair<String, String>? {
+            val url = remoteUrl.trim()
+            if (url.isBlank()) return null
+            val match = Regex(
+                """github\.com[:/]([^/\s]+)/([^/\s]+?)(?:\.git)?/?$""",
+                RegexOption.IGNORE_CASE
+            ).find(url) ?: return null
+            val owner = match.groupValues[1].trim()
+            val repo = match.groupValues[2].trim()
+            if (owner.isBlank() || repo.isBlank()) return null
+            return owner to repo
+        }
+
+        /** Разбор списка issues; элементы с pull_request пропускаются. */
+        fun parseIssues(json: String): List<GitHubIssue> = runCatching {
+            val array = JSONArray(json)
+            buildList {
+                for (index in 0 until array.length()) {
+                    val obj = array.optJSONObject(index) ?: continue
+                    if (obj.has("pull_request") && !obj.isNull("pull_request")) continue
+                    val number = obj.optInt("number", 0)
+                    val title = obj.optString("title")
+                    if (number <= 0 || title.isBlank()) continue
+                    val labelsArray = obj.optJSONArray("labels")
+                    val labels = buildList {
+                        if (labelsArray != null) {
+                            for (i in 0 until labelsArray.length()) {
+                                labelsArray.optJSONObject(i)?.optString("name")
+                                    ?.takeIf { it.isNotBlank() }
+                                    ?.let(::add)
+                            }
+                        }
+                    }
+                    add(
+                        GitHubIssue(
+                            number = number,
+                            title = title,
+                            body = obj.optString("body").takeUnless { it == "null" }.orEmpty(),
+                            state = obj.optString("state", "open"),
+                            htmlUrl = obj.optString("html_url"),
+                            userLogin = obj.optJSONObject("user")?.optString("login").orEmpty(),
+                            labels = labels,
+                            comments = obj.optInt("comments", 0)
+                        )
+                    )
+                }
+            }
+        }.getOrDefault(emptyList())
+
+        fun parsePullRequest(json: String): GitHubPullRequest? = runCatching {
+            val obj = JSONObject(json)
+            val number = obj.optInt("number", 0)
+            val htmlUrl = obj.optString("html_url")
+            if (number <= 0 || htmlUrl.isBlank()) return@runCatching null
+            GitHubPullRequest(
+                number = number,
+                title = obj.optString("title"),
+                htmlUrl = htmlUrl,
+                headBranch = obj.optJSONObject("head")?.optString("ref").orEmpty(),
+                baseBranch = obj.optJSONObject("base")?.optString("ref").orEmpty()
+            )
+        }.getOrNull()
         private const val MIN_INTERVAL_SEC = 5
         private const val MAX_INTERVAL_SEC = 60
 

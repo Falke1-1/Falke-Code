@@ -182,6 +182,10 @@ class ToolExecutor(
                 args.getString("command"),
                 args.optInt("timeout_sec", 20)
             )
+            "run_termux" -> runTermux(
+                args.getString("command"),
+                args.optInt("timeout_sec", 60)
+            )
             "web_search" -> webSearch(args.getString("query"))
             "fetch_url" -> fetchUrl(args.getString("url"))
             "launch_app" -> launchApp(
@@ -714,6 +718,23 @@ class ToolExecutor(
         return "\$ $command\n$text\n[код выхода $exit]"
     }
 
+    /**
+     * Запуск кода и тестов прямо на Android через Termux RUN_COMMAND:
+     * javac, python, ./gradlew test, node. Проект синхронизируется в
+     * /storage/emulated/0/Download/FalkeCode/<проект>, результат возвращается в чат.
+     */
+    private fun runTermux(command: String, timeoutSec: Int): String {
+        val context = appContext
+            ?: return "Termux недоступен: нет контекста Android"
+        return TermuxRunner.runCaptured(
+            context = context,
+            command = command,
+            projectDir = root,
+            projectName = root.name,
+            timeoutMs = timeoutSec.coerceIn(5, 300) * 1000L
+        )
+    }
+
     private fun gitClone(path: String): String {
         val manager = git ?: return "Git недоступен в этом проекте"
         val target = resolve(path.ifBlank { "/sdcard/Download/falke-sync" })
@@ -1036,7 +1057,7 @@ class ToolExecutor(
 
     /** Действия, которые в режиме «Спрашивать» требуют подтверждения пользователя. */
     fun requiresApproval(name: String, argumentsJson: String): Boolean = when (name) {
-        "run_shell", "delete_file", "git_restore", "git_push", "git_pull", "git_clone", "launch_app" -> true
+        "run_shell", "run_termux", "delete_file", "git_restore", "git_push", "git_pull", "git_clone", "launch_app" -> true
         "write_file", "edit_file" -> runCatching {
             isOutsideProject(JSONObject(argumentsJson.ifBlank { "{}" }).optString("path"))
         }.getOrDefault(false)
@@ -1045,6 +1066,7 @@ class ToolExecutor(
 
     fun approvalReason(name: String, argumentsJson: String): String = when (name) {
         "run_shell" -> "Выполнение команды в shell проекта"
+        "run_termux" -> "Выполнение команды в Termux на телефоне"
         "delete_file" -> "Удаление файла"
         "git_restore" -> "Откат изменений Git"
         "git_push" -> "Отправка коммитов на удалённый сервер"
@@ -1144,6 +1166,19 @@ class ToolExecutor(
                 JSONObject().apply {
                     put("command", stringProperty("Команда, например echo hello или ls -la"))
                     put("timeout_sec", JSONObject().apply { put("type", "integer"); put("description", "Таймаут, по умолчанию 20") })
+                },
+                listOf("command")
+            )
+        )
+        put(
+            tool(
+                "run_termux",
+                "Выполнить команду на телефоне через Termux (RUN_COMMAND): javac, python, ./gradlew test, node и другие. " +
+                    "Проект синхронизируется в /storage/emulated/0/Download/FalkeCode/<проект>; если Termux не установлен, " +
+                    "вернётся понятная подсказка. Требует подтверждения.",
+                JSONObject().apply {
+                    put("command", stringProperty("Команда Termux, например ./gradlew test, python script.py или javac Main.java"))
+                    put("timeout_sec", JSONObject().apply { put("type", "integer"); put("description", "Таймаут, по умолчанию 60") })
                 },
                 listOf("command")
             )
