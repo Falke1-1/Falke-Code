@@ -986,7 +986,7 @@ private fun ProviderBrandCard(
         ) {
             ProviderBrandIcon(
                 provider = provider,
-                size = if (selected) 48.dp else 40.dp
+                size = 40.dp
             )
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {

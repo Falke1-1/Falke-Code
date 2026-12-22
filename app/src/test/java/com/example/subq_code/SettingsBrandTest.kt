@@ -1,8 +1,14 @@
 package com.example.subq_code
 
+import androidx.compose.ui.graphics.Color
 import com.example.subq_code.data.AppTheme
 import com.example.subq_code.data.ModelCatalog
 import com.example.subq_code.data.ProviderProfile
+import com.example.subq_code.ui.OpenRouterLime
+import com.example.subq_code.ui.PolzaLime
+import com.example.subq_code.ui.PolzaSymbolVector
+import com.example.subq_code.ui.SubQSymbolVector
+import com.example.subq_code.ui.SubQYellow
 import com.example.subq_code.ui.brand
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -45,6 +51,20 @@ class SettingsBrandTest {
             assertTrue(brand.tagline.isNotBlank())
             assertTrue(brand.endpoint.isNotBlank())
         }
+    }
+
+    @Test
+    fun brandColorsAndOfficialVectorsMatchProviderSites() {
+        assertEquals(Color(0xFFC8FF00), OpenRouterLime)
+        assertEquals(Color(0xFFB2F72A), PolzaLime)
+        assertEquals(OpenRouterLime, ProviderProfile.OPENROUTER.brand().accent)
+        assertEquals(SubQYellow, ProviderProfile.SUBQ.brand().accent)
+        assertEquals(PolzaLime, ProviderProfile.POLZA.brand().accent)
+        // Официальные SVG-знаки сохранены в исходной системе координат.
+        assertEquals(600f, SubQSymbolVector.viewportWidth, 0.001f)
+        assertEquals(600f, SubQSymbolVector.viewportHeight, 0.001f)
+        assertEquals(120f, PolzaSymbolVector.viewportWidth, 0.001f)
+        assertEquals(120f, PolzaSymbolVector.viewportHeight, 0.001f)
     }
 
     @Test
