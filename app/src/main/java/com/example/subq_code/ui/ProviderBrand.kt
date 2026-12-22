@@ -17,6 +17,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Fill
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.withTransform
@@ -217,6 +218,49 @@ private fun buildLogoArt(provider: ProviderProfile): LogoArt {
 
 private val BadgeShape = RoundedCornerShape(12.dp)
 
+/** Рисует закэшированные Path-объекты знака, вписывая их в текущий DrawScope. */
+private fun DrawScope.drawLogoArt(art: LogoArt) {
+    val canvasWidth = size.width
+    val canvasHeight = size.height
+    val fit = minOf(
+        canvasWidth / art.viewportWidth,
+        canvasHeight / art.viewportHeight
+    )
+    val dx = (canvasWidth - art.viewportWidth * fit) / 2f
+    val dy = (canvasHeight - art.viewportHeight * fit) / 2f
+    withTransform({
+        translate(dx, dy)
+        scale(fit, fit, pivot = Offset.Zero)
+    }) {
+        val shapes = art.shapes
+        for (i in shapes.indices) {
+            val shape = shapes[i]
+            drawPath(
+                path = shape.path,
+                color = shape.color,
+                style = shape.stroke ?: Fill
+            )
+        }
+    }
+}
+
+/**
+ * Компактный брендовый знак без подложки — для вкладок переключателя
+ * провайдеров в диалоге «Выбор модели».
+ */
+@Composable
+fun ProviderBrandGlyph(
+    provider: ProviderProfile,
+    modifier: Modifier = Modifier,
+    size: Dp = 18.dp
+) {
+    // Path-объекты логотипа парсятся один раз на провайдера и живут в remember.
+    val art = remember(provider) { buildLogoArt(provider) }
+    Canvas(modifier.size(size)) {
+        drawLogoArt(art)
+    }
+}
+
 /**
  * Бейдж-подложка 40×40 dp со скруглением и официальным векторным знаком бренда:
  * OpenRouter — разветвляющийся знак-маршрутизатор, SubQ — 5 квадратов,
@@ -253,26 +297,7 @@ fun ProviderBrandIcon(
             contentAlignment = Alignment.Center
         ) {
             Canvas(Modifier.fillMaxSize()) {
-                val fit = minOf(
-                    this.size.width / art.viewportWidth,
-                    this.size.height / art.viewportHeight
-                )
-                val dx = (this.size.width - art.viewportWidth * fit) / 2f
-                val dy = (this.size.height - art.viewportHeight * fit) / 2f
-                withTransform({
-                    translate(dx, dy)
-                    scale(fit, fit, pivot = Offset.Zero)
-                }) {
-                    val shapes = art.shapes
-                    for (i in shapes.indices) {
-                        val shape = shapes[i]
-                        drawPath(
-                            path = shape.path,
-                            color = shape.color,
-                            style = shape.stroke ?: Fill
-                        )
-                    }
-                }
+                drawLogoArt(art)
             }
         }
     }

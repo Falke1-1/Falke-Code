@@ -10,6 +10,7 @@ const val CONTEXT_WINDOW_128K = 128_000
 const val CONTEXT_WINDOW_131K = 131_072
 const val CONTEXT_WINDOW_262K = 262_144
 const val CONTEXT_WINDOW_1M = 1_000_000
+const val CONTEXT_WINDOW_4M = 4_000_000
 
 /** Лимит контекста неизвестен: провайдер не прислал его в JSON, а в каталоге модели нет. */
 const val UNKNOWN_CONTEXT_WINDOW = 0
@@ -31,27 +32,31 @@ data class ModelOption(
  */
 object ModelCatalog {
 
+    /**
+     * SubQ (Subquadratic): актуальная линейка Savant с 4M контекстом.
+     * subq-savant-1.5 — модель по умолчанию для провайдера SubQ.
+     */
     private val subq = listOf(
+        ModelOption(
+            "subq-savant-1.5",
+            "SubQ Savant 1.5",
+            "Флагман · код и рассуждения",
+            ModelCategory.CODE,
+            contextWindow = CONTEXT_WINDOW_4M
+        ),
+        ModelOption(
+            "subq-savant-latest",
+            "SubQ Savant Latest",
+            "Всегда актуальная версия Savant",
+            ModelCategory.CODE,
+            contextWindow = CONTEXT_WINDOW_4M
+        ),
         ModelOption(
             "subq-savant-1.4",
             "SubQ Savant 1.4",
-            "Флагман · код и рассуждения",
+            "Предыдущее поколение Savant",
             ModelCategory.CODE,
-            contextWindow = CONTEXT_WINDOW_262K
-        ),
-        ModelOption(
-            "subq-savant-1.4-fast",
-            "SubQ Savant Fast",
-            "Лёгкая и быстрая",
-            ModelCategory.CHAT,
-            contextWindow = CONTEXT_WINDOW_262K
-        ),
-        ModelOption(
-            "subq-chat",
-            "SubQ Chat",
-            "Общение и повседневные задачи",
-            ModelCategory.CHAT,
-            contextWindow = CONTEXT_WINDOW_128K
+            contextWindow = CONTEXT_WINDOW_4M
         )
     )
 
@@ -127,6 +132,9 @@ object ModelCatalog {
             contextWindow = CONTEXT_WINDOW_128K
         )
     )
+
+    /** Старые быстрые модели SubQ, убранные из актуальной линейки: чистятся из кэша. */
+    val LEGACY_SUBQ_MODEL_IDS = setOf("subq-savant-1.4-fast", "subq-chat")
 
     /** Мёртвые :free ID прошлых версий: при загрузке мягко заменяются на openrouter/free. */
     val LEGACY_OPENROUTER_FREE_IDS = setOf(
@@ -234,6 +242,7 @@ object ModelCatalog {
     fun heuristicContextWindow(id: String): Int {
         val lower = id.lowercase()
         return when {
+            "subq-savant" in lower -> CONTEXT_WINDOW_4M
             "gemini" in lower -> CONTEXT_WINDOW_1M
             "claude" in lower -> CONTEXT_WINDOW_200K
             "deepseek-v4" in lower -> CONTEXT_WINDOW_1M

@@ -224,6 +224,13 @@ data class ChatUiState(
     val liveCostUsd: Double = 0.0,
     /** Реальные лимиты контекста, полученные от API для кэшированных моделей. */
     val cachedModelContexts: Map<String, Int> = emptyMap(),
+    /**
+     * Модели из /models по всем провайдерам (providerId → список id):
+     * позволяет переключать вкладку провайдера в «Выборе модели» без потери списка.
+     */
+    val remoteModelsByProvider: Map<String, List<String>> = emptyMap(),
+    /** Реальные лимиты контекста из /models по ключу "providerId|modelId". */
+    val modelContextsByKey: Map<String, Int> = emptyMap(),
     /** Цены из /v1/models по ключу "providerId|modelId": приоритет 2 для биллинга. */
     val apiPricing: Map<String, ModelPricing> = emptyMap(),
     /** Актуальные бесплатные модели OpenRouter из живого /v1/models (без мёртвых слотов). */
@@ -694,7 +701,17 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun loadCachedModels(provider: ProviderProfile) {
         viewModelScope.launch {
-            val cached = db.modelCacheDao().getModels(provider.id)
+            val rawCached = db.modelCacheDao().getModels(provider.id)
+            // Убираем из кэша старые быстрые модели SubQ, выведенные из линейки.
+            val cached = if (provider == ProviderProfile.SUBQ) {
+                rawCached.filterNot { it.modelId in ModelCatalog.LEGACY_SUBQ_MODEL_IDS }
+            } else {
+                rawCached
+            }
+            if (cached.size != rawCached.size) {
+                db.modelCacheDao().clear(provider.id)
+                if (cached.isNotEmpty()) db.modelCacheDao().upsert(cached)
+            }
             val rows = if (cached.isEmpty()) {
                 val quick = (provider.quickModels + provider.defaultModel)
                     .filter { it.isNotBlank() }
@@ -717,15 +734,24 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             val contexts = rows
                 .mapNotNull { row -> row.contextLength.takeIf { it > 0 }?.let { row.modelId to it } }
                 .toMap()
-            val pricing = db.modelCacheDao().getAll().associate { row ->
+            val allRows = db.modelCacheDao().getAll()
+            val pricing = allRows.associate { row ->
                 "${row.providerId}|${row.modelId}" to row.pricing()
             }
+            val remoteByProvider = mapOf(provider.id to rows.map { it.modelId })
+            val contextsByKey = rows
+                .mapNotNull { row ->
+                    row.contextLength.takeIf { it > 0 }?.let { "${provider.id}|${row.modelId}" to it }
+                }
+                .toMap()
             _state.update { state ->
                 val limit = contexts[state.modelId]?.takeIf { it > 0 }
                     ?: ModelCatalog.contextWindowFor(provider, state.modelId)
                 state.copy(
                     cachedModels = rows.map { it.modelId },
                     cachedModelContexts = contexts,
+                    remoteModelsByProvider = remoteByProvider,
+                    modelContextsByKey = contextsByKey,
                     apiPricing = pricing,
                     contextLimit = limit,
                     contextPercent = contextPercentFor(state.contextTokens, limit)
@@ -774,10 +800,15 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         if (_state.value.provider == ProviderProfile.OPENROUTER) refreshModels()
     }
 
-    fun refreshModels() {
+    /**
+     * Загрузка списка моделей выбранного провайдера (по умолчанию — активного).
+     * Вкладка другого провайдера в «Выборе модели» обновляется без смены активного
+     * профиля: модели и лимиты контекста кладутся в общие карты состояния.
+     */
+    fun refreshModels(target: ProviderProfile = _state.value.provider) {
         val snapshot = _state.value
         if (snapshot.isRefreshingModels) return
-        val provider = snapshot.provider
+        val provider = target
         val apiKey = settings.apiKey(provider).trim()
         val baseUrl = settings.baseUrl(provider).trim()
         // Каталог OpenRouter публичный: список моделей доступен и без ключа.
@@ -815,6 +846,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                 val contexts = models
                     .mapNotNull { model -> model.contextLength.takeIf { it > 0 }?.let { model.id to it } }
                     .toMap()
+                val contextsByKey = contexts.mapKeys { (id, _) -> "${provider.id}|$id" }
                 val priced = models.count { it.pricing != null }
                 val pricing = models
                     .mapNotNull { model -> model.pricing?.let { "${provider.id}|${model.id}" to it } }
@@ -827,45 +859,70 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                 } else {
                     emptyList()
                 }
-                // Если выбранный :free слот исчез из живого каталога, переключаемся
-                // на вечный роутер, чтобы следующий запрос не упал с 404.
-                val currentModel = _state.value.modelId
-                val migratedModel = if (
-                    provider == ProviderProfile.OPENROUTER &&
-                    currentModel.endsWith(":free") &&
-                    currentModel != ProviderProfile.OPENROUTER.defaultModel &&
-                    currentModel !in freeModels
-                ) {
-                    ProviderProfile.OPENROUTER.defaultModel
+                if (provider == _state.value.provider) {
+                    // Если выбранный :free слот исчез из живого каталога, переключаемся
+                    // на вечный роутер, чтобы следующий запрос не упал с 404.
+                    val currentModel = _state.value.modelId
+                    val migratedModel = if (
+                        provider == ProviderProfile.OPENROUTER &&
+                        currentModel.endsWith(":free") &&
+                        currentModel != ProviderProfile.OPENROUTER.defaultModel &&
+                        currentModel !in freeModels
+                    ) {
+                        ProviderProfile.OPENROUTER.defaultModel
+                    } else {
+                        currentModel
+                    }
+                    if (migratedModel != currentModel) settings.setModelId(provider, migratedModel)
+                    _state.update {
+                        val limit = contexts[migratedModel]?.takeIf { value -> value > 0 }
+                            ?: ModelCatalog.contextWindowFor(provider, migratedModel)
+                        it.copy(
+                            isRefreshingModels = false,
+                            modelId = migratedModel,
+                            cachedModels = ids,
+                            cachedModelContexts = contexts,
+                            remoteModelsByProvider = it.remoteModelsByProvider + (provider.id to ids),
+                            modelContextsByKey = it.modelContextsByKey + contextsByKey,
+                            apiPricing = it.apiPricing + pricing,
+                            openRouterFreeModels = if (provider == ProviderProfile.OPENROUTER) {
+                                freeModels
+                            } else {
+                                it.openRouterFreeModels
+                            },
+                            contextLimit = limit,
+                            contextPercent = contextPercentFor(it.contextTokens, limit),
+                            notice = if (ids.isEmpty()) {
+                                "Провайдер не вернул моделей"
+                            } else {
+                                "Загружено моделей: ${ids.size}" +
+                                    if (priced > 0) " · с ценами: $priced" else " · цены не пришли"
+                            }
+                        )
+                    }
+                    recomputeChatCost()
                 } else {
-                    currentModel
+                    // Обновили каталог другого провайдера: активную модель не трогаем.
+                    _state.update {
+                        it.copy(
+                            isRefreshingModels = false,
+                            remoteModelsByProvider = it.remoteModelsByProvider + (provider.id to ids),
+                            modelContextsByKey = it.modelContextsByKey + contextsByKey,
+                            apiPricing = it.apiPricing + pricing,
+                            openRouterFreeModels = if (provider == ProviderProfile.OPENROUTER) {
+                                freeModels
+                            } else {
+                                it.openRouterFreeModels
+                            },
+                            notice = if (ids.isEmpty()) {
+                                "Провайдер не вернул моделей"
+                            } else {
+                                "Загружено моделей: ${ids.size} · ${provider.label}" +
+                                    if (priced > 0) " · с ценами: $priced" else " · цены не пришли"
+                            }
+                        )
+                    }
                 }
-                if (migratedModel != currentModel) settings.setModelId(provider, migratedModel)
-                _state.update {
-                    val limit = contexts[migratedModel]?.takeIf { value -> value > 0 }
-                        ?: ModelCatalog.contextWindowFor(provider, migratedModel)
-                    it.copy(
-                        isRefreshingModels = false,
-                        modelId = migratedModel,
-                        cachedModels = ids,
-                        cachedModelContexts = contexts,
-                        apiPricing = it.apiPricing + pricing,
-                        openRouterFreeModels = if (provider == ProviderProfile.OPENROUTER) {
-                            freeModels
-                        } else {
-                            it.openRouterFreeModels
-                        },
-                        contextLimit = limit,
-                        contextPercent = contextPercentFor(it.contextTokens, limit),
-                        notice = if (ids.isEmpty()) {
-                            "Провайдер не вернул моделей"
-                        } else {
-                            "Загружено моделей: ${ids.size}" +
-                                if (priced > 0) " · с ценами: $priced" else " · цены не пришли"
-                        }
-                    )
-                }
-                recomputeChatCost()
             }.onFailure { t ->
                 _state.update {
                     it.copy(

@@ -36,8 +36,9 @@ enum class ProviderProfile(
         id = "subq",
         label = "SubQ",
         defaultBaseUrl = "https://api.subq.ai/v1",
-        defaultModel = "subq-savant-1.4",
-        quickModels = listOf("subq-savant-1.4", "subq-savant-1.4-fast", "subq-chat")
+        // Актуальный флагман SubQ по умолчанию; старые модели остаются в каталоге.
+        defaultModel = "subq-savant-1.5",
+        quickModels = listOf("subq-savant-1.5", "subq-savant-latest", "subq-savant-1.4")
     ),
     POLZA(
         id = "polza",

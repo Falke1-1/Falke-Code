@@ -49,6 +49,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.subq_code.data.ModelCatalog
 import com.example.subq_code.data.ModelCategory
 import com.example.subq_code.data.ModelOption
@@ -61,12 +62,46 @@ import com.example.subq_code.ui.theme.SubQBorder
 import com.example.subq_code.ui.theme.SubQGlass
 import com.example.subq_code.ui.theme.SubQGreen
 import com.example.subq_code.ui.theme.SubQMuted
-import com.example.subq_code.ui.theme.SubQNeon
 import com.example.subq_code.ui.theme.SubQSurfaceHigh
 import com.example.subq_code.ui.theme.SubQText
 
-/** Модель вместе с провайдером, которому она принадлежит, для единого списка. */
-private data class GlobalModel(val provider: ProviderProfile, val option: ModelOption)
+/**
+ * Модели одного провайдера для диалога выбора: офлайн-каталог + extras из
+ * живого /models и текущего выбора. Дубли по id убираются, порядок каталога
+ * сохраняется, поэтому вкладка провайдера показывает только его модели.
+ */
+internal fun buildProviderModelOptions(
+    provider: ProviderProfile,
+    catalog: List<ModelOption>,
+    extraIds: List<String>,
+    contextByModel: Map<String, Int>
+): List<ModelOption> {
+    val known = catalog.mapTo(HashSet()) { it.id }
+    val extras = extraIds
+        .asSequence()
+        .map { it.trim() }
+        .filter { it.isNotEmpty() && it !in known }
+        .distinct()
+        .map { id -> ModelCatalog.toOption(provider, id, contextByModel[id] ?: 0) }
+        .toList()
+    return (catalog + extras).distinctBy { it.id }
+}
+
+/** Счётчик моделей с корректным склонением: 1 модель, 3 модели, 458 моделей. */
+internal fun modelsCountText(count: Int, language: AppLanguage): String {
+    if (language == AppLanguage.EN) {
+        return if (count == 1) "1 model" else "$count models"
+    }
+    val mod100 = count % 100
+    val mod10 = count % 10
+    val word = when {
+        mod100 in 11..14 -> "моделей"
+        mod10 == 1 -> "модель"
+        mod10 in 2..4 -> "модели"
+        else -> "моделей"
+    }
+    return "$count $word"
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -74,54 +109,65 @@ fun ModelPickerSheet(
     state: ChatUiState,
     onDismiss: () -> Unit,
     onSelect: (ProviderProfile, String) -> Unit,
-    onRefresh: () -> Unit,
-    onApplyManual: (String) -> Unit
+    onRefresh: (ProviderProfile) -> Unit,
+    onApplyManual: (ProviderProfile, String) -> Unit
 ) {
+    val s = LocalAppStrings.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var query by remember { mutableStateOf("") }
     var category by remember { mutableStateOf<ModelCategory?>(null) }
     var manual by remember { mutableStateOf("") }
+    // При старте диалога активна вкладка текущего провайдера пользователя.
+    var selectedProvider by remember { mutableStateOf(state.provider) }
 
-    val providers = remember(state.provider) {
-        ProviderProfile.entries.filter { it != ProviderProfile.CUSTOM || it == state.provider }
-    }
-    val allOptions = remember(state.provider, state.cachedModels, state.cachedModelContexts, state.modelId) {
-        providers.flatMap { provider ->
+    val modelsByProvider = remember(
+        state.provider,
+        state.modelId,
+        state.cachedModels,
+        state.cachedModelContexts,
+        state.openRouterFreeModels,
+        state.remoteModelsByProvider,
+        state.modelContextsByKey
+    ) {
+        ProviderProfile.entries.associateWith { provider ->
             val catalog = ModelCatalog.forProvider(provider)
-            val extras = when {
-                provider == state.provider ->
-                    (state.cachedModels + state.modelId)
-                        .filter { it.isNotBlank() && catalog.none { m -> m.id == it } }
-                        .distinct()
-                        .map { ModelCatalog.toOption(provider, it, state.cachedModelContexts[it] ?: 0) }
-
-                // Бесплатные слоты OpenRouter видны всегда, даже если активен другой провайдер.
-                provider == ProviderProfile.OPENROUTER ->
-                    state.openRouterFreeModels
-                        .filter { catalog.none { m -> m.id == it } }
-                        .map { ModelCatalog.toOption(provider, it, 0) }
-
-                else -> emptyList()
+            val extraIds = buildList {
+                if (provider == state.provider) {
+                    addAll(state.cachedModels)
+                    if (state.modelId.isNotBlank()) add(state.modelId)
+                }
+                if (provider == ProviderProfile.OPENROUTER) {
+                    addAll(state.openRouterFreeModels)
+                }
+                addAll(state.remoteModelsByProvider[provider.id].orEmpty())
             }
-            (catalog + extras).map { GlobalModel(provider, it) }
-        }.distinctBy { "${it.provider.id}/${it.option.id}" }
-    }
-    val filtered = allOptions.filter { model ->
-        (category == null || model.option.category == category) &&
-            (query.isBlank() ||
-                model.option.id.contains(query, ignoreCase = true) ||
-                model.option.label.contains(query, ignoreCase = true) ||
-                model.provider.label.contains(query, ignoreCase = true))
-    }
-    val favorites = remember(state.provider, state.modelId, allOptions) {
-        providers.mapNotNull { provider ->
-            val wanted = if (provider == state.provider) state.modelId else provider.defaultModel
-            allOptions.firstOrNull { it.provider == provider && it.option.id == wanted }
-                ?: allOptions.firstOrNull { it.provider == provider }
+            val contextByModel = if (provider == state.provider) {
+                state.cachedModelContexts
+            } else {
+                val prefix = "${provider.id}|"
+                state.modelContextsByKey.mapNotNull { (key, value) ->
+                    if (key.startsWith(prefix)) key.removePrefix(prefix) to value else null
+                }.toMap()
+            }
+            buildProviderModelOptions(provider, catalog, extraIds, contextByModel)
         }
     }
+    val selectedModels = modelsByProvider[selectedProvider].orEmpty()
+    val filtered = remember(selectedModels, selectedProvider, category, query) {
+        selectedModels.filter { option ->
+            (category == null || option.category == category) &&
+                (query.isBlank() ||
+                    option.id.contains(query, ignoreCase = true) ||
+                    option.label.contains(query, ignoreCase = true) ||
+                    selectedProvider.label.contains(query, ignoreCase = true))
+        }
+    }
+    val subtitle = if (selectedProvider == state.provider) {
+        "${selectedProvider.label} · ${state.modelId.ifBlank { s.t("не выбрана", "none selected") }}"
+    } else {
+        s.t("${selectedProvider.label} · выбор модели", "${selectedProvider.label} · choose model")
+    }
 
-    val s = LocalAppStrings.current
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
@@ -153,7 +199,7 @@ fun ModelPickerSheet(
                         style = MaterialTheme.typography.titleLarge
                     )
                     Text(
-                        "${state.provider.label} · ${state.modelId.ifBlank { s.t("не выбрана", "none selected") }}",
+                        subtitle,
                         style = MaterialTheme.typography.labelSmall,
                         color = SubQMuted,
                         maxLines = 1,
@@ -164,44 +210,24 @@ fun ModelPickerSheet(
             }
             Spacer(Modifier.height(12.dp))
             Text(
-                s.t("Быстрое переключение между провайдерами", "Quick switching between providers"),
+                s.t("Провайдеры", "Providers"),
                 style = MaterialTheme.typography.labelSmall,
                 color = SubQMuted
             )
             Spacer(Modifier.height(6.dp))
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(favorites, key = { "${it.provider.id}/${it.option.id}" }) { model ->
-                    val selected = model.provider == state.provider && model.option.id == state.modelId
-                    Surface(
-                        color = if (selected) SubQAccentSoft else SubQSurfaceHigh.copy(alpha = 0.8f),
-                        shape = RoundedCornerShape(12.dp),
-                        border = BorderStroke(
-                            1.dp,
-                            if (selected) SubQAccent.copy(alpha = 0.6f) else SubQBorder
-                        ),
-                        modifier = Modifier.clickable { onSelect(model.provider, model.option.id) }
-                    ) {
-                        Row(
-                            Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                model.option.label,
-                                style = MaterialTheme.typography.labelMedium,
-                                color = if (selected) SubQAccent else SubQText,
-                                maxLines = 1
-                            )
-                            if (selected) {
-                                Spacer(Modifier.width(4.dp))
-                                Icon(
-                                    Icons.Default.Check,
-                                    contentDescription = null,
-                                    tint = SubQAccent,
-                                    modifier = Modifier.size(12.dp)
-                                )
-                            }
+            // Переключатель именно провайдеров, а не отдельных моделей.
+            // Компактные размеры позволяют видеть все 4 вкладки на телефоне без скролла
+            // даже при увеличенном системном шрифте.
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                items(ProviderProfile.entries, key = { it.id }) { provider ->
+                    ProviderTab(
+                        provider = provider,
+                        selected = selectedProvider == provider,
+                        onClick = {
+                            selectedProvider = provider
+                            category = null
                         }
-                    }
+                    )
                 }
             }
             Spacer(Modifier.height(10.dp))
@@ -213,7 +239,9 @@ fun ModelPickerSheet(
                 leadingIcon = {
                     Icon(Icons.Default.Search, contentDescription = null, tint = SubQMuted)
                 },
-                placeholder = { Text(s.t("Поиск по модели, ID или провайдеру", "Search by model, ID or provider")) },
+                placeholder = {
+                    Text(s.t("Поиск по модели или ID", "Search by model or ID"))
+                },
                 shape = RoundedCornerShape(16.dp),
                 colors = modelFieldColors()
             )
@@ -240,30 +268,39 @@ fun ModelPickerSheet(
             Spacer(Modifier.height(6.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 OutlinedButton(
-                    onClick = onRefresh,
+                    onClick = { onRefresh(selectedProvider) },
                     enabled = !state.isRefreshingModels,
                     shape = RoundedCornerShape(14.dp),
-                    border = BorderStroke(1.dp, SubQAccent.copy(alpha = 0.35f)),
-                    colors = ButtonDefaults.outlinedButtonColors(contentColor = SubQAccent)
+                    border = BorderStroke(1.dp, selectedProvider.brand().accent.copy(alpha = 0.40f)),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        contentColor = selectedProvider.brand().accent
+                    )
                 ) {
                     if (state.isRefreshingModels) {
                         CircularProgressIndicator(
                             modifier = Modifier.size(14.dp),
                             strokeWidth = 1.6.dp,
-                            color = SubQAccent
+                            color = selectedProvider.brand().accent
                         )
                     } else {
-                        Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Icon(
+                            Icons.Default.Refresh,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
                     }
                     Spacer(Modifier.width(6.dp))
                     Text(
-                        s.t("Обновить у ${state.provider.label}", "Refresh ${state.provider.label}"),
+                        s.t(
+                            "Обновить у ${selectedProvider.label}",
+                            "Refresh ${selectedProvider.label}"
+                        ),
                         style = MaterialTheme.typography.labelLarge
                     )
                 }
                 Spacer(Modifier.weight(1f))
                 Text(
-                    s.t("${filtered.size} моделей", "${filtered.size} models"),
+                    modelsCountText(filtered.size, s.language),
                     style = MaterialTheme.typography.labelSmall,
                     color = SubQMuted
                 )
@@ -275,83 +312,65 @@ fun ModelPickerSheet(
                     .heightIn(max = 290.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                providers.forEach { provider ->
-                    val providerItems = filtered.filter { it.provider == provider }
-                    if (providerItems.isEmpty()) return@forEach
-                    item(key = "header_${provider.id}") {
-                        Row(
-                            Modifier
-                                .fillMaxWidth()
-                                .padding(top = 4.dp, start = 2.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            ProviderBadge(provider)
-                            Spacer(Modifier.width(8.dp))
+                if (selectedProvider == ProviderProfile.OPENROUTER && filtered.isNotEmpty()) {
+                    // openrouter/free первым, затем актуальные бесплатные слоты,
+                    // затем платные пресеты и модели из живого /models.
+                    val pinned = filtered.filter { it.id == "openrouter/free" }
+                    val free = filtered.filter {
+                        it.id != "openrouter/free" && it.id in state.openRouterFreeModels
+                    }
+                    val rest = filtered.filter {
+                        it.id != "openrouter/free" && it.id !in state.openRouterFreeModels
+                    }
+                    items(pinned, key = { "${selectedProvider.id}/${it.id}" }) { option ->
+                        ModelRow(
+                            provider = selectedProvider,
+                            option = option,
+                            selected = selectedProvider == state.provider &&
+                                option.id == state.modelId,
+                            onClick = { onSelect(selectedProvider, option.id) }
+                        )
+                    }
+                    if (free.isNotEmpty()) {
+                        item(key = "free_header_${selectedProvider.id}") {
                             Text(
-                                provider.defaultBaseUrl.ifBlank { "свой Base URL" }
-                                    .removePrefix("https://")
-                                    .substringBefore('/'),
+                                "Бесплатные модели (актуальные)",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = SubQMuted,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                                color = selectedProvider.brand().accent,
+                                modifier = Modifier.padding(start = 2.dp, top = 2.dp)
                             )
-                            Spacer(Modifier.weight(1f))
-                            Text(
-                                "${providerItems.size}",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = SubQMuted
+                        }
+                        items(free, key = { "${selectedProvider.id}/${it.id}" }) { option ->
+                            ModelRow(
+                                provider = selectedProvider,
+                                option = option,
+                                selected = selectedProvider == state.provider &&
+                                    option.id == state.modelId,
+                                onClick = { onSelect(selectedProvider, option.id) }
                             )
                         }
                     }
-                    if (provider == ProviderProfile.OPENROUTER) {
-                        // openrouter/free первым, затем актуальные бесплатные слоты,
-                        // затем платные пресеты: мёртвых :free ID в коде нет.
-                        val pinned = providerItems.filter { it.option.id == "openrouter/free" }
-                        val free = providerItems.filter {
-                            it.option.id != "openrouter/free" && it.option.id in state.openRouterFreeModels
-                        }
-                        val rest = providerItems.filter { it !in pinned && it !in free }
-                        items(pinned, key = { "${it.provider.id}/${it.option.id}" }) { model ->
-                            ModelRow(
-                                model = model,
-                                selected = model.provider == state.provider && model.option.id == state.modelId,
-                                onClick = { onSelect(model.provider, model.option.id) }
-                            )
-                        }
-                        if (free.isNotEmpty()) {
-                            item(key = "free_header_${provider.id}") {
-                                Text(
-                                    "Бесплатные модели (актуальные)",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = SubQAccent,
-                                    modifier = Modifier.padding(start = 2.dp, top = 2.dp)
-                                )
-                            }
-                            items(free, key = { "${it.provider.id}/${it.option.id}" }) { model ->
-                                ModelRow(
-                                    model = model,
-                                    selected = model.provider == state.provider && model.option.id == state.modelId,
-                                    onClick = { onSelect(model.provider, model.option.id) }
-                                )
-                            }
-                        }
-                        items(rest, key = { "${it.provider.id}/${it.option.id}" }) { model ->
-                            ModelRow(
-                                model = model,
-                                selected = model.provider == state.provider && model.option.id == state.modelId,
-                                onClick = { onSelect(model.provider, model.option.id) }
-                            )
-                        }
-                    } else {
-                        items(providerItems, key = { "${it.provider.id}/${it.option.id}" }) { model ->
-                            ModelRow(
-                                model = model,
-                                selected = model.provider == state.provider &&
-                                    model.option.id == state.modelId,
-                                onClick = { onSelect(model.provider, model.option.id) }
-                            )
-                        }
+                    items(rest, key = { "${selectedProvider.id}/${it.id}" }) { option ->
+                        ModelRow(
+                            provider = selectedProvider,
+                            option = option,
+                            selected = selectedProvider == state.provider &&
+                                option.id == state.modelId,
+                            onClick = { onSelect(selectedProvider, option.id) }
+                        )
+                    }
+                } else {
+                    items(
+                        filtered,
+                        key = { "${selectedProvider.id}/${it.id}" }
+                    ) { option ->
+                        ModelRow(
+                            provider = selectedProvider,
+                            option = option,
+                            selected = selectedProvider == state.provider &&
+                                option.id == state.modelId,
+                            onClick = { onSelect(selectedProvider, option.id) }
+                        )
                     }
                 }
                 if (filtered.isEmpty()) {
@@ -372,7 +391,12 @@ fun ModelPickerSheet(
                 modifier = Modifier.fillMaxWidth(),
                 singleLine = true,
                 label = {
-                    Text(s.t("Новая модель вручную · ${state.provider.label}", "New manual model · ${state.provider.label}"))
+                    Text(
+                        s.t(
+                            "Новая модель вручную · ${selectedProvider.label}",
+                            "New manual model · ${selectedProvider.label}"
+                        )
+                    )
                 },
                 placeholder = { Text("provider/model-id") },
                 shape = RoundedCornerShape(16.dp),
@@ -382,7 +406,7 @@ fun ModelPickerSheet(
             Button(
                 onClick = {
                     if (manual.isNotBlank()) {
-                        onApplyManual(manual.trim())
+                        onApplyManual(selectedProvider, manual.trim())
                         manual = ""
                     }
                 },
@@ -403,14 +427,48 @@ fun ModelPickerSheet(
     }
 }
 
+/** Вкладка провайдера с компактной брендовой иконкой и подсветкой выбранной. */
+@Composable
+private fun ProviderTab(
+    provider: ProviderProfile,
+    selected: Boolean,
+    onClick: () -> Unit
+) {
+    val brand = remember(provider) { provider.brand() }
+    Surface(
+        color = if (selected) brand.accent.copy(alpha = 0.15f)
+        else SubQSurfaceHigh.copy(alpha = 0.8f),
+        shape = RoundedCornerShape(11.dp),
+        border = BorderStroke(
+            width = if (selected) 1.5.dp else 1.dp,
+            color = if (selected) brand.accent else SubQBorder
+        ),
+        modifier = Modifier.clickable(onClick = onClick)
+    ) {
+        Row(
+            Modifier.padding(horizontal = 6.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            ProviderBrandGlyph(provider = provider, size = 15.dp)
+            Spacer(Modifier.width(3.dp))
+            Text(
+                text = provider.label,
+                style = MaterialTheme.typography.labelMedium.copy(
+                    fontSize = 10.5.sp,
+                    lineHeight = 13.sp,
+                    letterSpacing = 0.sp
+                ),
+                color = if (selected) brand.accent else SubQText,
+                maxLines = 1,
+                softWrap = false
+            )
+        }
+    }
+}
+
 @Composable
 private fun ProviderBadge(provider: ProviderProfile) {
-    val color = when (provider) {
-        ProviderProfile.SUBQ -> SubQAccent
-        ProviderProfile.OPENROUTER -> SubQNeon
-        ProviderProfile.POLZA -> SubQBlue
-        ProviderProfile.CUSTOM -> SubQMuted
-    }
+    val color = remember(provider) { provider.brand().accent }
     Surface(
         color = color.copy(alpha = 0.12f),
         shape = RoundedCornerShape(50),
@@ -426,8 +484,12 @@ private fun ProviderBadge(provider: ProviderProfile) {
 }
 
 @Composable
-private fun ModelRow(model: GlobalModel, selected: Boolean, onClick: () -> Unit) {
-    val option = model.option
+private fun ModelRow(
+    provider: ProviderProfile,
+    option: ModelOption,
+    selected: Boolean,
+    onClick: () -> Unit
+) {
     Surface(
         color = if (selected) SubQAccentSoft else SubQSurfaceHigh.copy(alpha = 0.65f),
         shape = RoundedCornerShape(16.dp),
@@ -453,7 +515,7 @@ private fun ModelRow(model: GlobalModel, selected: Boolean, onClick: () -> Unit)
                         overflow = TextOverflow.Ellipsis
                     )
                     Spacer(Modifier.width(8.dp))
-                    ProviderBadge(model.provider)
+                    ProviderBadge(provider)
                 }
                 Spacer(Modifier.height(2.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {

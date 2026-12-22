@@ -100,7 +100,7 @@ object PricingCatalog {
         val id = model.lowercase().trim()
         // Приоритет 3: локальные тарифы SubQ (обновляются вручную).
         if (id.startsWith("subq-snap")) return ModelPricing(0.02, 0.0, 0.002, 0.02)
-        if (id.startsWith("subq-savant-1.4")) return ModelPricing(0.05, 0.25, 0.005, 0.05)
+        if (id.startsWith("subq-savant")) return ModelPricing(0.05, 0.25, 0.005, 0.05)
         if (id == "subq-chat") return ModelPricing(free = true)
         return when {
             "deepseek-v4.1-flash" in id -> ModelPricing(0.20, 0.80, 0.02, 0.25)
