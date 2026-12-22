@@ -104,6 +104,7 @@ fun ChatScreen(
     onLoopGuard: (LoopGuardAction) -> Unit = {},
     onRegenerate: () -> Unit = {},
     onPreview: (code: String, language: String) -> Unit = { _, _ -> },
+    onOpenPullRequest: (String) -> Unit = {},
     /** Высота верхней стеклянной шапки: контент начинается под ней. */
     topInset: androidx.compose.ui.unit.Dp = 0.dp,
     /** Высота плавающего ввода и приборки: лента прокручивается под стеклом. */
@@ -275,6 +276,17 @@ fun ChatScreen(
                         item(key = "loop_guard_${pause.id}") {
                             Column(Modifier.padding(bottom = 12.dp)) {
                                 LoopGuardCard(pause, onLoopGuard)
+                            }
+                        }
+                    }
+                    state.issuePullRequest?.let { pullRequest ->
+                        item(key = "issue_pr_${pullRequest.number}") {
+                            Column(Modifier.padding(bottom = 12.dp)) {
+                                PullRequestCard(
+                                    pullRequest = pullRequest,
+                                    issueNumber = state.issueFixIssue?.number,
+                                    onOpen = onOpenPullRequest
+                                )
                             }
                         }
                     }

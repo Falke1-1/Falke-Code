@@ -4,6 +4,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,7 +19,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -31,6 +34,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextFieldColors
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -64,6 +68,7 @@ import com.example.subq_code.data.McpServerEntity
 import com.example.subq_code.data.ProviderProfile
 import com.example.subq_code.data.ThinkingMode
 import com.example.subq_code.data.VoiceProfile
+import com.example.subq_code.tools.TermuxRunner
 import com.example.subq_code.ui.theme.CodeFontFamily
 import com.example.subq_code.ui.theme.SubQAccent
 import com.example.subq_code.ui.theme.SubQBlack
@@ -103,7 +108,8 @@ data class SettingsUiState(
     val elevenError: String?,
     val voiceId: String,
     val mcpServers: List<McpServerEntity>,
-    val language: AppLanguage
+    val language: AppLanguage,
+    val termuxStatus: String? = null
 )
 
 fun ChatUiState.toSettingsUiState(): SettingsUiState = SettingsUiState(
@@ -128,7 +134,8 @@ fun ChatUiState.toSettingsUiState(): SettingsUiState = SettingsUiState(
     elevenError = elevenError,
     voiceId = voiceId,
     mcpServers = mcpServers,
-    language = language
+    language = language,
+    termuxStatus = termuxStatus
 )
 
 /**
@@ -230,7 +237,9 @@ fun SettingsSheet(
     onGithubLogin: () -> Unit = {},
     onGithubLogout: () -> Unit = {},
     onRefreshGithubRepos: () -> Unit = {},
-    onCloneGithubRepo: (GitHubRepo) -> Unit = {}
+    onCloneGithubRepo: (GitHubRepo) -> Unit = {},
+    onOpenGithubIssues: () -> Unit = {},
+    onRunTermux: (String) -> Unit = {}
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val terminal = state.appTheme == AppTheme.PRO_TERMINAL
@@ -284,6 +293,7 @@ fun SettingsSheet(
                     onGithubLogout = onGithubLogout,
                     onRefreshGithubRepos = onRefreshGithubRepos,
                     onCloneGithubRepo = onCloneGithubRepo,
+                    onOpenGithubIssues = onOpenGithubIssues,
                     onSaveGit = onSaveGit
                 )
             }
@@ -342,7 +352,9 @@ fun SettingsSheet(
                     onSaveElevenKey = onSaveElevenKey,
                     onSaveMcp = onSaveMcp,
                     onDeleteMcp = onDeleteMcp,
-                    onToggleMcp = onToggleMcp
+                    onToggleMcp = onToggleMcp,
+                    termuxStatus = state.termuxStatus,
+                    onRunTermux = onRunTermux
                 )
             }
         }
@@ -383,6 +395,7 @@ private fun AccountSection(
     onGithubLogout: () -> Unit,
     onRefreshGithubRepos: () -> Unit,
     onCloneGithubRepo: (GitHubRepo) -> Unit,
+    onOpenGithubIssues: () -> Unit,
     onSaveGit: (String, String, String, String) -> Unit
 ) {
     val s = LocalAppStrings.current
@@ -426,6 +439,16 @@ private fun AccountSection(
             ) {
                 Text(s.t("Войти через GitHub", "Sign in with GitHub"), color = SubQAccent)
             }
+        }
+        OutlinedButton(
+            onClick = onOpenGithubIssues,
+            shape = RoundedCornerShape(12.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text(
+                "GitHub Issues · исправить и создать PR",
+                color = SubQAccent
+            )
         }
         SettingsDivider()
         GitProjectFields(
@@ -765,7 +788,9 @@ private fun ToolsSection(
     onSaveElevenKey: (String) -> Unit,
     onSaveMcp: (Long?, String, String, String, String, String) -> Unit,
     onDeleteMcp: (Long) -> Unit,
-    onToggleMcp: (Long, Boolean) -> Unit
+    onToggleMcp: (Long, Boolean) -> Unit,
+    termuxStatus: String?,
+    onRunTermux: (String) -> Unit
 ) {
     val s = LocalAppStrings.current
     SettingsSection(
@@ -795,6 +820,11 @@ private fun ToolsSection(
             externalAccess = state.externalAccess,
             onSetPermissionMode = onSetPermissionMode,
             onOpenStorageSettings = onOpenStorageSettings
+        )
+        SettingsDivider()
+        TermuxBlock(
+            status = termuxStatus,
+            onRunTermux = onRunTermux
         )
         SettingsDivider()
         ElevenLabsBlock(
@@ -967,6 +997,105 @@ private fun AgentAccessBlock(
         color = SubQMuted
     )
 }
+
+/**
+ * Запуск кода и тестов на телефоне через Termux RUN_COMMAND.
+ * Если Termux не установлен, показывает понятную подсказку с F-Droid и настройкой allow-external-apps.
+ */
+@Composable
+private fun TermuxBlock(
+    status: String?,
+    onRunTermux: (String) -> Unit
+) {
+    var showDialog by remember { mutableStateOf(false) }
+    var command by remember { mutableStateOf("./gradlew test") }
+    Text(
+        "Запуск кода в Termux",
+        style = MaterialTheme.typography.titleSmall,
+        color = SubQText
+    )
+    Text(
+        "javac, python, ./gradlew test или node прямо на Android через Termux RUN_COMMAND. " +
+            "Проект синхронизируется в Download/FalkeCode/<проект>.",
+        style = MaterialTheme.typography.bodySmall,
+        color = SubQMuted
+    )
+    OutlinedButton(
+        onClick = { showDialog = true },
+        shape = RoundedCornerShape(12.dp),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Text("Запустить в Termux", color = SubQAccent)
+    }
+    if (status != null) {
+        Text(
+            status,
+            style = MaterialTheme.typography.labelSmall,
+            color = if (isTermuxError(status)) SubQError else SubQMuted
+        )
+    }
+    if (showDialog) {
+        AlertDialog(
+            onDismissRequest = { showDialog = false },
+            containerColor = SubQGlassDense,
+            titleContentColor = SubQText,
+            textContentColor = SubQText,
+            title = { Text("Запустить в Termux") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "Команда выполнится в копии проекта Download/FalkeCode/<проект>.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = SubQMuted
+                    )
+                    Row(
+                        Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        TermuxRunner.COMMAND_PRESETS.forEach { preset ->
+                            FilterChip(
+                                selected = command == preset,
+                                onClick = { command = preset },
+                                label = { Text(preset) }
+                            )
+                        }
+                    }
+                    OutlinedTextField(
+                        value = command,
+                        onValueChange = { command = it },
+                        label = { Text("Команда Termux") },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                        textStyle = MaterialTheme.typography.bodyMedium.copy(
+                            fontFamily = CodeFontFamily
+                        ),
+                        colors = subqFieldColors()
+                    )
+                    if (status != null) {
+                        Text(
+                            status,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (isTermuxError(status)) SubQError else SubQAccent
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { onRunTermux(command) }) {
+                    Text("Запустить", color = SubQAccent)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDialog = false }) {
+                    Text("Закрыть", color = SubQMuted)
+                }
+            }
+        )
+    }
+}
+
+private fun isTermuxError(status: String): Boolean =
+    status.startsWith("Termux не") || status.startsWith("Таймаут") || status.startsWith("Не удалось")
 
 @Composable
 private fun ElevenLabsBlock(

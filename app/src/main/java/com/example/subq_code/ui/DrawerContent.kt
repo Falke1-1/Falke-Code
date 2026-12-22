@@ -67,6 +67,7 @@ fun DrawerContent(
     onDemo: () -> Unit,
     onVoiceChat: () -> Unit = {},
     onUsage: () -> Unit = {},
+    onGithubIssues: () -> Unit = {},
     onSelectChat: (Long) -> Unit,
     onDeleteChat: (Long) -> Unit,
     onSelectProject: (String) -> Unit,
@@ -180,6 +181,35 @@ fun DrawerContent(
                     )
                     Text(
                         s.t("телеметрия", "telemetry"),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = SubQMuted
+                    )
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            Surface(
+                color = SubQAccent.copy(alpha = 0.10f),
+                shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(1.dp, SubQAccent.copy(alpha = 0.45f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp)
+                    .clickable(onClick = onGithubIssues)
+            ) {
+                Row(
+                    Modifier.padding(horizontal = 14.dp, vertical = 11.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("◎", style = MaterialTheme.typography.labelLarge, color = SubQAccent)
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        "GitHub Issues",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = SubQText,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Text(
+                        if (state.githubLogin.isBlank()) "войдите в GitHub" else "fix → PR",
                         style = MaterialTheme.typography.labelSmall,
                         color = SubQMuted
                     )
