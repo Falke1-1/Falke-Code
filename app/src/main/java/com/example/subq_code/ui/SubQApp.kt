@@ -80,6 +80,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.subq_code.data.ProviderProfile
 import com.example.subq_code.data.UpdateChecker
 import com.example.subq_code.data.UpdateResult
 import com.example.subq_code.ui.theme.SerifFontFamily
@@ -255,7 +256,7 @@ fun SubQApp(viewModel: ChatViewModel = viewModel()) {
                     .fillMaxSize()
                     .hazeSource(hazeState)
             ) {
-                AmbientBackground()
+                AmbientBackground(theme = state.appTheme)
                 ChatScreen(
                     state = state,
                     modifier = Modifier.fillMaxSize(),
@@ -328,7 +329,10 @@ fun SubQApp(viewModel: ChatViewModel = viewModel()) {
                         onAttach = { showAttachMenu = true },
                         onRemoveAttachment = { viewModel.removeAttachment(it) },
                         onSelectThinkingMode = { viewModel.setThinkingMode(it) },
-                        onOpenModelPicker = { showModelPicker = true },
+                        onOpenModelPicker = {
+                            showModelPicker = true
+                            viewModel.onModelPickerOpened()
+                        },
                         onOpenUsage = { showUsage = true },
                         focusRequestAt = state.focusInputAt,
                         applyInsets = false,
@@ -371,12 +375,13 @@ fun SubQApp(viewModel: ChatViewModel = viewModel()) {
             viewModel.synthesizeSpeech(text, voice)
         }
         SettingsSheet(
-            state = state,
+            state = state.toSettingsUiState(),
             onDismiss = { showSettings = false },
             onSelectProvider = { viewModel.selectProvider(it) },
             onOpenModelPicker = {
                 showSettings = false
                 showModelPicker = true
+                viewModel.onModelPickerOpened()
             },
             onSave = { provider, key, model, url ->
                 viewModel.saveProviderConfig(provider, key, model, url)
@@ -409,7 +414,19 @@ fun SubQApp(viewModel: ChatViewModel = viewModel()) {
             },
             onDeleteMcp = { viewModel.deleteMcpServer(it) },
             onToggleMcp = { id, enabled -> viewModel.setMcpServerEnabled(id, enabled) },
-            onSetLanguage = { viewModel.setAppLanguage(it) }
+            onSetLanguage = { viewModel.setAppLanguage(it) },
+            onSetTheme = { viewModel.setAppTheme(it) },
+            onSetThinkingMode = { viewModel.setThinkingMode(it) },
+            onOpenOpenRouter = { openExternalUrl(context, OPENROUTER_URL) },
+            // Вход из настроек открывает тот же экран авторизации с крупным кодом.
+            onGithubLogin = {
+                showSettings = false
+                viewModel.openOnboarding()
+                viewModel.startGithubLogin()
+            },
+            onGithubLogout = { viewModel.logoutGithub() },
+            onRefreshGithubRepos = { viewModel.refreshGithubRepos() },
+            onCloneGithubRepo = { viewModel.cloneGithubRepo(it) }
         )
     }
     if (showVoiceChat) {
@@ -425,6 +442,31 @@ fun SubQApp(viewModel: ChatViewModel = viewModel()) {
             onSynthesize = { text, voice -> viewModel.synthesizeSpeech(text, voice) },
             onTranscribe = { wav -> viewModel.transcribeVoice(wav) },
             onNewRound = { viewModel.resetVoiceRound() }
+        )
+    }
+    // Первый запуск без ключей: вход через GitHub или свой API-ключ.
+    if (state.showOnboarding) {
+        GitHubAuthScreen(
+            state = state,
+            onLogin = { viewModel.startGithubLogin() },
+            onCancelLogin = { viewModel.cancelGithubLogin() },
+            onLogout = { viewModel.logoutGithub() },
+            onRefreshRepos = { viewModel.refreshGithubRepos() },
+            onCloneRepo = { viewModel.cloneGithubRepo(it) },
+            onSaveOpenRouterKey = { key ->
+                viewModel.saveProviderConfig(
+                    ProviderProfile.OPENROUTER,
+                    key,
+                    ProviderProfile.OPENROUTER.defaultModel,
+                    ProviderProfile.OPENROUTER.defaultBaseUrl
+                )
+                viewModel.dismissOnboarding()
+            },
+            onUseApiKey = {
+                viewModel.dismissOnboarding()
+                showSettings = true
+            },
+            onDismiss = { viewModel.dismissOnboarding() }
         )
     }
     // Стеклянные меню в стиле Liquid Glass вместо глухих серых ModalBottomSheet.
@@ -490,10 +532,13 @@ fun SubQApp(viewModel: ChatViewModel = viewModel()) {
                 viewModel.selectModel(id, provider)
                 showModelPicker = false
             },
-            onRefresh = { viewModel.refreshModels() },
-            onApplyManual = { id ->
-                viewModel.selectModel(id)
+            onRefresh = { provider -> viewModel.refreshModels(provider) },
+            onApplyManual = { provider, id ->
+                viewModel.selectModel(id, provider)
                 showModelPicker = false
+            },
+            onProviderSelected = { provider ->
+                viewModel.refreshModels(provider, showErrors = false)
             }
         )
     }

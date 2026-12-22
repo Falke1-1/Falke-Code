@@ -8,31 +8,47 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import com.example.subq_code.R
 
+/** Единственный шрифт для кода, диффов, ID моделей, Git-веток и терминальных команд. */
 val CodeFontFamily = FontFamily.Monospace
 
-/** Основной гротеск интерфейса — Manrope (полная кириллица). */
-val SansFontFamily = FontFamily(
-    Font(R.font.manrope_regular, FontWeight.Normal),
-    Font(R.font.manrope_medium, FontWeight.Medium),
-    Font(R.font.manrope_semibold, FontWeight.SemiBold),
-    Font(R.font.manrope_bold, FontWeight.Bold)
-)
-
-/** Редакционная антиква для заголовков и приветствий — PT Serif (кириллица). */
+/**
+ * Строгий фирменный шрифт Falke Code — PT Serif с полной кириллицей.
+ * Используется как единая типографика всего интерфейса (MaterialTheme.typography).
+ */
 val SerifFontFamily = FontFamily(
     Font(R.font.pt_serif_regular, FontWeight.Normal),
     Font(R.font.pt_serif_bold, FontWeight.Bold)
 )
 
-/** Латиница бренда — Libre Baskerville. */
+/** Алиас для совместимости: основной гротеск приложения теперь тоже фирменная антиква. */
+val SansFontFamily = SerifFontFamily
+
+/** Латиница бренда — оставлена для крупных брендовых надписей. */
 val DisplaySerifFontFamily = FontFamily(
     Font(R.font.libre_baskerville_regular, FontWeight.Normal),
     Font(R.font.libre_baskerville_bold, FontWeight.Bold)
 )
 
+/**
+ * Единая строгая типографика Falke Code: все стили Material 3 используют
+ * [SerifFontFamily]. Моноширинный [CodeFontFamily] назначается точечно там,
+ * где он технически обязателен (код, диффы, ID моделей, Git-ветки, команды).
+ */
 val SubQTypography = Typography(
+    displayLarge = TextStyle(
+        fontFamily = SerifFontFamily,
+        fontWeight = FontWeight.Bold,
+        fontSize = 44.sp,
+        lineHeight = 52.sp
+    ),
+    displayMedium = TextStyle(
+        fontFamily = SerifFontFamily,
+        fontWeight = FontWeight.Bold,
+        fontSize = 36.sp,
+        lineHeight = 44.sp
+    ),
     displaySmall = TextStyle(
-        fontFamily = DisplaySerifFontFamily,
+        fontFamily = SerifFontFamily,
         fontWeight = FontWeight.Bold,
         fontSize = 26.sp,
         lineHeight = 32.sp
@@ -49,6 +65,12 @@ val SubQTypography = Typography(
         fontSize = 23.sp,
         lineHeight = 31.sp
     ),
+    headlineSmall = TextStyle(
+        fontFamily = SerifFontFamily,
+        fontWeight = FontWeight.Bold,
+        fontSize = 20.sp,
+        lineHeight = 27.sp
+    ),
     titleLarge = TextStyle(
         fontFamily = SerifFontFamily,
         fontWeight = FontWeight.Bold,
@@ -57,38 +79,50 @@ val SubQTypography = Typography(
         letterSpacing = 0.sp
     ),
     titleMedium = TextStyle(
-        fontFamily = SansFontFamily,
-        fontWeight = FontWeight.SemiBold,
+        fontFamily = SerifFontFamily,
+        fontWeight = FontWeight.Bold,
         fontSize = 16.sp,
         lineHeight = 22.sp
     ),
+    titleSmall = TextStyle(
+        fontFamily = SerifFontFamily,
+        fontWeight = FontWeight.Bold,
+        fontSize = 14.sp,
+        lineHeight = 20.sp
+    ),
     bodyLarge = TextStyle(
-        fontFamily = SansFontFamily,
+        fontFamily = SerifFontFamily,
         fontWeight = FontWeight.Normal,
         fontSize = 15.sp,
         lineHeight = 22.sp
     ),
     bodyMedium = TextStyle(
-        fontFamily = SansFontFamily,
+        fontFamily = SerifFontFamily,
         fontWeight = FontWeight.Normal,
         fontSize = 14.sp,
         lineHeight = 20.sp
     ),
     bodySmall = TextStyle(
-        fontFamily = SansFontFamily,
+        fontFamily = SerifFontFamily,
         fontWeight = FontWeight.Normal,
         fontSize = 12.sp,
         lineHeight = 16.sp
     ),
     labelLarge = TextStyle(
-        fontFamily = SansFontFamily,
-        fontWeight = FontWeight.Medium,
+        fontFamily = SerifFontFamily,
+        fontWeight = FontWeight.Bold,
         fontSize = 13.sp,
         lineHeight = 18.sp
     ),
+    labelMedium = TextStyle(
+        fontFamily = SerifFontFamily,
+        fontWeight = FontWeight.Bold,
+        fontSize = 12.sp,
+        lineHeight = 16.sp
+    ),
     labelSmall = TextStyle(
-        fontFamily = CodeFontFamily,
-        fontWeight = FontWeight.Medium,
+        fontFamily = SerifFontFamily,
+        fontWeight = FontWeight.Normal,
         fontSize = 11.sp,
         lineHeight = 14.sp
     )

@@ -8,6 +8,8 @@
 # ---- Модели приложения и JSON-сериализация ----
 -keep class com.example.subq_code.data.** { *; }
 -keep class com.example.subq_code.network.** { *; }
+# Нативный генератор Office-документов (.docx/.xlsx/.pptx) должен пережить R8.
+-keep class com.example.subq_code.tools.OfficeDocumentWriter { *; }
 -keepclassmembers class com.example.subq_code.** {
     <fields>;
     <init>(...);

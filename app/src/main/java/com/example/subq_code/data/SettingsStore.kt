@@ -21,12 +21,24 @@ enum class ProviderProfile(
     val defaultModel: String,
     val quickModels: List<String>
 ) {
+    // OpenRouter первым: бесплатные :free модели без привязки карты —
+    // самый быстрый старт для нового пользователя.
+    OPENROUTER(
+        id = "openrouter",
+        label = "OpenRouter",
+        defaultBaseUrl = "https://openrouter.ai/api/v1",
+        // Вечный бесплатный роутер: OpenRouter сам выбирает доступную free-модель,
+        // поэтому смена бесплатных слотов никогда не даёт 404.
+        defaultModel = "openrouter/free",
+        quickModels = listOf("openrouter/free")
+    ),
     SUBQ(
         id = "subq",
         label = "SubQ",
         defaultBaseUrl = "https://api.subq.ai/v1",
-        defaultModel = "subq-savant-1.4",
-        quickModels = listOf("subq-savant-1.4", "subq-savant-1.4-fast", "subq-chat")
+        // Актуальный флагман SubQ по умолчанию; старые модели остаются в каталоге.
+        defaultModel = "subq-savant-1.5",
+        quickModels = listOf("subq-savant-1.5", "subq-savant-latest", "subq-savant-1.4")
     ),
     POLZA(
         id = "polza",
@@ -119,7 +131,8 @@ class SettingsStore(context: Context) {
     fun hasApiKey(provider: ProviderProfile): Boolean = apiKey(provider).isNotEmpty()
 
     var providerId: String
-        get() = plain.getString("provider_id", ProviderProfile.SUBQ.id) ?: ProviderProfile.SUBQ.id
+        get() = plain.getString("provider_id", ProviderProfile.OPENROUTER.id)
+            ?: ProviderProfile.OPENROUTER.id
         set(value) {
             plain.edit().putString("provider_id", value).apply()
         }
@@ -171,6 +184,14 @@ class SettingsStore(context: Context) {
         get() = plain.getBoolean("language_chosen", false)
         set(value) {
             plain.edit().putBoolean("language_chosen", value).apply()
+        }
+
+    /** Тема интерфейса: "glass" (Liquid Glass) или "terminal" (Pro Terminal). */
+    var appTheme: String
+        get() = plain.getString("app_theme", AppTheme.LIQUID_GLASS.id)
+            ?: AppTheme.LIQUID_GLASS.id
+        set(value) {
+            plain.edit().putString("app_theme", value).apply()
         }
 
     /** Режим разрешений агента: "ask" (Спрашивать) или "full" (Полный доступ). */
@@ -293,6 +314,50 @@ class SettingsStore(context: Context) {
     }
 
     fun hasGitToken(): Boolean = gitToken().isNotEmpty()
+
+    // ---------------- GitHub Device Flow ----------------
+
+    /** Токен личного GitHub пользователя: только EncryptedSharedPreferences. */
+    fun githubToken(): String = secure.getString("github_token", "").orEmpty().trim()
+
+    fun hasGithubToken(): Boolean = githubToken().isNotEmpty()
+
+    var githubLogin: String
+        get() = plain.getString("github_login", "").orEmpty()
+        set(value) {
+            plain.edit().putString("github_login", value).apply()
+        }
+
+    var githubName: String
+        get() = plain.getString("github_name", "").orEmpty()
+        set(value) {
+            plain.edit().putString("github_name", value).apply()
+        }
+
+    var githubAvatar: String
+        get() = plain.getString("github_avatar", "").orEmpty()
+        set(value) {
+            plain.edit().putString("github_avatar", value).apply()
+        }
+
+    /**
+     * После успешного входа токен подставляется сразу везде: в JGit (клон/push)
+     * и в профиль GitHub.
+     */
+    fun setGithubSession(token: String, user: GitHubUser) {
+        secure.edit().putString("github_token", token.trim()).apply()
+        setGitToken(token)
+        githubLogin = user.login
+        githubName = user.name
+        githubAvatar = user.avatarUrl
+    }
+
+    fun clearGithubSession() {
+        secure.edit().remove("github_token").apply()
+        githubLogin = ""
+        githubName = ""
+        githubAvatar = ""
+    }
 
     // ---------------- MCP-серверы ----------------
 

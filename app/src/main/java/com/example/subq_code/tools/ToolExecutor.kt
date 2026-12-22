@@ -1,6 +1,7 @@
 package com.example.subq_code.tools
 
 import android.app.SearchManager
+import android.content.ContentResolver
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ApplicationInfo
@@ -206,10 +207,27 @@ class ToolExecutor(
     }
 
     private fun writeFile(path: String, content: String): String {
+        val trimmedPath = path.trim()
+        if (trimmedPath.startsWith("content://")) {
+            val context = appContext
+                ?: return "Запись в SAF-документ недоступна: нет контекста приложения"
+            val uri = Uri.parse(trimmedPath)
+            val extension = officeExtension(uri, context.contentResolver)
+                ?: return "Через SAF можно записать только Office-документ (.docx/.xlsx/.pptx): $path"
+            return if (OfficeDocumentWriter.write(context.contentResolver, uri, extension, content)) {
+                "Записан Office-документ ($extension) через SAF: $path"
+            } else {
+                "Не удалось открыть SAF-документ на запись: $path"
+            }
+        }
         val file = resolve(path)
         if (file == root) return "Нельзя записать файл поверх корня проекта"
         if (file.isDirectory) return "Это папка, а не файл: $path"
         file.parentFile?.mkdirs()
+        if (OfficeDocumentWriter.isOfficePath(file.name)) {
+            OfficeDocumentWriter.write(file, content)
+            return "Записан Office-документ ${display(file)} (${file.length()} байт)"
+        }
         val text = if (file.extension.equals("java", ignoreCase = true)) {
             prepareStudentJavaFile(file, content)
         } else {
@@ -217,6 +235,18 @@ class ToolExecutor(
         }
         file.writeText(text)
         return "Записан ${display(file)} (${text.length} символов)"
+    }
+
+    /** Расширение Office-документа для SAF-URI: из имени файла или из MIME-типа. */
+    private fun officeExtension(uri: Uri, resolver: ContentResolver): String? {
+        val fromName = uri.lastPathSegment?.substringAfterLast('.', "")?.lowercase(Locale.ROOT)
+        if (fromName != null && OfficeDocumentWriter.isOffice(fromName)) return fromName
+        return when (resolver.getType(uri)?.lowercase(Locale.ROOT)) {
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document" -> "docx"
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" -> "xlsx"
+            "application/vnd.openxmlformats-officedocument.presentationml.presentation" -> "pptx"
+            else -> null
+        }
     }
 
     /**
@@ -1037,10 +1067,10 @@ class ToolExecutor(
         )
         put(
             tool(
-                "write_file", "Создать или перезаписать файл",
+                "write_file", "Создать или перезаписать файл (для .docx/.xlsx/.pptx собирается настоящий Office-документ: Markdown для Word, таблица и формулы для Excel, слайды для PowerPoint)",
                 JSONObject().apply {
-                    put("path", stringProperty("Путь файла"))
-                    put("content", stringProperty("Полное содержимое"))
+                    put("path", stringProperty("Путь файла (или content:// URI Office-документа через SAF)"))
+                    put("content", stringProperty("Полное содержимое (для Office: текст, таблица или слайды)"))
                 },
                 listOf("path", "content")
             )

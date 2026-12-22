@@ -59,6 +59,31 @@ data class CostLine(
  * своим тарифом в «Расход и время». subq-savant-1.4 и subq-chat входят в
  * бесплатный тестовый тариф SubQ ($0.00), остальные модели считаются по ставкам.
  */
+/**
+ * Бесплатная ли модель: ID с суффиксом :free или явно нулевые цены ввода и вывода
+ * из /v1/models (провайдер прислал pricing, но оба тарифа 0).
+ */
+fun isFreeModel(id: String, pricing: ModelPricing?): Boolean {
+    val lower = id.lowercase()
+    // :free-слоты и вечный роутер openrouter/free.
+    if (lower.endsWith(":free") || lower.endsWith("/free")) return true
+    if (pricing == null) return false
+    return pricing.inputPerMillion == 0.0 && pricing.outputPerMillion == 0.0
+}
+
+/**
+ * Годится ли модель для чата: в каталоге OpenRouter есть бесплатные аудио-,
+ * TTS- и image-модели, которые не примут /chat/completions.
+ */
+fun isChatCapableModel(id: String): Boolean {
+    val lower = id.lowercase()
+    val excluded = listOf(
+        "lyria", "whisper", "tts", "embed", "dall-e", "stable-diffusion",
+        "sora", "veo", "image", "audio", "moderation"
+    )
+    return excluded.none { lower.contains(it) }
+}
+
 object PricingCatalog {
 
     fun pricingFor(
@@ -75,7 +100,7 @@ object PricingCatalog {
         val id = model.lowercase().trim()
         // Приоритет 3: локальные тарифы SubQ (обновляются вручную).
         if (id.startsWith("subq-snap")) return ModelPricing(0.02, 0.0, 0.002, 0.02)
-        if (id.startsWith("subq-savant-1.4")) return ModelPricing(0.05, 0.25, 0.005, 0.05)
+        if (id.startsWith("subq-savant")) return ModelPricing(0.05, 0.25, 0.005, 0.05)
         if (id == "subq-chat") return ModelPricing(free = true)
         return when {
             "deepseek-v4.1-flash" in id -> ModelPricing(0.20, 0.80, 0.02, 0.25)

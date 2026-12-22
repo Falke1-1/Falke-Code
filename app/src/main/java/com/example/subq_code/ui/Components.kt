@@ -70,7 +70,7 @@ import com.example.subq_code.ui.theme.SubQSurfaceHigh
 import com.example.subq_code.ui.theme.SubQText
 
 const val APP_VERSION = "4.0"
-const val APP_VERSION_LABEL = "v4.0 · Release"
+const val APP_VERSION_LABEL = "v4.0 · Personal"
 
 /**
  * Стеклянная панель в стиле iOS Liquid Glass: полупрозрачная подложка,

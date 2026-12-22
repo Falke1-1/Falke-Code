@@ -16,6 +16,7 @@ slf4j = "1.7.36"
 mlkitTextRecognition = "16.0.1"
 tesseract4android = "4.8.0"
 haze = "1.7.3"
+json = "20240303"
 ksp = "2.2.10-2.0.2"
 
 [libraries]
@@ -46,6 +47,7 @@ slf4j-nop = { group = "org.slf4j", name = "slf4j-nop", version.ref = "slf4j" }
 mlkit-text-recognition = { group = "com.google.mlkit", name = "text-recognition", version.ref = "mlkitTextRecognition" }
 tesseract4android = { group = "com.github.adaptech-cz.Tesseract4Android", name = "tesseract4android", version.ref = "tesseract4android" }
 haze = { group = "dev.chrisbanes.haze", name = "haze", version.ref = "haze" }
+json = { group = "org.json", name = "json", version.ref = "json" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }

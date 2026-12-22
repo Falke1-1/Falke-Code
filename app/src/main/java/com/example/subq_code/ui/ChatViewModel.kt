@@ -20,11 +20,16 @@ import androidx.core.os.ConfigurationCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.subq_code.data.AppDatabase
+import com.example.subq_code.data.AppTheme
 import com.example.subq_code.data.CachedModelEntity
 import com.example.subq_code.data.ChatEntity
 import com.example.subq_code.data.DirectImagePayloadBuilder
 import com.example.subq_code.data.ExternalStorage
 import com.example.subq_code.data.FileNode
+import com.example.subq_code.data.GitHubDeviceAuthManager
+import com.example.subq_code.data.GitHubDeviceCode
+import com.example.subq_code.data.GitHubPollResult
+import com.example.subq_code.data.GitHubRepo
 import com.example.subq_code.data.GitManager
 import com.example.subq_code.data.GitState
 import com.example.subq_code.data.ImageFallbackPolicy
@@ -46,6 +51,7 @@ import com.example.subq_code.data.UsageTelemetry
 import com.example.subq_code.data.SettingsStore
 import com.example.subq_code.data.TelemetrySample
 import com.example.subq_code.data.encodeContextLayers
+import com.example.subq_code.data.isChatCapableModel
 import com.example.subq_code.data.toSample
 import com.example.subq_code.data.LIGHT_TOOL_NAMES
 import com.example.subq_code.data.ThinkingMode
@@ -218,9 +224,19 @@ data class ChatUiState(
     val liveCostUsd: Double = 0.0,
     /** Реальные лимиты контекста, полученные от API для кэшированных моделей. */
     val cachedModelContexts: Map<String, Int> = emptyMap(),
+    /**
+     * Модели из /models по всем провайдерам (providerId → список id):
+     * позволяет переключать вкладку провайдера в «Выборе модели» без потери списка.
+     */
+    val remoteModelsByProvider: Map<String, List<String>> = emptyMap(),
+    /** Реальные лимиты контекста из /models по ключу "providerId|modelId". */
+    val modelContextsByKey: Map<String, Int> = emptyMap(),
     /** Цены из /v1/models по ключу "providerId|modelId": приоритет 2 для биллинга. */
     val apiPricing: Map<String, ModelPricing> = emptyMap(),
-    val isRefreshingModels: Boolean = false,
+    /** Актуальные бесплатные модели OpenRouter из живого /v1/models (без мёртвых слотов). */
+    val openRouterFreeModels: List<String> = emptyList(),
+    /** ID провайдеров, у которых прямо сейчас запрашивается живой /models. */
+    val refreshingProviderIds: Set<String> = emptySet(),
     val permissionMode: String = "ask",
     val externalAccess: Boolean = false,
     val approval: ApprovalRequest? = null,
@@ -245,10 +261,27 @@ data class ChatUiState(
     val elevenError: String? = null,
     /** Язык интерфейса: автоопределённый при первом запуске или выбранный в настройках. */
     val language: AppLanguage = AppLanguage.RU,
+    /** Тема интерфейса: Liquid Glass или Pro Terminal. */
+    val appTheme: AppTheme = AppTheme.LIQUID_GLASS,
     /** У активного провайдера есть ключ и Base URL: доступен резервный Whisper-STT. */
     val voiceSttAvailable: Boolean = false,
     /** Номер голосового раунда: старые субтитры и токены после сброса отбрасываются. */
-    val voiceRoundId: Long = 0
+    val voiceRoundId: Long = 0,
+    // ---------------- GitHub Device Flow ----------------
+    /** Логин подключённого GitHub-аккаунта ("" — не вошли). */
+    val githubLogin: String = "",
+    val githubAvatar: String = "",
+    /** Репозитории пользователя для клонирования в один тап. */
+    val githubRepos: List<GitHubRepo> = emptyList(),
+    /** Активный код входа: показывается крупным 8-значным кодом. */
+    val githubDevice: GitHubDeviceCode? = null,
+    /** Идёт запрос кода/поллинг токена/загрузка профиля. */
+    val githubBusy: Boolean = false,
+    /** Сколько секунд ещё действует код. */
+    val githubSecondsLeft: Int = 0,
+    val githubError: String? = null,
+    /** Первый запуск без единого ключа: экран входа. */
+    val showOnboarding: Boolean = false
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -259,6 +292,8 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     private val projects = ProjectRepository(app)
     private val llm = LlmClient()
     private val mcp = McpClient(settings)
+    private val githubAuth = GitHubDeviceAuthManager()
+    private var githubPollJob: Job? = null
     private val gate = RequestGate()
     private val imageCache = ImagePayloadCache()
     private val warmedHosts = mutableSetOf<String>()
@@ -373,7 +408,15 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         // Старые дефолтные подписи Git → Falke Code (ручные значения сохраняются).
         settings.migrateBrandDefaults()
         val provider = settings.provider
-        val modelId = settings.selectedModel(provider)
+        // Мёртвые :free слоты прошлых версий больше не существуют:
+        // мягко переводим сохранённый выбор на вечный openrouter/free.
+        var modelId = settings.selectedModel(provider)
+        if (provider == ProviderProfile.OPENROUTER &&
+            modelId in ModelCatalog.LEGACY_OPENROUTER_FREE_IDS
+        ) {
+            modelId = ProviderProfile.OPENROUTER.defaultModel
+            settings.setModelId(provider, modelId)
+        }
         val limit = resolveContextLimit(provider, modelId)
         _state.update {
             it.copy(
@@ -394,9 +437,15 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                 voiceId = settings.voiceId,
                 hasElevenKey = settings.hasElevenLabsApiKey(),
                 language = resolveAppLanguage(),
+                appTheme = AppTheme.fromId(settings.appTheme),
                 pricing = settings.pricingSettings(),
                 voiceSttAvailable = settings.apiKey(provider).isNotBlank() &&
-                    settings.baseUrl(provider).isNotBlank()
+                    settings.baseUrl(provider).isNotBlank(),
+                githubLogin = settings.githubLogin,
+                githubAvatar = settings.githubAvatar,
+                // Первый запуск без единого ключа и без GitHub: показываем вход.
+                showOnboarding = !settings.hasGithubToken() &&
+                    ProviderProfile.entries.none { settings.hasApiKey(it) }
             )
         }
         recomputeChatCost()
@@ -425,6 +474,12 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         settings.appLanguage = language.code
         settings.languageChosen = true
         _state.update { it.copy(language = language) }
+    }
+
+    /** Переключатель темы «Режим и внешний вид»: Liquid Glass / Pro Terminal. */
+    fun setAppTheme(theme: AppTheme) {
+        settings.appTheme = theme.id
+        _state.update { it.copy(appTheme = theme) }
     }
 
     /** Однократный прогрев TLS для активного хоста: вход в чат или смена провайдера. */
@@ -608,6 +663,9 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         }
         loadCachedModels(provider)
         warmUpConnection(settings.baseUrl(provider))
+        // Актуализируем живой каталог выбранного провайдера (без ошибок поверх UI:
+        // без ключа/сети остаются зашитые пресеты как fallback).
+        refreshModels(provider, showErrors = false)
     }
 
     fun saveProviderConfig(provider: ProviderProfile, apiKey: String, modelId: String, baseUrl: String) {
@@ -644,9 +702,21 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun loadCachedModels(provider: ProviderProfile) {
         viewModelScope.launch {
-            val cached = db.modelCacheDao().getModels(provider.id)
+            val rawCached = db.modelCacheDao().getModels(provider.id)
+            // Убираем из кэша старые быстрые модели SubQ, выведенные из линейки.
+            val cached = if (provider == ProviderProfile.SUBQ) {
+                rawCached.filterNot { it.modelId in ModelCatalog.LEGACY_SUBQ_MODEL_IDS }
+            } else {
+                rawCached
+            }
+            if (cached.size != rawCached.size) {
+                db.modelCacheDao().clear(provider.id)
+                if (cached.isNotEmpty()) db.modelCacheDao().upsert(cached)
+            }
             val rows = if (cached.isEmpty()) {
-                val quick = (provider.quickModels + provider.defaultModel)
+                // Нет живого кэша: пресеты каталога используются только как fallback
+                // и не записываются в БД, чтобы не притворяться ответом /models.
+                (provider.quickModels + provider.defaultModel)
                     .filter { it.isNotBlank() }
                     .distinct()
                     .map {
@@ -658,8 +728,6 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                             contextLength = ModelCatalog.contextWindowFor(provider, it)
                         )
                     }
-                if (quick.isNotEmpty()) db.modelCacheDao().upsert(quick)
-                quick
             } else {
                 cached
             }
@@ -667,15 +735,29 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             val contexts = rows
                 .mapNotNull { row -> row.contextLength.takeIf { it > 0 }?.let { row.modelId to it } }
                 .toMap()
-            val pricing = db.modelCacheDao().getAll().associate { row ->
+            val allRows = db.modelCacheDao().getAll()
+            val pricing = allRows.associate { row ->
                 "${row.providerId}|${row.modelId}" to row.pricing()
             }
+            // Живым списком считается только реально полученный /models (не пресеты).
+            val remoteByProvider = if (cached.isEmpty()) {
+                emptyMap()
+            } else {
+                mapOf(provider.id to cached.map { it.modelId })
+            }
+            val contextsByKey = cached
+                .mapNotNull { row ->
+                    row.contextLength.takeIf { it > 0 }?.let { "${provider.id}|${row.modelId}" to it }
+                }
+                .toMap()
             _state.update { state ->
                 val limit = contexts[state.modelId]?.takeIf { it > 0 }
                     ?: ModelCatalog.contextWindowFor(provider, state.modelId)
                 state.copy(
                     cachedModels = rows.map { it.modelId },
                     cachedModelContexts = contexts,
+                    remoteModelsByProvider = state.remoteModelsByProvider + remoteByProvider,
+                    modelContextsByKey = state.modelContextsByKey + contextsByKey,
                     apiPricing = pricing,
                     contextLimit = limit,
                     contextPercent = contextPercentFor(state.contextTokens, limit)
@@ -719,19 +801,44 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun refreshModels() {
+    /**
+     * Открытие каталога моделей: сразу тянем живой список активного провайдера.
+     * Без ключа/сети остаётся зашитый каталог как fallback без всплывающей ошибки.
+     */
+    fun onModelPickerOpened() {
+        refreshModels(_state.value.provider, showErrors = false)
+    }
+
+    /**
+     * Загрузка списка моделей выбранного провайдера (по умолчанию — активного).
+     * Вкладка другого провайдера в «Выборе модели» обновляется без смены активного
+     * профиля: модели и лимиты контекста кладутся в общие карты состояния.
+     */
+    fun refreshModels(
+        target: ProviderProfile = _state.value.provider,
+        showErrors: Boolean = true
+    ) {
         val snapshot = _state.value
-        if (snapshot.isRefreshingModels) return
-        val provider = snapshot.provider
+        val provider = target
+        if (provider.id in snapshot.refreshingProviderIds) return
         val apiKey = settings.apiKey(provider).trim()
         val baseUrl = settings.baseUrl(provider).trim()
-        if (apiKey.isEmpty() || baseUrl.isBlank()) {
-            _state.update {
-                it.copy(error = "Для загрузки списка моделей нужны API-ключ и Base URL (${provider.label})")
+        // Каталог OpenRouter публичный: список моделей доступен и без ключа.
+        val keyRequired = provider != ProviderProfile.OPENROUTER
+        if ((keyRequired && apiKey.isEmpty()) || baseUrl.isBlank()) {
+            if (showErrors) {
+                _state.update {
+                    it.copy(error = "Для загрузки списка моделей нужны API-ключ и Base URL (${provider.label})")
+                }
             }
             return
         }
-        _state.update { it.copy(isRefreshingModels = true, error = null) }
+        _state.update {
+            it.copy(
+                refreshingProviderIds = it.refreshingProviderIds + provider.id,
+                error = if (showErrors) null else it.error
+            )
+        }
         viewModelScope.launch {
             val result = llm.listModels(baseUrl, apiKey)
             result.onSuccess { models ->
@@ -758,35 +865,93 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                 val contexts = models
                     .mapNotNull { model -> model.contextLength.takeIf { it > 0 }?.let { model.id to it } }
                     .toMap()
+                val contextsByKey = contexts.mapKeys { (id, _) -> "${provider.id}|$id" }
                 val priced = models.count { it.pricing != null }
                 val pricing = models
                     .mapNotNull { model -> model.pricing?.let { "${provider.id}|${model.id}" to it } }
                     .toMap()
-                _state.update {
-                    val limit = contexts[it.modelId]?.takeIf { value -> value > 0 }
-                        ?: ModelCatalog.contextWindowFor(provider, it.modelId)
-                    it.copy(
-                        isRefreshingModels = false,
-                        cachedModels = ids,
-                        cachedModelContexts = contexts,
-                        apiPricing = it.apiPricing + pricing,
-                        contextLimit = limit,
-                        contextPercent = contextPercentFor(it.contextTokens, limit),
-                        notice = if (ids.isEmpty()) {
-                            "Провайдер не вернул моделей"
-                        } else {
-                            "Загружено моделей: ${ids.size}" +
-                                if (priced > 0) " · с ценами: $priced" else " · цены не пришли"
-                        }
-                    )
+                // Актуальные бесплатные слоты OpenRouter: нулевые цены или :free.
+                val freeModels = if (provider == ProviderProfile.OPENROUTER) {
+                    models.filter { it.free && isChatCapableModel(it.id) }
+                        .map { it.id }
+                        .distinct()
+                } else {
+                    emptyList()
                 }
-                recomputeChatCost()
+                if (provider == _state.value.provider) {
+                    // Если выбранный :free слот исчез из живого каталога, переключаемся
+                    // на вечный роутер, чтобы следующий запрос не упал с 404.
+                    val currentModel = _state.value.modelId
+                    val migratedModel = if (
+                        provider == ProviderProfile.OPENROUTER &&
+                        currentModel.endsWith(":free") &&
+                        currentModel != ProviderProfile.OPENROUTER.defaultModel &&
+                        currentModel !in freeModels
+                    ) {
+                        ProviderProfile.OPENROUTER.defaultModel
+                    } else {
+                        currentModel
+                    }
+                    if (migratedModel != currentModel) settings.setModelId(provider, migratedModel)
+                    _state.update {
+                        val limit = contexts[migratedModel]?.takeIf { value -> value > 0 }
+                            ?: ModelCatalog.contextWindowFor(provider, migratedModel)
+                        it.copy(
+                            refreshingProviderIds = it.refreshingProviderIds - provider.id,
+                            modelId = migratedModel,
+                            cachedModels = ids,
+                            cachedModelContexts = contexts,
+                            remoteModelsByProvider = it.remoteModelsByProvider + (provider.id to ids),
+                            modelContextsByKey = it.modelContextsByKey + contextsByKey,
+                            apiPricing = it.apiPricing + pricing,
+                            openRouterFreeModels = if (provider == ProviderProfile.OPENROUTER) {
+                                freeModels
+                            } else {
+                                it.openRouterFreeModels
+                            },
+                            contextLimit = limit,
+                            contextPercent = contextPercentFor(it.contextTokens, limit),
+                            notice = if (ids.isEmpty()) {
+                                "Провайдер не вернул моделей"
+                            } else {
+                                "Загружено моделей: ${ids.size}" +
+                                    if (priced > 0) " · с ценами: $priced" else " · цены не пришли"
+                            }
+                        )
+                    }
+                    recomputeChatCost()
+                } else {
+                    // Обновили каталог другого провайдера: активную модель не трогаем.
+                    _state.update {
+                        it.copy(
+                            refreshingProviderIds = it.refreshingProviderIds - provider.id,
+                            remoteModelsByProvider = it.remoteModelsByProvider + (provider.id to ids),
+                            modelContextsByKey = it.modelContextsByKey + contextsByKey,
+                            apiPricing = it.apiPricing + pricing,
+                            openRouterFreeModels = if (provider == ProviderProfile.OPENROUTER) {
+                                freeModels
+                            } else {
+                                it.openRouterFreeModels
+                            },
+                            notice = if (ids.isEmpty()) {
+                                "Провайдер не вернул моделей"
+                            } else {
+                                "Загружено моделей: ${ids.size} · ${provider.label}" +
+                                    if (priced > 0) " · с ценами: $priced" else " · цены не пришли"
+                            }
+                        )
+                    }
+                }
             }.onFailure { t ->
                 _state.update {
                     it.copy(
-                        isRefreshingModels = false,
-                        error = if (t is LlmHttpException) friendlyError(t)
-                        else "Не удалось загрузить модели: ${t.message ?: t.javaClass.simpleName}"
+                        refreshingProviderIds = it.refreshingProviderIds - provider.id,
+                        error = if (showErrors) {
+                            if (t is LlmHttpException) friendlyError(t)
+                            else "Не удалось загрузить модели: ${t.message ?: t.javaClass.simpleName}"
+                        } else {
+                            it.error
+                        }
                     )
                 }
             }
@@ -1254,6 +1419,150 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
 
     fun setMcpServerEnabled(id: Long, enabled: Boolean) {
         viewModelScope.launch { db.mcpServerDao().setEnabled(id, enabled) }
+    }
+
+    // ---------------- GitHub Device Flow ----------------
+
+    /**
+     * Вход через личный GitHub: запрашивает код, показывает его на экране и
+     * опрашивает токен. После успеха токен уходит в JGit и профиль GitHub,
+     * профиль и репозитории подтягиваются автоматически.
+     */
+    fun startGithubLogin() {
+        if (_state.value.githubBusy) return
+        githubPollJob?.cancel()
+        _state.update {
+            it.copy(githubBusy = true, githubError = null, githubDevice = null, githubSecondsLeft = 0)
+        }
+        githubPollJob = viewModelScope.launch {
+            val code = githubAuth.requestDeviceCode().getOrElse { error ->
+                _state.update {
+                    it.copy(
+                        githubBusy = false,
+                        githubError = "GitHub недоступен: ${error.message ?: "нет сети"}"
+                    )
+                }
+                return@launch
+            }
+            _state.update { it.copy(githubDevice = code, githubSecondsLeft = code.expiresIn) }
+            val result = githubAuth.pollForToken(code) { left ->
+                _state.update { it.copy(githubSecondsLeft = left) }
+            }
+            when (result) {
+                is GitHubPollResult.Success -> completeGithubLogin(result.token)
+                GitHubPollResult.Expired -> _state.update {
+                    it.copy(
+                        githubBusy = false,
+                        githubDevice = null,
+                        githubError = "Код истёк · нажмите «Войти через GitHub» ещё раз"
+                    )
+                }
+
+                GitHubPollResult.Denied -> _state.update {
+                    it.copy(githubBusy = false, githubDevice = null, githubError = "Вход отклонён на GitHub")
+                }
+
+                GitHubPollResult.Pending, GitHubPollResult.SlowDown -> Unit
+                is GitHubPollResult.Error -> _state.update {
+                    it.copy(githubBusy = false, githubDevice = null, githubError = result.message)
+                }
+            }
+        }
+    }
+
+    fun cancelGithubLogin() {
+        githubPollJob?.cancel()
+        githubPollJob = null
+        _state.update { it.copy(githubBusy = false, githubDevice = null) }
+    }
+
+    private suspend fun completeGithubLogin(token: String) {
+        val user = githubAuth.fetchUser(token).getOrElse { error ->
+            _state.update {
+                it.copy(
+                    githubBusy = false,
+                    githubDevice = null,
+                    githubError = "Профиль GitHub: ${error.message ?: "ошибка"}"
+                )
+            }
+            return
+        }
+        settings.setGithubSession(token, user)
+        val repos = githubAuth.fetchRepos(token).getOrDefault(emptyList())
+        _state.update {
+            it.copy(
+                githubBusy = false,
+                githubDevice = null,
+                githubError = null,
+                githubLogin = user.login,
+                githubAvatar = user.avatarUrl,
+                githubRepos = repos,
+                showOnboarding = false,
+                hasGitToken = true,
+                notice = "GitHub @${user.login} подключён · репозиториев: ${repos.size}"
+            )
+        }
+    }
+
+    fun logoutGithub() {
+        cancelGithubLogin()
+        settings.clearGithubSession()
+        _state.update {
+            it.copy(
+                githubLogin = "",
+                githubAvatar = "",
+                githubRepos = emptyList(),
+                githubError = null,
+                hasGitToken = settings.hasGitToken(),
+                hasApiKey = settings.hasApiKey(it.provider),
+                notice = "GitHub-аккаунт отключён"
+            )
+        }
+    }
+
+    fun refreshGithubRepos() {
+        val token = settings.githubToken()
+        if (token.isBlank()) return
+        viewModelScope.launch {
+            githubAuth.fetchRepos(token).onSuccess { repos ->
+                _state.update { it.copy(githubRepos = repos) }
+            }.onFailure { error ->
+                _state.update { it.copy(githubError = "Репозитории: ${error.message}") }
+            }
+        }
+    }
+
+    /** Клонирует выбранный репозиторий в проект и делает его активным. */
+    fun cloneGithubRepo(repo: GitHubRepo) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val target = projects.projectDir(repo.name)
+            val manager = GitManager(
+                target,
+                repo.cloneUrl,
+                settings.githubToken(),
+                settings.gitAuthorName,
+                settings.gitAuthorEmail
+            )
+            val result = manager.cloneTo(target)
+            withContext(Dispatchers.Main) {
+                settings.gitRemoteUrl = repo.cloneUrl
+                selectProject(repo.name)
+                _state.update {
+                    it.copy(
+                        gitRemoteUrl = repo.cloneUrl,
+                        notice = result
+                    )
+                }
+            }
+        }
+    }
+
+    fun dismissOnboarding() {
+        _state.update { it.copy(showOnboarding = false) }
+    }
+
+    fun openOnboarding() {
+        _state.update { it.copy(showOnboarding = true) }
     }
 
     // ---------------- Git проекта ----------------

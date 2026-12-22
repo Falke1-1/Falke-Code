@@ -25,8 +25,8 @@ android {
         applicationId = "com.example.subq_code"
         minSdk = 24
         targetSdk = 35
-        versionCode = 58
-        versionName = "4.0"
+        versionCode = 59
+        versionName = "4.0-personal"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -96,6 +96,8 @@ dependencies {
     // Живое стекло Liquid Glass: реальное размытие фона под шапкой и приборкой.
     implementation(libs.haze)
     testImplementation(libs.junit)
+    // Настоящий org.json в JVM-тестах: android.jar даёт только заглушки.
+    testImplementation(libs.json)
     androidTestImplementation(platform(libs.androidx.compose.bom))
     androidTestImplementation(libs.androidx.compose.ui.test.junit4)
     androidTestImplementation(libs.androidx.espresso.core)
