@@ -273,6 +273,7 @@ fun DrawerContent(
                 Text(
                     text = "${state.provider.label} · ${state.modelId.ifBlank { s.t("модель не выбрана", "no model selected") }}",
                     style = MaterialTheme.typography.labelSmall,
+                    fontFamily = com.example.subq_code.ui.theme.CodeFontFamily,
                     color = SubQMuted,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis

@@ -54,6 +54,7 @@ import com.example.subq_code.data.ModelCatalog
 import com.example.subq_code.data.ModelCategory
 import com.example.subq_code.data.ModelOption
 import com.example.subq_code.data.ProviderProfile
+import com.example.subq_code.ui.theme.CodeFontFamily
 import com.example.subq_code.ui.theme.SubQAccent
 import com.example.subq_code.ui.theme.SubQAccentSoft
 import com.example.subq_code.ui.theme.SubQBlack
@@ -66,25 +67,41 @@ import com.example.subq_code.ui.theme.SubQSurfaceHigh
 import com.example.subq_code.ui.theme.SubQText
 
 /**
- * Модели одного провайдера для диалога выбора: офлайн-каталог + extras из
- * живого /models и текущего выбора. Дубли по id убираются, порядок каталога
- * сохраняется, поэтому вкладка провайдера показывает только его модели.
+ * Модели одного провайдера для диалога выбора:
+ * - если есть живой список `/models` (или кэш по ID провайдера) — используем только его;
+ * - зашитый офлайн-каталог — резервный fallback, когда ключ ещё не введён или нет сети;
+ * - [pinnedIds] (openrouter/free и текущая модель) всегда остаются первыми.
  */
 internal fun buildProviderModelOptions(
     provider: ProviderProfile,
     catalog: List<ModelOption>,
-    extraIds: List<String>,
-    contextByModel: Map<String, Int>
+    remoteIds: List<String>,
+    contextByModel: Map<String, Int>,
+    pinnedIds: List<String> = emptyList()
 ): List<ModelOption> {
-    val known = catalog.mapTo(HashSet()) { it.id }
-    val extras = extraIds
+    val live = remoteIds
         .asSequence()
         .map { it.trim() }
-        .filter { it.isNotEmpty() && it !in known }
+        .filter { it.isNotEmpty() }
         .distinct()
-        .map { id -> ModelCatalog.toOption(provider, id, contextByModel[id] ?: 0) }
         .toList()
-    return (catalog + extras).distinctBy { it.id }
+    val coreIds = live.ifEmpty { catalog.map { it.id } }
+    val ordered = (pinnedIds + coreIds)
+        .asSequence()
+        .map { it.trim() }
+        .filter { it.isNotEmpty() }
+        .distinct()
+        .toList()
+    return ordered.map { id ->
+        val known = catalog.firstOrNull { it.id == id }
+        val remoteLimit = contextByModel[id] ?: 0
+        when {
+            known == null -> ModelCatalog.toOption(provider, id, remoteLimit)
+            remoteLimit > 0 && remoteLimit != known.contextWindow ->
+                known.copy(contextWindow = remoteLimit)
+            else -> known
+        }
+    }
 }
 
 /** Счётчик моделей с корректным склонением: 1 модель, 3 модели, 458 моделей. */
@@ -110,7 +127,8 @@ fun ModelPickerSheet(
     onDismiss: () -> Unit,
     onSelect: (ProviderProfile, String) -> Unit,
     onRefresh: (ProviderProfile) -> Unit,
-    onApplyManual: (ProviderProfile, String) -> Unit
+    onApplyManual: (ProviderProfile, String) -> Unit,
+    onProviderSelected: (ProviderProfile) -> Unit = {}
 ) {
     val s = LocalAppStrings.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -131,15 +149,12 @@ fun ModelPickerSheet(
     ) {
         ProviderProfile.entries.associateWith { provider ->
             val catalog = ModelCatalog.forProvider(provider)
-            val extraIds = buildList {
-                if (provider == state.provider) {
-                    addAll(state.cachedModels)
-                    if (state.modelId.isNotBlank()) add(state.modelId)
+            val remoteIds = state.remoteModelsByProvider[provider.id].orEmpty()
+            val pinnedIds = buildList {
+                if (provider == ProviderProfile.OPENROUTER) add("openrouter/free")
+                if (provider == state.provider && state.modelId.isNotBlank()) {
+                    add(state.modelId)
                 }
-                if (provider == ProviderProfile.OPENROUTER) {
-                    addAll(state.openRouterFreeModels)
-                }
-                addAll(state.remoteModelsByProvider[provider.id].orEmpty())
             }
             val contextByModel = if (provider == state.provider) {
                 state.cachedModelContexts
@@ -149,7 +164,13 @@ fun ModelPickerSheet(
                     if (key.startsWith(prefix)) key.removePrefix(prefix) to value else null
                 }.toMap()
             }
-            buildProviderModelOptions(provider, catalog, extraIds, contextByModel)
+            buildProviderModelOptions(
+                provider = provider,
+                catalog = catalog,
+                remoteIds = remoteIds,
+                contextByModel = contextByModel,
+                pinnedIds = pinnedIds
+            )
         }
     }
     val selectedModels = modelsByProvider[selectedProvider].orEmpty()
@@ -201,6 +222,7 @@ fun ModelPickerSheet(
                     Text(
                         subtitle,
                         style = MaterialTheme.typography.labelSmall,
+                        fontFamily = CodeFontFamily,
                         color = SubQMuted,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -226,6 +248,8 @@ fun ModelPickerSheet(
                         onClick = {
                             selectedProvider = provider
                             category = null
+                            // Живой каталог выбранного провайдера: GET {baseUrl}/models.
+                            onProviderSelected(provider)
                         }
                     )
                 }
@@ -266,17 +290,18 @@ fun ModelPickerSheet(
                 }
             }
             Spacer(Modifier.height(6.dp))
+            val isRefreshing = selectedProvider.id in state.refreshingProviderIds
             Row(verticalAlignment = Alignment.CenterVertically) {
                 OutlinedButton(
                     onClick = { onRefresh(selectedProvider) },
-                    enabled = !state.isRefreshingModels,
+                    enabled = !isRefreshing,
                     shape = RoundedCornerShape(14.dp),
                     border = BorderStroke(1.dp, selectedProvider.brand().accent.copy(alpha = 0.40f)),
                     colors = ButtonDefaults.outlinedButtonColors(
                         contentColor = selectedProvider.brand().accent
                     )
                 ) {
-                    if (state.isRefreshingModels) {
+                    if (isRefreshing) {
                         CircularProgressIndicator(
                             modifier = Modifier.size(14.dp),
                             strokeWidth = 1.6.dp,
@@ -398,7 +423,7 @@ fun ModelPickerSheet(
                         )
                     )
                 },
-                placeholder = { Text("provider/model-id") },
+                placeholder = { Text("provider/model-id", fontFamily = CodeFontFamily) },
                 shape = RoundedCornerShape(16.dp),
                 colors = modelFieldColors()
             )
@@ -542,6 +567,7 @@ private fun ModelRow(
                 Text(
                     option.id,
                     style = MaterialTheme.typography.labelSmall,
+                    fontFamily = CodeFontFamily,
                     color = SubQMuted.copy(alpha = 0.7f),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis

@@ -664,6 +664,7 @@ private fun BaseUrlField(inputs: AiInputs, provider: ProviderProfile) {
         placeholder = {
             Text(provider.defaultBaseUrl.ifBlank { "https://api.example.com/v1" })
         },
+        textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = CodeFontFamily),
         modifier = Modifier.fillMaxWidth(),
         singleLine = true,
         colors = subqFieldColors()
@@ -1475,6 +1476,7 @@ private fun ProviderBrandCard(
                     Text(
                         text = brand.endpoint,
                         style = MaterialTheme.typography.labelSmall,
+                        fontFamily = CodeFontFamily,
                         color = brand.accent.copy(alpha = 0.92f),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -1532,6 +1534,7 @@ private fun ModelPickerRow(
                 Text(
                     model.ifBlank { "Выберите модель" },
                     style = MaterialTheme.typography.bodyMedium,
+                    fontFamily = CodeFontFamily,
                     color = SubQText,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis

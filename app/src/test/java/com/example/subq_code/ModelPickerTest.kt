@@ -48,35 +48,49 @@ class ModelPickerTest {
     }
 
     @Test
-    fun pickerOptionsKeepCatalogAndAppendExtrasPerProvider() {
+    fun pickerUsesCatalogOnlyAsFallbackWhenRemoteListIsEmpty() {
         val subqCatalog = ModelCatalog.forProvider(ProviderProfile.SUBQ)
-        val options = buildProviderModelOptions(
+        val fallback = buildProviderModelOptions(
             provider = ProviderProfile.SUBQ,
             catalog = subqCatalog,
-            extraIds = listOf("subq-savant-1.5", "subq-live-model", " ", "subq-live-model"),
-            contextByModel = mapOf("subq-live-model" to 32_000)
-        )
-        assertEquals(
-            listOf(
-                "subq-savant-1.5",
-                "subq-savant-latest",
-                "subq-savant-1.4",
-                "subq-live-model"
-            ),
-            options.map { it.id }
-        )
-        assertEquals(32_000, options.last().contextWindow)
-
-        val openRouterCatalog = ModelCatalog.forProvider(ProviderProfile.OPENROUTER)
-        val openRouterOptions = buildProviderModelOptions(
-            provider = ProviderProfile.OPENROUTER,
-            catalog = openRouterCatalog,
-            extraIds = listOf("openrouter/free", "acme/live-free:free"),
+            remoteIds = emptyList(),
             contextByModel = emptyMap()
         )
-        assertEquals("openrouter/free", openRouterOptions.first().id)
-        assertEquals("acme/live-free:free", openRouterOptions.last().id)
-        assertTrue(openRouterOptions.none { it.id == "subq-savant-1.5" })
+        assertEquals(
+            listOf("subq-savant-1.5", "subq-savant-latest", "subq-savant-1.4"),
+            fallback.map { it.id }
+        )
+        assertTrue(fallback.all { it.contextWindow == CONTEXT_WINDOW_4M })
+    }
+
+    @Test
+    fun liveCatalogReplacesPresetsAndKeepsPinnedModelsFirst() {
+        val subqCatalog = ModelCatalog.forProvider(ProviderProfile.SUBQ)
+        val live = buildProviderModelOptions(
+            provider = ProviderProfile.SUBQ,
+            catalog = subqCatalog,
+            remoteIds = listOf("subq-live-a", "subq-savant-1.5", " ", "subq-live-a"),
+            contextByModel = mapOf("subq-live-a" to 32_000),
+            pinnedIds = listOf("subq-savant-1.5")
+        )
+        // Живой список заменил пресеты: catalog-only модели 1.4 здесь нет.
+        assertEquals(
+            listOf("subq-savant-1.5", "subq-live-a"),
+            live.map { it.id }
+        )
+        assertEquals(32_000, live.last().contextWindow)
+        assertEquals(CONTEXT_WINDOW_4M, live.first().contextWindow)
+
+        val openRouterCatalog = ModelCatalog.forProvider(ProviderProfile.OPENROUTER)
+        val openRouter = buildProviderModelOptions(
+            provider = ProviderProfile.OPENROUTER,
+            catalog = openRouterCatalog,
+            remoteIds = listOf("acme/live-free:free", "openrouter/free"),
+            contextByModel = emptyMap(),
+            pinnedIds = listOf("openrouter/free")
+        )
+        assertEquals(listOf("openrouter/free", "acme/live-free:free"), openRouter.map { it.id })
+        assertTrue(openRouter.none { it.id == "anthropic/claude-sonnet-4" })
     }
 
     @Test

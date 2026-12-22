@@ -536,6 +536,9 @@ fun SubQApp(viewModel: ChatViewModel = viewModel()) {
             onApplyManual = { provider, id ->
                 viewModel.selectModel(id, provider)
                 showModelPicker = false
+            },
+            onProviderSelected = { provider ->
+                viewModel.refreshModels(provider, showErrors = false)
             }
         )
     }

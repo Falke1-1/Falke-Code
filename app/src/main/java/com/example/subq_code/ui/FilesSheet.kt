@@ -246,7 +246,7 @@ fun FilesSheetContent(
                                     text = node.name,
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = if (node.isDirectory) SubQText else SubQMuted,
-                                    fontFamily = if (node.isDirectory) FontFamily.SansSerif else CodeFontFamily,
+                                    fontFamily = if (node.isDirectory) SerifFontFamily else CodeFontFamily,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -429,6 +429,7 @@ private fun GitPanel(
                 Text(
                     if (state.gitBranch.isBlank()) "Git не инициализирован" else "Git · ${state.gitBranch}",
                     style = MaterialTheme.typography.labelLarge,
+                    fontFamily = CodeFontFamily,
                     color = SubQAccent,
                     modifier = Modifier.weight(1f)
                 )
@@ -442,6 +443,7 @@ private fun GitPanel(
                 Text(
                     state.gitChanges.take(5).joinToString("  "),
                     style = MaterialTheme.typography.labelSmall,
+                    fontFamily = CodeFontFamily,
                     color = SubQMuted,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis

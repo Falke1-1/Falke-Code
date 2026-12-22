@@ -235,7 +235,8 @@ data class ChatUiState(
     val apiPricing: Map<String, ModelPricing> = emptyMap(),
     /** Актуальные бесплатные модели OpenRouter из живого /v1/models (без мёртвых слотов). */
     val openRouterFreeModels: List<String> = emptyList(),
-    val isRefreshingModels: Boolean = false,
+    /** ID провайдеров, у которых прямо сейчас запрашивается живой /models. */
+    val refreshingProviderIds: Set<String> = emptySet(),
     val permissionMode: String = "ask",
     val externalAccess: Boolean = false,
     val approval: ApprovalRequest? = null,
@@ -662,9 +663,9 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         }
         loadCachedModels(provider)
         warmUpConnection(settings.baseUrl(provider))
-        // OpenRouter: актуализируем бесплатные слоты при выборе провайдера.
-        // refreshModels читает provider из state, поэтому вызываем после обновления.
-        if (provider == ProviderProfile.OPENROUTER) refreshModels()
+        // Актуализируем живой каталог выбранного провайдера (без ошибок поверх UI:
+        // без ключа/сети остаются зашитые пресеты как fallback).
+        refreshModels(provider, showErrors = false)
     }
 
     fun saveProviderConfig(provider: ProviderProfile, apiKey: String, modelId: String, baseUrl: String) {
@@ -713,7 +714,9 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                 if (cached.isNotEmpty()) db.modelCacheDao().upsert(cached)
             }
             val rows = if (cached.isEmpty()) {
-                val quick = (provider.quickModels + provider.defaultModel)
+                // Нет живого кэша: пресеты каталога используются только как fallback
+                // и не записываются в БД, чтобы не притворяться ответом /models.
+                (provider.quickModels + provider.defaultModel)
                     .filter { it.isNotBlank() }
                     .distinct()
                     .map {
@@ -725,8 +728,6 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                             contextLength = ModelCatalog.contextWindowFor(provider, it)
                         )
                     }
-                if (quick.isNotEmpty()) db.modelCacheDao().upsert(quick)
-                quick
             } else {
                 cached
             }
@@ -738,8 +739,13 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             val pricing = allRows.associate { row ->
                 "${row.providerId}|${row.modelId}" to row.pricing()
             }
-            val remoteByProvider = mapOf(provider.id to rows.map { it.modelId })
-            val contextsByKey = rows
+            // Живым списком считается только реально полученный /models (не пресеты).
+            val remoteByProvider = if (cached.isEmpty()) {
+                emptyMap()
+            } else {
+                mapOf(provider.id to cached.map { it.modelId })
+            }
+            val contextsByKey = cached
                 .mapNotNull { row ->
                     row.contextLength.takeIf { it > 0 }?.let { "${provider.id}|${row.modelId}" to it }
                 }
@@ -750,8 +756,8 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                 state.copy(
                     cachedModels = rows.map { it.modelId },
                     cachedModelContexts = contexts,
-                    remoteModelsByProvider = remoteByProvider,
-                    modelContextsByKey = contextsByKey,
+                    remoteModelsByProvider = state.remoteModelsByProvider + remoteByProvider,
+                    modelContextsByKey = state.modelContextsByKey + contextsByKey,
                     apiPricing = pricing,
                     contextLimit = limit,
                     contextPercent = contextPercentFor(state.contextTokens, limit)
@@ -795,9 +801,12 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** Открытие каталога моделей: у OpenRouter сразу тянем актуальные бесплатные слоты. */
+    /**
+     * Открытие каталога моделей: сразу тянем живой список активного провайдера.
+     * Без ключа/сети остаётся зашитый каталог как fallback без всплывающей ошибки.
+     */
     fun onModelPickerOpened() {
-        if (_state.value.provider == ProviderProfile.OPENROUTER) refreshModels()
+        refreshModels(_state.value.provider, showErrors = false)
     }
 
     /**
@@ -805,21 +814,31 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
      * Вкладка другого провайдера в «Выборе модели» обновляется без смены активного
      * профиля: модели и лимиты контекста кладутся в общие карты состояния.
      */
-    fun refreshModels(target: ProviderProfile = _state.value.provider) {
+    fun refreshModels(
+        target: ProviderProfile = _state.value.provider,
+        showErrors: Boolean = true
+    ) {
         val snapshot = _state.value
-        if (snapshot.isRefreshingModels) return
         val provider = target
+        if (provider.id in snapshot.refreshingProviderIds) return
         val apiKey = settings.apiKey(provider).trim()
         val baseUrl = settings.baseUrl(provider).trim()
         // Каталог OpenRouter публичный: список моделей доступен и без ключа.
         val keyRequired = provider != ProviderProfile.OPENROUTER
         if ((keyRequired && apiKey.isEmpty()) || baseUrl.isBlank()) {
-            _state.update {
-                it.copy(error = "Для загрузки списка моделей нужны API-ключ и Base URL (${provider.label})")
+            if (showErrors) {
+                _state.update {
+                    it.copy(error = "Для загрузки списка моделей нужны API-ключ и Base URL (${provider.label})")
+                }
             }
             return
         }
-        _state.update { it.copy(isRefreshingModels = true, error = null) }
+        _state.update {
+            it.copy(
+                refreshingProviderIds = it.refreshingProviderIds + provider.id,
+                error = if (showErrors) null else it.error
+            )
+        }
         viewModelScope.launch {
             val result = llm.listModels(baseUrl, apiKey)
             result.onSuccess { models ->
@@ -878,7 +897,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                         val limit = contexts[migratedModel]?.takeIf { value -> value > 0 }
                             ?: ModelCatalog.contextWindowFor(provider, migratedModel)
                         it.copy(
-                            isRefreshingModels = false,
+                            refreshingProviderIds = it.refreshingProviderIds - provider.id,
                             modelId = migratedModel,
                             cachedModels = ids,
                             cachedModelContexts = contexts,
@@ -905,7 +924,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                     // Обновили каталог другого провайдера: активную модель не трогаем.
                     _state.update {
                         it.copy(
-                            isRefreshingModels = false,
+                            refreshingProviderIds = it.refreshingProviderIds - provider.id,
                             remoteModelsByProvider = it.remoteModelsByProvider + (provider.id to ids),
                             modelContextsByKey = it.modelContextsByKey + contextsByKey,
                             apiPricing = it.apiPricing + pricing,
@@ -926,9 +945,13 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             }.onFailure { t ->
                 _state.update {
                     it.copy(
-                        isRefreshingModels = false,
-                        error = if (t is LlmHttpException) friendlyError(t)
-                        else "Не удалось загрузить модели: ${t.message ?: t.javaClass.simpleName}"
+                        refreshingProviderIds = it.refreshingProviderIds - provider.id,
+                        error = if (showErrors) {
+                            if (t is LlmHttpException) friendlyError(t)
+                            else "Не удалось загрузить модели: ${t.message ?: t.javaClass.simpleName}"
+                        } else {
+                            it.error
+                        }
                     )
                 }
             }
