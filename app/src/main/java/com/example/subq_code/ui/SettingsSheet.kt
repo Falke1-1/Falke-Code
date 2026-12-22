@@ -41,6 +41,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.subq_code.data.GitHubRepo
 import com.example.subq_code.data.ProviderProfile
 import com.example.subq_code.data.VoiceProfile
 import com.example.subq_code.ui.theme.SubQAccent
@@ -75,7 +76,11 @@ fun SettingsSheet(
         { _, _, _, _, _, _ -> },
     onDeleteMcp: (Long) -> Unit = {},
     onToggleMcp: (Long, Boolean) -> Unit = { _, _ -> },
-    onSetLanguage: (AppLanguage) -> Unit = {}
+    onSetLanguage: (AppLanguage) -> Unit = {},
+    onGithubLogin: () -> Unit = {},
+    onGithubLogout: () -> Unit = {},
+    onRefreshGithubRepos: () -> Unit = {},
+    onCloneGithubRepo: (GitHubRepo) -> Unit = {}
 ) {
     val s = LocalAppStrings.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -451,6 +456,31 @@ fun SettingsSheet(
                 style = MaterialTheme.typography.bodySmall,
                 color = SubQMuted
             )
+            Spacer(Modifier.height(22.dp))
+            Text("GitHub-аккаунт", style = MaterialTheme.typography.titleMedium, color = SubQText)
+            Spacer(Modifier.height(6.dp))
+            if (state.githubLogin.isNotBlank()) {
+                ConnectedGitHubCard(
+                    state = state,
+                    onLogout = onGithubLogout,
+                    onRefreshRepos = onRefreshGithubRepos,
+                    onCloneRepo = onCloneGithubRepo
+                )
+            } else {
+                Text(
+                    "Войдите через свой GitHub: токен сам подставится в Git и в бесплатные GitHub Models.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = SubQMuted
+                )
+                Spacer(Modifier.height(8.dp))
+                OutlinedButton(
+                    onClick = onGithubLogin,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Войти через GitHub", color = SubQAccent)
+                }
+            }
             Spacer(Modifier.height(22.dp))
             Text("MCP-серверы", style = MaterialTheme.typography.titleMedium, color = SubQText)
             Spacer(Modifier.height(4.dp))

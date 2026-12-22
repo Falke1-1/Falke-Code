@@ -46,6 +46,18 @@ enum class ProviderProfile(
             "moonshotai/moonshot-v1-auto"
         )
     ),
+    GITHUB(
+        id = "github_models",
+        label = "GitHub Models",
+        defaultBaseUrl = "https://models.inference.ai.azure.com",
+        defaultModel = "gpt-4o-mini",
+        quickModels = listOf(
+            "gpt-4o-mini",
+            "gpt-4o",
+            "Meta-Llama-3.3-70B-Instruct",
+            "DeepSeek-R1"
+        )
+    ),
     CUSTOM(
         id = "custom",
         label = "Custom",
@@ -293,6 +305,52 @@ class SettingsStore(context: Context) {
     }
 
     fun hasGitToken(): Boolean = gitToken().isNotEmpty()
+
+    // ---------------- GitHub Device Flow ----------------
+
+    /** Токен личного GitHub пользователя: только EncryptedSharedPreferences. */
+    fun githubToken(): String = secure.getString("github_token", "").orEmpty().trim()
+
+    fun hasGithubToken(): Boolean = githubToken().isNotEmpty()
+
+    var githubLogin: String
+        get() = plain.getString("github_login", "").orEmpty()
+        set(value) {
+            plain.edit().putString("github_login", value).apply()
+        }
+
+    var githubName: String
+        get() = plain.getString("github_name", "").orEmpty()
+        set(value) {
+            plain.edit().putString("github_name", value).apply()
+        }
+
+    var githubAvatar: String
+        get() = plain.getString("github_avatar", "").orEmpty()
+        set(value) {
+            plain.edit().putString("github_avatar", value).apply()
+        }
+
+    /**
+     * После успешного входа токен подставляется сразу везде: в JGit (клон/push)
+     * и во встроенный провайдер GitHub Models.
+     */
+    fun setGithubSession(token: String, user: GitHubUser) {
+        secure.edit().putString("github_token", token.trim()).apply()
+        setGitToken(token)
+        setApiKey(ProviderProfile.GITHUB, token)
+        githubLogin = user.login
+        githubName = user.name
+        githubAvatar = user.avatarUrl
+    }
+
+    fun clearGithubSession() {
+        secure.edit().remove("github_token").apply()
+        githubLogin = ""
+        githubName = ""
+        githubAvatar = ""
+        if (provider == ProviderProfile.GITHUB) providerId = ProviderProfile.SUBQ.id
+    }
 
     // ---------------- MCP-серверы ----------------
 

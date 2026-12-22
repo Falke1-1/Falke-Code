@@ -409,7 +409,16 @@ fun SubQApp(viewModel: ChatViewModel = viewModel()) {
             },
             onDeleteMcp = { viewModel.deleteMcpServer(it) },
             onToggleMcp = { id, enabled -> viewModel.setMcpServerEnabled(id, enabled) },
-            onSetLanguage = { viewModel.setAppLanguage(it) }
+            onSetLanguage = { viewModel.setAppLanguage(it) },
+            // Вход из настроек открывает тот же экран авторизации с крупным кодом.
+            onGithubLogin = {
+                showSettings = false
+                viewModel.openOnboarding()
+                viewModel.startGithubLogin()
+            },
+            onGithubLogout = { viewModel.logoutGithub() },
+            onRefreshGithubRepos = { viewModel.refreshGithubRepos() },
+            onCloneGithubRepo = { viewModel.cloneGithubRepo(it) }
         )
     }
     if (showVoiceChat) {
@@ -425,6 +434,22 @@ fun SubQApp(viewModel: ChatViewModel = viewModel()) {
             onSynthesize = { text, voice -> viewModel.synthesizeSpeech(text, voice) },
             onTranscribe = { wav -> viewModel.transcribeVoice(wav) },
             onNewRound = { viewModel.resetVoiceRound() }
+        )
+    }
+    // Первый запуск без ключей: вход через GitHub или свой API-ключ.
+    if (state.showOnboarding) {
+        GitHubAuthScreen(
+            state = state,
+            onLogin = { viewModel.startGithubLogin() },
+            onCancelLogin = { viewModel.cancelGithubLogin() },
+            onLogout = { viewModel.logoutGithub() },
+            onRefreshRepos = { viewModel.refreshGithubRepos() },
+            onCloneRepo = { viewModel.cloneGithubRepo(it) },
+            onUseApiKey = {
+                viewModel.dismissOnboarding()
+                showSettings = true
+            },
+            onDismiss = { viewModel.dismissOnboarding() }
         )
     }
     // Стеклянные меню в стиле Liquid Glass вместо глухих серых ModalBottomSheet.

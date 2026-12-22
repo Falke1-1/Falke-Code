@@ -1,0 +1,114 @@
+package com.example.subq_code
+
+import com.example.subq_code.data.GitHubDeviceAuthManager
+import com.example.subq_code.data.GitHubPollResult
+import com.example.subq_code.data.ModelCatalog
+import com.example.subq_code.data.ProviderProfile
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class GitHubDeviceAuthTest {
+
+    private val deviceJson = """
+        {"device_code":"dc-123","user_code":"ABCD1234",
+         "verification_uri":"https://github.com/login/device",
+         "expires_in":900,"interval":5}
+    """.trimIndent()
+
+    @Test
+    fun parsesDeviceCodeResponse() {
+        val code = GitHubDeviceAuthManager.parseDeviceCode(deviceJson)
+        assertEquals("dc-123", code?.deviceCode)
+        assertEquals("ABCD1234", code?.userCode)
+        assertEquals("https://github.com/login/device", code?.verificationUri)
+        assertEquals(900, code?.expiresIn)
+        assertEquals(5, code?.interval)
+        assertNull(GitHubDeviceAuthManager.parseDeviceCode("""{"error":"bad"}"""))
+    }
+
+    @Test
+    fun pollStatesFollowRfc8628() {
+        assertEquals(
+            GitHubPollResult.Pending,
+            GitHubDeviceAuthManager.parsePollResult("""{"error":"authorization_pending"}""")
+        )
+        assertEquals(
+            GitHubPollResult.SlowDown,
+            GitHubDeviceAuthManager.parsePollResult("""{"error":"slow_down","interval":10}""")
+        )
+        assertEquals(
+            GitHubPollResult.Expired,
+            GitHubDeviceAuthManager.parsePollResult("""{"error":"expired_token"}""")
+        )
+        assertEquals(
+            GitHubPollResult.Denied,
+            GitHubDeviceAuthManager.parsePollResult("""{"error":"access_denied"}""")
+        )
+        assertEquals(
+            GitHubPollResult.Success("gho_token"),
+            GitHubDeviceAuthManager.parsePollResult(
+                """{"access_token":"gho_token","token_type":"bearer","scope":"repo"}"""
+            )
+        )
+    }
+
+    @Test
+    fun pollErrorKeepsDescription() {
+        val result = GitHubDeviceAuthManager.parsePollResult(
+            """{"error":"incorrect_client_credentials","error_description":"The client_id is invalid"}"""
+        )
+        assertTrue(result is GitHubPollResult.Error)
+        assertTrue((result as GitHubPollResult.Error).message.contains("client_id"))
+    }
+
+    @Test
+    fun parsesUserProfile() {
+        val user = GitHubDeviceAuthManager.parseUser(
+            """{"login":"Falke1-1","name":"Arseniy","avatar_url":"https://avatars.githubusercontent.com/u/1"}"""
+        )
+        assertEquals("Falke1-1", user?.login)
+        assertEquals("Arseniy", user?.name)
+        assertTrue(user?.avatarUrl.orEmpty().startsWith("https://"))
+    }
+
+    @Test
+    fun parsesReposWithCloneUrlAndVisibility() {
+        val repos = GitHubDeviceAuthManager.parseRepos(
+            """
+            [
+              {"full_name":"Falke1-1/Falke-Code","name":"Falke-Code",
+               "owner":{"login":"Falke1-1"},"private":true,
+               "clone_url":"https://github.com/Falke1-1/Falke-Code.git",
+               "html_url":"https://github.com/Falke1-1/Falke-Code",
+               "language":"Kotlin","description":"agent"},
+              {"full_name":"broken","clone_url":""}
+            ]
+            """.trimIndent()
+        )
+        assertEquals(1, repos.size)
+        assertEquals("Falke-Code", repos.first().name)
+        assertEquals("Falke1-1", repos.first().owner)
+        assertTrue(repos.first().private)
+        assertTrue(repos.first().cloneUrl.endsWith(".git"))
+    }
+
+    @Test
+    fun formatsUserCodeAndCountdown() {
+        assertEquals("ABCD-1234", GitHubDeviceAuthManager.formatUserCode("abcd1234"))
+        assertEquals("ABCD-1234", GitHubDeviceAuthManager.formatUserCode("ABCD-1234"))
+        assertEquals("14:59", GitHubDeviceAuthManager.formatCountdown(899))
+        assertEquals("0:05", GitHubDeviceAuthManager.formatCountdown(5))
+    }
+
+    @Test
+    fun githubModelsProviderHasFreePresets() {
+        val presets = ModelCatalog.forProvider(ProviderProfile.GITHUB).map { it.id }
+        assertTrue(presets.contains("gpt-4o-mini"))
+        assertTrue(presets.contains("gpt-4o"))
+        assertEquals("https://models.inference.ai.azure.com", ProviderProfile.GITHUB.defaultBaseUrl)
+        assertFalse(ProviderProfile.GITHUB.quickModels.isEmpty())
+    }
+}

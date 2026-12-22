@@ -25,6 +25,10 @@ import com.example.subq_code.data.ChatEntity
 import com.example.subq_code.data.DirectImagePayloadBuilder
 import com.example.subq_code.data.ExternalStorage
 import com.example.subq_code.data.FileNode
+import com.example.subq_code.data.GitHubDeviceAuthManager
+import com.example.subq_code.data.GitHubDeviceCode
+import com.example.subq_code.data.GitHubPollResult
+import com.example.subq_code.data.GitHubRepo
 import com.example.subq_code.data.GitManager
 import com.example.subq_code.data.GitState
 import com.example.subq_code.data.ImageFallbackPolicy
@@ -248,7 +252,22 @@ data class ChatUiState(
     /** У активного провайдера есть ключ и Base URL: доступен резервный Whisper-STT. */
     val voiceSttAvailable: Boolean = false,
     /** Номер голосового раунда: старые субтитры и токены после сброса отбрасываются. */
-    val voiceRoundId: Long = 0
+    val voiceRoundId: Long = 0,
+    // ---------------- GitHub Device Flow ----------------
+    /** Логин подключённого GitHub-аккаунта ("" — не вошли). */
+    val githubLogin: String = "",
+    val githubAvatar: String = "",
+    /** Репозитории пользователя для клонирования в один тап. */
+    val githubRepos: List<GitHubRepo> = emptyList(),
+    /** Активный код входа: показывается крупным 8-значным кодом. */
+    val githubDevice: GitHubDeviceCode? = null,
+    /** Идёт запрос кода/поллинг токена/загрузка профиля. */
+    val githubBusy: Boolean = false,
+    /** Сколько секунд ещё действует код. */
+    val githubSecondsLeft: Int = 0,
+    val githubError: String? = null,
+    /** Первый запуск без единого ключа: экран входа. */
+    val showOnboarding: Boolean = false
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -259,6 +278,8 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     private val projects = ProjectRepository(app)
     private val llm = LlmClient()
     private val mcp = McpClient(settings)
+    private val githubAuth = GitHubDeviceAuthManager()
+    private var githubPollJob: Job? = null
     private val gate = RequestGate()
     private val imageCache = ImagePayloadCache()
     private val warmedHosts = mutableSetOf<String>()
@@ -396,7 +417,12 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                 language = resolveAppLanguage(),
                 pricing = settings.pricingSettings(),
                 voiceSttAvailable = settings.apiKey(provider).isNotBlank() &&
-                    settings.baseUrl(provider).isNotBlank()
+                    settings.baseUrl(provider).isNotBlank(),
+                githubLogin = settings.githubLogin,
+                githubAvatar = settings.githubAvatar,
+                // Первый запуск без единого ключа и без GitHub: показываем вход.
+                showOnboarding = !settings.hasGithubToken() &&
+                    ProviderProfile.entries.none { settings.hasApiKey(it) }
             )
         }
         recomputeChatCost()
@@ -1254,6 +1280,155 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
 
     fun setMcpServerEnabled(id: Long, enabled: Boolean) {
         viewModelScope.launch { db.mcpServerDao().setEnabled(id, enabled) }
+    }
+
+    // ---------------- GitHub Device Flow ----------------
+
+    /**
+     * Вход через личный GitHub: запрашивает код, показывает его на экране и
+     * опрашивает токен. После успеха токен уходит в JGit и GitHub Models,
+     * профиль и репозитории подтягиваются автоматически.
+     */
+    fun startGithubLogin() {
+        if (_state.value.githubBusy) return
+        githubPollJob?.cancel()
+        _state.update {
+            it.copy(githubBusy = true, githubError = null, githubDevice = null, githubSecondsLeft = 0)
+        }
+        githubPollJob = viewModelScope.launch {
+            val code = githubAuth.requestDeviceCode().getOrElse { error ->
+                _state.update {
+                    it.copy(
+                        githubBusy = false,
+                        githubError = "GitHub недоступен: ${error.message ?: "нет сети"}"
+                    )
+                }
+                return@launch
+            }
+            _state.update { it.copy(githubDevice = code, githubSecondsLeft = code.expiresIn) }
+            val result = githubAuth.pollForToken(code) { left ->
+                _state.update { it.copy(githubSecondsLeft = left) }
+            }
+            when (result) {
+                is GitHubPollResult.Success -> completeGithubLogin(result.token)
+                GitHubPollResult.Expired -> _state.update {
+                    it.copy(
+                        githubBusy = false,
+                        githubDevice = null,
+                        githubError = "Код истёк · нажмите «Войти через GitHub» ещё раз"
+                    )
+                }
+
+                GitHubPollResult.Denied -> _state.update {
+                    it.copy(githubBusy = false, githubDevice = null, githubError = "Вход отклонён на GitHub")
+                }
+
+                GitHubPollResult.Pending, GitHubPollResult.SlowDown -> Unit
+                is GitHubPollResult.Error -> _state.update {
+                    it.copy(githubBusy = false, githubDevice = null, githubError = result.message)
+                }
+            }
+        }
+    }
+
+    fun cancelGithubLogin() {
+        githubPollJob?.cancel()
+        githubPollJob = null
+        _state.update { it.copy(githubBusy = false, githubDevice = null) }
+    }
+
+    private suspend fun completeGithubLogin(token: String) {
+        val user = githubAuth.fetchUser(token).getOrElse { error ->
+            _state.update {
+                it.copy(
+                    githubBusy = false,
+                    githubDevice = null,
+                    githubError = "Профиль GitHub: ${error.message ?: "ошибка"}"
+                )
+            }
+            return
+        }
+        settings.setGithubSession(token, user)
+        val repos = githubAuth.fetchRepos(token).getOrDefault(emptyList())
+        // Если другого ключа нет, сразу переключаемся на бесплатные GitHub Models.
+        val hasOtherKey = ProviderProfile.entries
+            .filter { it != ProviderProfile.GITHUB }
+            .any { settings.hasApiKey(it) }
+        if (!hasOtherKey) selectProvider(ProviderProfile.GITHUB)
+        _state.update {
+            it.copy(
+                githubBusy = false,
+                githubDevice = null,
+                githubError = null,
+                githubLogin = user.login,
+                githubAvatar = user.avatarUrl,
+                githubRepos = repos,
+                showOnboarding = false,
+                hasGitToken = true,
+                notice = "GitHub @${user.login} подключён · репозиториев: ${repos.size}"
+            )
+        }
+    }
+
+    fun logoutGithub() {
+        cancelGithubLogin()
+        settings.clearGithubSession()
+        _state.update {
+            it.copy(
+                githubLogin = "",
+                githubAvatar = "",
+                githubRepos = emptyList(),
+                githubError = null,
+                hasGitToken = settings.hasGitToken(),
+                hasApiKey = settings.hasApiKey(it.provider),
+                notice = "GitHub-аккаунт отключён"
+            )
+        }
+    }
+
+    fun refreshGithubRepos() {
+        val token = settings.githubToken()
+        if (token.isBlank()) return
+        viewModelScope.launch {
+            githubAuth.fetchRepos(token).onSuccess { repos ->
+                _state.update { it.copy(githubRepos = repos) }
+            }.onFailure { error ->
+                _state.update { it.copy(githubError = "Репозитории: ${error.message}") }
+            }
+        }
+    }
+
+    /** Клонирует выбранный репозиторий в проект и делает его активным. */
+    fun cloneGithubRepo(repo: GitHubRepo) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val target = projects.projectDir(repo.name)
+            val manager = GitManager(
+                target,
+                repo.cloneUrl,
+                settings.githubToken(),
+                settings.gitAuthorName,
+                settings.gitAuthorEmail
+            )
+            val result = manager.cloneTo(target)
+            withContext(Dispatchers.Main) {
+                settings.gitRemoteUrl = repo.cloneUrl
+                selectProject(repo.name)
+                _state.update {
+                    it.copy(
+                        gitRemoteUrl = repo.cloneUrl,
+                        notice = result
+                    )
+                }
+            }
+        }
+    }
+
+    fun dismissOnboarding() {
+        _state.update { it.copy(showOnboarding = false) }
+    }
+
+    fun openOnboarding() {
+        _state.update { it.copy(showOnboarding = true) }
     }
 
     // ---------------- Git проекта ----------------

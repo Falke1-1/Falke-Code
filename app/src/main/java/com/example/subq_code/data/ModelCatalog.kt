@@ -128,9 +128,44 @@ object ModelCatalog {
         )
     )
 
+    /** Бесплатные пресеты GitHub Models: вход по личному GitHub вместо покупки ключей. */
+    private val github = listOf(
+        ModelOption(
+            "gpt-4o-mini",
+            "GPT-4o mini",
+            "Быстрая · GitHub Models",
+            ModelCategory.CHAT,
+            contextWindow = CONTEXT_WINDOW_128K,
+            vision = true
+        ),
+        ModelOption(
+            "gpt-4o",
+            "GPT-4o",
+            "Флагман · GitHub Models",
+            ModelCategory.CODE,
+            contextWindow = CONTEXT_WINDOW_128K,
+            vision = true
+        ),
+        ModelOption(
+            "Meta-Llama-3.3-70B-Instruct",
+            "Llama 3.3 70B",
+            "Открытая модель Meta · GitHub Models",
+            ModelCategory.CHAT,
+            contextWindow = CONTEXT_WINDOW_128K
+        ),
+        ModelOption(
+            "DeepSeek-R1",
+            "DeepSeek R1",
+            "Глубокие рассуждения · GitHub Models",
+            ModelCategory.CODE,
+            contextWindow = CONTEXT_WINDOW_128K
+        )
+    )
+
     fun forProvider(provider: ProviderProfile): List<ModelOption> = when (provider) {
         ProviderProfile.SUBQ -> subq
         ProviderProfile.POLZA, ProviderProfile.CUSTOM -> general
+        ProviderProfile.GITHUB -> github
     }
 
     /**

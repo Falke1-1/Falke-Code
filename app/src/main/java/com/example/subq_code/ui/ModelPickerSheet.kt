@@ -61,6 +61,7 @@ import com.example.subq_code.ui.theme.SubQBorder
 import com.example.subq_code.ui.theme.SubQGlass
 import com.example.subq_code.ui.theme.SubQGreen
 import com.example.subq_code.ui.theme.SubQMuted
+import com.example.subq_code.ui.theme.SubQNeon
 import com.example.subq_code.ui.theme.SubQSurfaceHigh
 import com.example.subq_code.ui.theme.SubQText
 
@@ -359,6 +360,7 @@ private fun ProviderBadge(provider: ProviderProfile) {
     val color = when (provider) {
         ProviderProfile.SUBQ -> SubQAccent
         ProviderProfile.POLZA -> SubQBlue
+        ProviderProfile.GITHUB -> SubQNeon
         ProviderProfile.CUSTOM -> SubQMuted
     }
     Surface(
