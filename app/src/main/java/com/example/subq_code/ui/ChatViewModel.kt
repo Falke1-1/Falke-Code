@@ -20,6 +20,7 @@ import androidx.core.os.ConfigurationCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.subq_code.data.AppDatabase
+import com.example.subq_code.data.AppTheme
 import com.example.subq_code.data.CachedModelEntity
 import com.example.subq_code.data.ChatEntity
 import com.example.subq_code.data.DirectImagePayloadBuilder
@@ -252,6 +253,8 @@ data class ChatUiState(
     val elevenError: String? = null,
     /** Язык интерфейса: автоопределённый при первом запуске или выбранный в настройках. */
     val language: AppLanguage = AppLanguage.RU,
+    /** Тема интерфейса: Liquid Glass или Pro Terminal. */
+    val appTheme: AppTheme = AppTheme.LIQUID_GLASS,
     /** У активного провайдера есть ключ и Base URL: доступен резервный Whisper-STT. */
     val voiceSttAvailable: Boolean = false,
     /** Номер голосового раунда: старые субтитры и токены после сброса отбрасываются. */
@@ -426,6 +429,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                 voiceId = settings.voiceId,
                 hasElevenKey = settings.hasElevenLabsApiKey(),
                 language = resolveAppLanguage(),
+                appTheme = AppTheme.fromId(settings.appTheme),
                 pricing = settings.pricingSettings(),
                 voiceSttAvailable = settings.apiKey(provider).isNotBlank() &&
                     settings.baseUrl(provider).isNotBlank(),
@@ -462,6 +466,12 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         settings.appLanguage = language.code
         settings.languageChosen = true
         _state.update { it.copy(language = language) }
+    }
+
+    /** Переключатель темы «Режим и внешний вид»: Liquid Glass / Pro Terminal. */
+    fun setAppTheme(theme: AppTheme) {
+        settings.appTheme = theme.id
+        _state.update { it.copy(appTheme = theme) }
     }
 
     /** Однократный прогрев TLS для активного хоста: вход в чат или смена провайдера. */
@@ -631,8 +641,6 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
 
     fun selectProvider(provider: ProviderProfile) {
         settings.providerId = provider.id
-        // OpenRouter: актуализируем бесплатные слоты при выборе провайдера.
-        if (provider == ProviderProfile.OPENROUTER) refreshModels()
         val modelId = settings.selectedModel(provider)
         val limit = resolveContextLimit(provider, modelId)
         _state.update {
@@ -647,6 +655,9 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         }
         loadCachedModels(provider)
         warmUpConnection(settings.baseUrl(provider))
+        // OpenRouter: актуализируем бесплатные слоты при выборе провайдера.
+        // refreshModels читает provider из state, поэтому вызываем после обновления.
+        if (provider == ProviderProfile.OPENROUTER) refreshModels()
     }
 
     fun saveProviderConfig(provider: ProviderProfile, apiKey: String, modelId: String, baseUrl: String) {

@@ -11,6 +11,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import com.example.subq_code.data.AppTheme
 import com.example.subq_code.ui.theme.SubQCanvas
 import kotlin.math.PI
 import kotlin.math.cos
@@ -47,7 +48,11 @@ private val Auras = listOf(
  * радиальные градиенты не растеризуются 60 раз в секунду на слабых GPU.
  */
 @Composable
-fun AmbientBackground(modifier: Modifier = Modifier) {
+fun AmbientBackground(
+    modifier: Modifier = Modifier,
+    theme: AppTheme = AppTheme.LIQUID_GLASS
+) {
+    val terminal = theme == AppTheme.PRO_TERMINAL
     val time by produceState(0f) {
         val start = withFrameMillis { it }
         var lastStep = -1L
@@ -62,10 +67,48 @@ fun AmbientBackground(modifier: Modifier = Modifier) {
         }
     }
 
-    Canvas(modifier.fillMaxSize().background(SubQCanvas)) {
+    Canvas(modifier.fillMaxSize().background(if (terminal) Color(0xFF05070A) else SubQCanvas)) {
         val t = time * 2f * PI.toFloat()
         val w = size.width
         val h = size.height
+
+        // Pro Terminal: ровная сетка и холодный зелёный отсвет вместо аур.
+        if (terminal) {
+            val step = 28f
+            var x = 0f
+            while (x <= w) {
+                drawLine(
+                    color = Color(0xFF4ADE80).copy(alpha = 0.045f),
+                    start = Offset(x, 0f),
+                    end = Offset(x, h),
+                    strokeWidth = 1f
+                )
+                x += step
+            }
+            var y = 0f
+            while (y <= h) {
+                drawLine(
+                    color = Color(0xFF4ADE80).copy(alpha = 0.045f),
+                    start = Offset(0f, y),
+                    end = Offset(w, y),
+                    strokeWidth = 1f
+                )
+                y += step
+            }
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(
+                        Color(0xFF4ADE80).copy(alpha = 0.07f),
+                        Color.Transparent
+                    ),
+                    center = Offset(w * 0.15f, h * 0.12f),
+                    radius = w * 0.85f
+                ),
+                radius = w * 0.85f,
+                center = Offset(w * 0.15f, h * 0.12f)
+            )
+            return@Canvas
+        }
 
         Auras.forEach { aura ->
             val cx = w * (aura.cx + aura.driftX * sin(t * aura.speedX + aura.phase))

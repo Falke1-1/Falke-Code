@@ -256,7 +256,7 @@ fun SubQApp(viewModel: ChatViewModel = viewModel()) {
                     .fillMaxSize()
                     .hazeSource(hazeState)
             ) {
-                AmbientBackground()
+                AmbientBackground(theme = state.appTheme)
                 ChatScreen(
                     state = state,
                     modifier = Modifier.fillMaxSize(),
@@ -415,6 +415,8 @@ fun SubQApp(viewModel: ChatViewModel = viewModel()) {
             onDeleteMcp = { viewModel.deleteMcpServer(it) },
             onToggleMcp = { id, enabled -> viewModel.setMcpServerEnabled(id, enabled) },
             onSetLanguage = { viewModel.setAppLanguage(it) },
+            onSetTheme = { viewModel.setAppTheme(it) },
+            onSetThinkingMode = { viewModel.setThinkingMode(it) },
             onOpenOpenRouter = { openExternalUrl(context, OPENROUTER_URL) },
             // Вход из настроек открывает тот же экран авторизации с крупным кодом.
             onGithubLogin = {

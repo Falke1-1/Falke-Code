@@ -185,6 +185,14 @@ class SettingsStore(context: Context) {
             plain.edit().putBoolean("language_chosen", value).apply()
         }
 
+    /** Тема интерфейса: "glass" (Liquid Glass) или "terminal" (Pro Terminal). */
+    var appTheme: String
+        get() = plain.getString("app_theme", AppTheme.LIQUID_GLASS.id)
+            ?: AppTheme.LIQUID_GLASS.id
+        set(value) {
+            plain.edit().putString("app_theme", value).apply()
+        }
+
     /** Режим разрешений агента: "ask" (Спрашивать) или "full" (Полный доступ). */
     var permissionMode: String
         get() = plain.getString("permission_mode", "ask") ?: "ask"
