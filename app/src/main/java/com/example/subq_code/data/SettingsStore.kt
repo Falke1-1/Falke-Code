@@ -27,13 +27,10 @@ enum class ProviderProfile(
         id = "openrouter",
         label = "OpenRouter",
         defaultBaseUrl = "https://openrouter.ai/api/v1",
-        defaultModel = "deepseek/deepseek-r1:free",
-        quickModels = listOf(
-            "deepseek/deepseek-r1:free",
-            "qwen/qwen-2.5-coder-32b-instruct:free",
-            "meta-llama/llama-3.3-70b-instruct:free",
-            "google/gemini-2.0-flash-exp:free"
-        )
+        // Вечный бесплатный роутер: OpenRouter сам выбирает доступную free-модель,
+        // поэтому смена бесплатных слотов никогда не даёт 404.
+        defaultModel = "openrouter/free",
+        quickModels = listOf("openrouter/free")
     ),
     SUBQ(
         id = "subq",

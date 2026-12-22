@@ -128,39 +128,25 @@ object ModelCatalog {
         )
     )
 
+    /** Мёртвые :free ID прошлых версий: при загрузке мягко заменяются на openrouter/free. */
+    val LEGACY_OPENROUTER_FREE_IDS = setOf(
+        "deepseek/deepseek-r1:free",
+        "qwen/qwen-2.5-coder-32b-instruct:free",
+        "meta-llama/llama-3.3-70b-instruct:free",
+        "google/gemini-2.0-flash-exp:free"
+    )
+
     /**
-     * OpenRouter: сначала бесплатные :free модели (без банковской карты),
-     * ниже популярные платные и любой свой ID вручную.
+     * OpenRouter: вечный бесплатный роутер первым, актуальные бесплатные модели
+     * подтягиваются из /v1/models динамически, ниже популярные платные и любой
+     * свой ID вручную. Устаревшие :free ID в коде не зашиты.
      */
     private val openRouter = listOf(
         ModelOption(
-            "deepseek/deepseek-r1:free",
-            "DeepSeek R1 · free",
-            "Рассуждения · бесплатно",
-            ModelCategory.CODE,
-            contextWindow = CONTEXT_WINDOW_128K
-        ),
-        ModelOption(
-            "qwen/qwen-2.5-coder-32b-instruct:free",
-            "Qwen 2.5 Coder 32B · free",
-            "Код · бесплатно",
-            ModelCategory.CODE,
-            contextWindow = CONTEXT_WINDOW_131K
-        ),
-        ModelOption(
-            "meta-llama/llama-3.3-70b-instruct:free",
-            "Llama 3.3 70B · free",
-            "Универсальная · бесплатно",
-            ModelCategory.CHAT,
-            contextWindow = CONTEXT_WINDOW_128K
-        ),
-        ModelOption(
-            "google/gemini-2.0-flash-exp:free",
-            "Gemini 2.0 Flash · free",
-            "Быстрая · бесплатно",
-            ModelCategory.CHAT,
-            contextWindow = CONTEXT_WINDOW_1M,
-            vision = true
+            "openrouter/free",
+            "OpenRouter Free · авто",
+            "Автовыбор доступной бесплатной модели",
+            ModelCategory.CHAT
         ),
         ModelOption(
             "anthropic/claude-sonnet-4",

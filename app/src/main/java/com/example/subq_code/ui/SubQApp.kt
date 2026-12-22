@@ -329,7 +329,10 @@ fun SubQApp(viewModel: ChatViewModel = viewModel()) {
                         onAttach = { showAttachMenu = true },
                         onRemoveAttachment = { viewModel.removeAttachment(it) },
                         onSelectThinkingMode = { viewModel.setThinkingMode(it) },
-                        onOpenModelPicker = { showModelPicker = true },
+                        onOpenModelPicker = {
+                            showModelPicker = true
+                            viewModel.onModelPickerOpened()
+                        },
                         onOpenUsage = { showUsage = true },
                         focusRequestAt = state.focusInputAt,
                         applyInsets = false,
@@ -378,6 +381,7 @@ fun SubQApp(viewModel: ChatViewModel = viewModel()) {
             onOpenModelPicker = {
                 showSettings = false
                 showModelPicker = true
+                viewModel.onModelPickerOpened()
             },
             onSave = { provider, key, model, url ->
                 viewModel.saveProviderConfig(provider, key, model, url)

@@ -50,7 +50,9 @@ data class StreamChunk(
 data class RemoteModel(
     val id: String,
     val contextLength: Int = 0,
-    val pricing: com.example.subq_code.data.ModelPricing? = null
+    val pricing: com.example.subq_code.data.ModelPricing? = null,
+    /** Бесплатная модель: нулевые цены ввода/вывода или суффикс :free. */
+    val free: Boolean = false
 )
 
 /**
@@ -255,14 +257,14 @@ class LlmClient {
         withContext(Dispatchers.IO) {
             try {
                 val url = modelsEndpoint(baseUrl)
-                val request = Request.Builder()
+                val builder = Request.Builder()
                     .url(url)
-                    .header("Authorization", "Bearer ${apiKey.trim()}")
                     .header("Accept", "application/json")
                     .header("User-Agent", USER_AGENT)
                     .openRouterHeaders(url)
-                    .get()
-                    .build()
+                // /models у OpenRouter публичный: без ключа каталог тоже открывается.
+                if (apiKey.isNotBlank()) builder.header("Authorization", "Bearer ${apiKey.trim()}")
+                val request = builder.get().build()
                 modelsClient.newCall(request).execute().use { response ->
                     if (!response.isSuccessful) {
                         // Ошибку читаем ограниченно: прокси и CDN иногда отдают огромный HTML.
@@ -614,7 +616,16 @@ class LlmClient {
             }
         }
         reader.endObject()
-        return if (id.isBlank()) null else RemoteModel(id, context, pricing)
+        return if (id.isBlank()) {
+            null
+        } else {
+            RemoteModel(
+                id = id,
+                contextLength = context,
+                pricing = pricing,
+                free = com.example.subq_code.data.isFreeModel(id, pricing)
+            )
+        }
     }
 
     /**
@@ -631,29 +642,42 @@ class LlmClient {
         var completion = 0.0
         var cacheRead = 0.0
         var cacheWrite = 0.0
+        var seen = 0
         reader.beginObject()
         while (reader.hasNext()) {
             when (reader.nextName()) {
-                "prompt" -> prompt = readScalar(reader).toDoubleOrNull() ?: 0.0
-                "completion" -> completion = readScalar(reader).toDoubleOrNull() ?: 0.0
-                "input_cache_read", "cache_read" ->
+                "prompt" -> {
+                    prompt = readScalar(reader).toDoubleOrNull() ?: 0.0
+                    seen++
+                }
+
+                "completion" -> {
+                    completion = readScalar(reader).toDoubleOrNull() ?: 0.0
+                    seen++
+                }
+
+                "input_cache_read", "cache_read" -> {
                     cacheRead = readScalar(reader).toDoubleOrNull() ?: 0.0
-                "input_cache_write", "cache_write" ->
+                    seen++
+                }
+
+                "input_cache_write", "cache_write" -> {
                     cacheWrite = readScalar(reader).toDoubleOrNull() ?: 0.0
+                    seen++
+                }
+
                 else -> reader.skipValue()
             }
         }
         reader.endObject()
-        val result = com.example.subq_code.data.ModelPricing(
+        // Нули сохраняем осознанно: именно так бесплатные модели и распознаются.
+        if (seen == 0) return null
+        return com.example.subq_code.data.ModelPricing(
             inputPerMillion = perMillion(prompt),
             outputPerMillion = perMillion(completion),
             cacheReadPerMillion = perMillion(cacheRead),
             cacheWritePerMillion = perMillion(cacheWrite)
         )
-        return result.takeIf {
-            it.inputPerMillion > 0 || it.outputPerMillion > 0 ||
-                it.cacheReadPerMillion > 0 || it.cacheWritePerMillion > 0
-        }
     }
 
     private fun perMillion(value: Double): Double = when {

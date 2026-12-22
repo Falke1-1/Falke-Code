@@ -88,13 +88,20 @@ fun ModelPickerSheet(
     val allOptions = remember(state.provider, state.cachedModels, state.cachedModelContexts, state.modelId) {
         providers.flatMap { provider ->
             val catalog = ModelCatalog.forProvider(provider)
-            val extras = if (provider == state.provider) {
-                (state.cachedModels + state.modelId)
-                    .filter { it.isNotBlank() && catalog.none { m -> m.id == it } }
-                    .distinct()
-                    .map { ModelCatalog.toOption(provider, it, state.cachedModelContexts[it] ?: 0) }
-            } else {
-                emptyList()
+            val extras = when {
+                provider == state.provider ->
+                    (state.cachedModels + state.modelId)
+                        .filter { it.isNotBlank() && catalog.none { m -> m.id == it } }
+                        .distinct()
+                        .map { ModelCatalog.toOption(provider, it, state.cachedModelContexts[it] ?: 0) }
+
+                // Бесплатные слоты OpenRouter видны всегда, даже если активен другой провайдер.
+                provider == ProviderProfile.OPENROUTER ->
+                    state.openRouterFreeModels
+                        .filter { catalog.none { m -> m.id == it } }
+                        .map { ModelCatalog.toOption(provider, it, 0) }
+
+                else -> emptyList()
             }
             (catalog + extras).map { GlobalModel(provider, it) }
         }.distinctBy { "${it.provider.id}/${it.option.id}" }
@@ -297,13 +304,54 @@ fun ModelPickerSheet(
                             )
                         }
                     }
-                    items(providerItems, key = { "${it.provider.id}/${it.option.id}" }) { model ->
-                        ModelRow(
-                            model = model,
-                            selected = model.provider == state.provider &&
-                                model.option.id == state.modelId,
-                            onClick = { onSelect(model.provider, model.option.id) }
-                        )
+                    if (provider == ProviderProfile.OPENROUTER) {
+                        // openrouter/free первым, затем актуальные бесплатные слоты,
+                        // затем платные пресеты: мёртвых :free ID в коде нет.
+                        val pinned = providerItems.filter { it.option.id == "openrouter/free" }
+                        val free = providerItems.filter {
+                            it.option.id != "openrouter/free" && it.option.id in state.openRouterFreeModels
+                        }
+                        val rest = providerItems.filter { it !in pinned && it !in free }
+                        items(pinned, key = { "${it.provider.id}/${it.option.id}" }) { model ->
+                            ModelRow(
+                                model = model,
+                                selected = model.provider == state.provider && model.option.id == state.modelId,
+                                onClick = { onSelect(model.provider, model.option.id) }
+                            )
+                        }
+                        if (free.isNotEmpty()) {
+                            item(key = "free_header_${provider.id}") {
+                                Text(
+                                    "Бесплатные модели (актуальные)",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = SubQAccent,
+                                    modifier = Modifier.padding(start = 2.dp, top = 2.dp)
+                                )
+                            }
+                            items(free, key = { "${it.provider.id}/${it.option.id}" }) { model ->
+                                ModelRow(
+                                    model = model,
+                                    selected = model.provider == state.provider && model.option.id == state.modelId,
+                                    onClick = { onSelect(model.provider, model.option.id) }
+                                )
+                            }
+                        }
+                        items(rest, key = { "${it.provider.id}/${it.option.id}" }) { model ->
+                            ModelRow(
+                                model = model,
+                                selected = model.provider == state.provider && model.option.id == state.modelId,
+                                onClick = { onSelect(model.provider, model.option.id) }
+                            )
+                        }
+                    } else {
+                        items(providerItems, key = { "${it.provider.id}/${it.option.id}" }) { model ->
+                            ModelRow(
+                                model = model,
+                                selected = model.provider == state.provider &&
+                                    model.option.id == state.modelId,
+                                onClick = { onSelect(model.provider, model.option.id) }
+                            )
+                        }
                     }
                 }
                 if (filtered.isEmpty()) {

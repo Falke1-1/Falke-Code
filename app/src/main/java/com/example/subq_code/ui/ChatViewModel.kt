@@ -50,6 +50,7 @@ import com.example.subq_code.data.UsageTelemetry
 import com.example.subq_code.data.SettingsStore
 import com.example.subq_code.data.TelemetrySample
 import com.example.subq_code.data.encodeContextLayers
+import com.example.subq_code.data.isChatCapableModel
 import com.example.subq_code.data.toSample
 import com.example.subq_code.data.LIGHT_TOOL_NAMES
 import com.example.subq_code.data.ThinkingMode
@@ -224,6 +225,8 @@ data class ChatUiState(
     val cachedModelContexts: Map<String, Int> = emptyMap(),
     /** Цены из /v1/models по ключу "providerId|modelId": приоритет 2 для биллинга. */
     val apiPricing: Map<String, ModelPricing> = emptyMap(),
+    /** Актуальные бесплатные модели OpenRouter из живого /v1/models (без мёртвых слотов). */
+    val openRouterFreeModels: List<String> = emptyList(),
     val isRefreshingModels: Boolean = false,
     val permissionMode: String = "ask",
     val externalAccess: Boolean = false,
@@ -394,7 +397,15 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         // Старые дефолтные подписи Git → Falke Code (ручные значения сохраняются).
         settings.migrateBrandDefaults()
         val provider = settings.provider
-        val modelId = settings.selectedModel(provider)
+        // Мёртвые :free слоты прошлых версий больше не существуют:
+        // мягко переводим сохранённый выбор на вечный openrouter/free.
+        var modelId = settings.selectedModel(provider)
+        if (provider == ProviderProfile.OPENROUTER &&
+            modelId in ModelCatalog.LEGACY_OPENROUTER_FREE_IDS
+        ) {
+            modelId = ProviderProfile.OPENROUTER.defaultModel
+            settings.setModelId(provider, modelId)
+        }
         val limit = resolveContextLimit(provider, modelId)
         _state.update {
             it.copy(
@@ -620,6 +631,8 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
 
     fun selectProvider(provider: ProviderProfile) {
         settings.providerId = provider.id
+        // OpenRouter: актуализируем бесплатные слоты при выборе провайдера.
+        if (provider == ProviderProfile.OPENROUTER) refreshModels()
         val modelId = settings.selectedModel(provider)
         val limit = resolveContextLimit(provider, modelId)
         _state.update {
@@ -745,13 +758,20 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** Открытие каталога моделей: у OpenRouter сразу тянем актуальные бесплатные слоты. */
+    fun onModelPickerOpened() {
+        if (_state.value.provider == ProviderProfile.OPENROUTER) refreshModels()
+    }
+
     fun refreshModels() {
         val snapshot = _state.value
         if (snapshot.isRefreshingModels) return
         val provider = snapshot.provider
         val apiKey = settings.apiKey(provider).trim()
         val baseUrl = settings.baseUrl(provider).trim()
-        if (apiKey.isEmpty() || baseUrl.isBlank()) {
+        // Каталог OpenRouter публичный: список моделей доступен и без ключа.
+        val keyRequired = provider != ProviderProfile.OPENROUTER
+        if ((keyRequired && apiKey.isEmpty()) || baseUrl.isBlank()) {
             _state.update {
                 it.copy(error = "Для загрузки списка моделей нужны API-ключ и Base URL (${provider.label})")
             }
@@ -788,14 +808,42 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                 val pricing = models
                     .mapNotNull { model -> model.pricing?.let { "${provider.id}|${model.id}" to it } }
                     .toMap()
+                // Актуальные бесплатные слоты OpenRouter: нулевые цены или :free.
+                val freeModels = if (provider == ProviderProfile.OPENROUTER) {
+                    models.filter { it.free && isChatCapableModel(it.id) }
+                        .map { it.id }
+                        .distinct()
+                } else {
+                    emptyList()
+                }
+                // Если выбранный :free слот исчез из живого каталога, переключаемся
+                // на вечный роутер, чтобы следующий запрос не упал с 404.
+                val currentModel = _state.value.modelId
+                val migratedModel = if (
+                    provider == ProviderProfile.OPENROUTER &&
+                    currentModel.endsWith(":free") &&
+                    currentModel != ProviderProfile.OPENROUTER.defaultModel &&
+                    currentModel !in freeModels
+                ) {
+                    ProviderProfile.OPENROUTER.defaultModel
+                } else {
+                    currentModel
+                }
+                if (migratedModel != currentModel) settings.setModelId(provider, migratedModel)
                 _state.update {
-                    val limit = contexts[it.modelId]?.takeIf { value -> value > 0 }
-                        ?: ModelCatalog.contextWindowFor(provider, it.modelId)
+                    val limit = contexts[migratedModel]?.takeIf { value -> value > 0 }
+                        ?: ModelCatalog.contextWindowFor(provider, migratedModel)
                     it.copy(
                         isRefreshingModels = false,
+                        modelId = migratedModel,
                         cachedModels = ids,
                         cachedModelContexts = contexts,
                         apiPricing = it.apiPricing + pricing,
+                        openRouterFreeModels = if (provider == ProviderProfile.OPENROUTER) {
+                            freeModels
+                        } else {
+                            it.openRouterFreeModels
+                        },
                         contextLimit = limit,
                         contextPercent = contextPercentFor(it.contextTokens, limit),
                         notice = if (ids.isEmpty()) {

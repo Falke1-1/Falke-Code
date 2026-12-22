@@ -3,7 +3,10 @@ package com.example.subq_code
 import com.example.subq_code.data.GitHubDeviceAuthManager
 import com.example.subq_code.data.GitHubPollResult
 import com.example.subq_code.data.ModelCatalog
+import com.example.subq_code.data.ModelPricing
 import com.example.subq_code.data.ProviderProfile
+import com.example.subq_code.data.isChatCapableModel
+import com.example.subq_code.data.isFreeModel
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -104,17 +107,34 @@ class GitHubDeviceAuthTest {
     }
 
     @Test
-    fun openRouterIsMainProviderWithFreePresets() {
+    fun openRouterDefaultsToFreeRouterWithoutStalePresets() {
         val presets = ModelCatalog.forProvider(ProviderProfile.OPENROUTER).map { it.id }
-        assertTrue(presets.contains("deepseek/deepseek-r1:free"))
-        assertTrue(presets.contains("qwen/qwen-2.5-coder-32b-instruct:free"))
-        assertTrue(presets.contains("meta-llama/llama-3.3-70b-instruct:free"))
-        assertTrue(presets.contains("google/gemini-2.0-flash-exp:free"))
+        assertEquals("openrouter/free", ProviderProfile.OPENROUTER.defaultModel)
+        assertEquals("openrouter/free", presets.first())
         assertTrue(presets.contains("anthropic/claude-sonnet-4"))
+        // Мёртвые :free слоты больше не зашиты в код.
+        assertFalse(presets.any { it.endsWith(":free") })
         assertEquals("https://openrouter.ai/api/v1", ProviderProfile.OPENROUTER.defaultBaseUrl)
-        assertFalse(ProviderProfile.OPENROUTER.quickModels.isEmpty())
         // GitHub Models закрыт: его провайдера больше нет, Device Flow остался.
         assertFalse(ProviderProfile.entries.any { it.id == "github_models" })
+    }
+
+    @Test
+    fun freeModelDetectionUsesZeroPricingOrFreeSuffix() {
+        assertTrue(isFreeModel("openrouter/free", null))
+        assertTrue(isFreeModel("vendor/model:free", null))
+        assertTrue(
+            isFreeModel("vendor/zero-priced", ModelPricing(inputPerMillion = 0.0, outputPerMillion = 0.0))
+        )
+        assertFalse(
+            isFreeModel("vendor/paid", ModelPricing(inputPerMillion = 0.5, outputPerMillion = 1.5))
+        )
+        assertFalse(isFreeModel("vendor/unknown", null))
+        // Бесплатные аудио/image-модели не должны попадать в чат.
+        assertTrue(isChatCapableModel("deepseek/deepseek-r1:free"))
+        assertFalse(isChatCapableModel("google/lyria-4"))
+        assertFalse(isChatCapableModel("openai/whisper-large-v3"))
+        assertFalse(isChatCapableModel("vendor/embedding-model"))
     }
 
     @Test
