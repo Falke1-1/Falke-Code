@@ -20,7 +20,7 @@
   <img alt="Platform" src="https://img.shields.io/badge/platform-Android-3DDC84?logo=android&logoColor=white"/>
   <img alt="Kotlin" src="https://img.shields.io/badge/Kotlin-2.2-7F52FF?logo=kotlin&logoColor=white"/>
   <img alt="Compose" src="https://img.shields.io/badge/UI-Jetpack%20Compose%20%C2%B7%20Material%203-4285F4"/>
-  <img alt="Version" src="https://img.shields.io/badge/version-v4.0-2BE6B0"/>
+  <img alt="Version" src="https://img.shields.io/badge/version-v4.1-2BE6B0"/>
   <img alt="Unit tests" src="https://img.shields.io/badge/tests-166%20passing-2BE6B0"/>
 </p>
 
@@ -29,6 +29,38 @@
 **Falke Code** is a native Android application that turns a phone into a real coding agent, not a chat viewer. It runs a complete agent loop on-device: it reads and edits project files, executes sandboxed shell commands, works with USB OTG and SD-card storage, commits and pushes through JGit, opens GitHub Pull Requests for Issues, runs `javac` / `python` / `./gradlew test` / `node` through Termux, listens and speaks in a hands-free voice loop, and sends camera photos directly to the selected multimodal model with fully on-device OCR as a fallback.
 
 The app is built around the **SubQ API** and the **SubQ Savant** family (`subq-savant-1.5` by default) with an **ultra-long 4M-token context window** — large enough to hold an entire repository, build logs and a multi-hour dialogue without losing the thread.
+
+## Release v4.1 highlights
+
+**Falke Code v4.1** is the Phase 1 + Phase 2 release: one strict serif design language, a live model catalog for every provider, provider-first model picking, GitHub Issue → Fix → Pull Request automation and an optional powered-up Termux runner.
+
+| v4.1 block | What was delivered |
+| --- | --- |
+| **GitHub Device Flow · ~10 seconds** | Sign in with the user's own GitHub account without a backend or client secret: large 8-character device code, automatic clipboard copy, two-step onboarding and one-tap repo clone. |
+| **OpenRouter Free out of the box** | OpenRouter is the primary provider and `openrouter/free` is the default model — a permanent free router that never hits a dead `:free` slot. |
+| **Live model loading · `GET /models`** | On opening «Выбор модели», switching provider tabs or tapping «Обновить у [Провайдер]», Falke Code calls `GET {baseUrl}/models` with the provider's key, caches the list per provider ID in Room and falls back to built-in presets only when no key or network is available. |
+| **Official vector provider logos** | OpenRouter's routing glyph (`#C8FF00`), SubQ's five-square symbol (`#FEE235`, `#2F499E`, `#EA5324`, `#3F7D3C`, `#888888`), Polza.ai's lime mark (`#B2F72A`) and the Custom `>_` terminal mark — drawn as cached vector paths inside 40×40 dp badges. |
+| **Provider-first model picker** | Wide provider tabs replace the old model chips; each tab filters the model list, counter, refresh button and manual model field instantly. SubQ ships `subq-savant-1.5` (default), `subq-savant-latest` and `subq-savant-1.4` with 4M context. |
+| **Strict Pro Terminal mode** | A second visual theme alongside Liquid Glass: dense panels, sharp corners, green accents and a cached grid background. |
+| **Unified serif typography** | PT Serif is the single Material 3 typography family across the whole app, including every element of the model picker; monospace is kept only for code, diffs, model IDs, Git branches and terminal commands. |
+| **GitHub Issue → Fix → Pull Request** | «GitHub Issues» lists open Issues (PRs filtered out). One tap on «Исправить и создать PR» runs the agent with the Issue context, creates `fix/issue-{number}` through JGit, commits, pushes and opens a Pull Request whose body starts with `Closes #{number}`, then shows a clickable PR card. |
+| **Termux `RUN_COMMAND`** | Agent tool `run_termux` and the «Запустить в Termux» button run `javac`, `python`, `./gradlew test` or `node` on Android, with result capture through a `PendingIntent` and a clear setup hint when Termux is not installed. |
+| **60 FPS on budget SoCs** | Settings use a keyed `LazyColumn`, isolated field state, cached logo `Path` objects, `drawWithCache` backgrounds and `graphicsLayer` cards; profiled on Poco M5 (Helio G99) with `dumpsys gfxinfo` (scrolling: 0.95% janky frames). |
+
+### Русская сводка релиза v4.1
+
+**Falke Code v4.1** объединяет проверенные возможности Фазы 1 и Фазы 2:
+
+- **Вход через GitHub Device Flow за 10 секунд** — свой GitHub-аккаунт без бэкенда, крупный 8-символьный код, автокопирование, онбординг в 2 шага и клонирование репозитория в один тап.
+- **OpenRouter Free из коробки** — OpenRouter основной провайдер, модель по умолчанию `openrouter/free`; вечный бесплатный роутер без мёртвых `:free`-слотов.
+- **Живая загрузка моделей `GET /models`** — при открытии «Выбора модели», переключении вкладки провайдера и нажатии «Обновить у [Провайдер]» приложение запрашивает актуальный список напрямую с API, кэширует его по ID провайдера и использует встроенные пресеты только как резервный вариант без ключа или сети.
+- **Фирменные векторные логотипы провайдеров** — официальные SVG-контуры OpenRouter, SubQ (Subquadratic) и Polza.ai, а также строгий терминальный знак `>_` для Custom; бейджи 40×40 dp со скруглением и цветной обводкой активного провайдера.
+- **Строгий режим Pro Terminal** — наряду с Liquid Glass: плотные панели, острые углы, зелёные акценты и лёгкая кэшированная сетка фона.
+- **Единая типографика с засечками** — PT Serif для всего интерфейса, включая все элементы окна «Выбор модели»; моноширинный шрифт оставлен только для кода, диффов, ID моделей, Git-веток и терминальных команд.
+- **Автоматизация GitHub Issue → Fix → Pull Request** — список открытых Issue репозитория (PR отфильтрованы), кнопка «Исправить и создать PR»: агент исправляет код, JGit создаёт ветку `fix/issue-{number}`, коммитит, пушит и открывает PR с описанием `Closes #{number}`, после чего показывается карточка со ссылкой на PR.
+- **Интеграция с Termux `RUN_COMMAND`** — инструмент агента `run_termux` и кнопка «Запустить в Termux» для `javac`, `python`, `./gradlew test`, `node` прямо на Android, с понятной подсказкой, если Termux не установлен или не включён `allow-external-apps=true`.
+- **Оптимизация 60 FPS на бюджетных SoC** — `LazyColumn` в настройках, изолированное состояние полей ввода, кэширование `Path` логотипов, `drawWithCache` для фонов и `graphicsLayer` для карточек; проверено на Poco M5 (Helio G99) через `dumpsys gfxinfo`.
+- **4M контекст, 95%+ cache hit rate и стресс-тест на Helio G99** — модели SubQ Savant 1.5 / Latest / 1.4 с окном 4 000 000 токенов, 10+ часов непрерывной работы, 228M+ токенов в одной сессии, 3000+ последовательных вызовов инструментов и 95.1% попаданий в prefix cache.
 
 ## First screen: what Falke Code does
 
@@ -60,6 +92,7 @@ The app is built around the **SubQ API** and the **SubQ Savant** family (`subq-s
 
 ## Table of contents
 
+- [Release v4.1 highlights](#release-v41-highlights)
 - [First screen: what Falke Code does](#first-screen-what-falke-code-does)
 - [Product tour](#product-tour)
 - [Model providers and live catalog](#model-providers-and-live-catalog)
@@ -219,7 +252,7 @@ All brand marks in the provider picker are embedded as Compose vector paths; no 
 
 ## Download
 
-The latest APK is published in [GitHub Releases](https://github.com/Falke1-1/Falke-Code/releases/latest) (**v4.0**). Release APKs are signed with the developer's official release key (`CN=Falke1-1`); the key itself is not distributed with the source. Because earlier versions used a development key, upgrading from them requires uninstalling the old version once.
+The latest APK is published in [GitHub Releases](https://github.com/Falke1-1/Falke-Code/releases/latest) (**v4.1**). Release APKs are signed with the developer's official release key (`CN=Falke1-1`); the key itself is not distributed with the source. Because earlier versions used a development key, upgrading from them requires uninstalling the old version once.
 
 ## Documentation and brand assets
 

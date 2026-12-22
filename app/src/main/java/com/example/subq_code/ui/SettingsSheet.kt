@@ -861,7 +861,7 @@ private fun UpdatesBlock(
                 color = SubQText
             )
             Text(
-                s.t("Текущая версия", "Current version") + " $APP_VERSION · Personal",
+                s.t("Текущая версия", "Current version") + " $APP_VERSION",
                 style = MaterialTheme.typography.bodySmall,
                 color = SubQMuted
             )
