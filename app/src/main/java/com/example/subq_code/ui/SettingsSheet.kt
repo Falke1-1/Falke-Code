@@ -77,6 +77,7 @@ fun SettingsSheet(
     onDeleteMcp: (Long) -> Unit = {},
     onToggleMcp: (Long, Boolean) -> Unit = { _, _ -> },
     onSetLanguage: (AppLanguage) -> Unit = {},
+    onOpenOpenRouter: () -> Unit = {},
     onGithubLogin: () -> Unit = {},
     onGithubLogout: () -> Unit = {},
     onRefreshGithubRepos: () -> Unit = {},
@@ -275,10 +276,20 @@ fun SettingsSheet(
             )
             Spacer(Modifier.height(6.dp))
             Text(
-                "Для SubQ и Custom адрес можно изменить. Polza.ai использует https://api.polza.ai/api/v1.",
+                "Для SubQ, OpenRouter и Custom адрес можно изменить. Polza.ai использует https://api.polza.ai/api/v1.",
                 style = MaterialTheme.typography.bodySmall,
                 color = SubQMuted
             )
+            if (state.provider == ProviderProfile.OPENROUTER) {
+                Spacer(Modifier.height(6.dp))
+                OutlinedButton(
+                    onClick = onOpenOpenRouter,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Получить бесплатный ключ OpenRouter за 15 сек", color = SubQAccent)
+                }
+            }
             Spacer(Modifier.height(18.dp))
             Button(
                 onClick = { onSave(state.provider, apiKey, model, baseUrl) },

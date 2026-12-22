@@ -17,7 +17,9 @@ data class GitHubDeviceCode(
     val userCode: String,
     val verificationUri: String,
     val expiresIn: Int,
-    val interval: Int
+    val interval: Int,
+    /** Готовая ссылка с уже подставленным кодом (если GitHub её прислал). */
+    val verificationUriComplete: String = ""
 )
 
 /** Профиль вошедшего пользователя: логин и аватар для карточки аккаунта. */
@@ -188,7 +190,10 @@ class GitHubDeviceAuthManager(
                 verificationUri = obj.optString("verification_uri", VERIFICATION_URI)
                     .ifBlank { VERIFICATION_URI },
                 expiresIn = obj.optInt("expires_in", 900),
-                interval = obj.optInt("interval", 5)
+                interval = obj.optInt("interval", 5),
+                verificationUriComplete = obj.optString("verification_uri_complete")
+                    .takeUnless { it == "null" }
+                    .orEmpty()
             )
         }.getOrNull()
 
@@ -217,6 +222,20 @@ class GitHubDeviceAuthManager(
             val clean = raw.trim().uppercase(java.util.Locale.US)
             if (clean.length == 8 && '-' !in clean) return clean.take(4) + "-" + clean.drop(4)
             return clean
+        }
+
+        /**
+         * Ровно 8 символов без дефиса для буфера обмена: при вставке в первую
+         * ячейку github.com браузер заполняет все 8 полей одним кликом.
+         */
+        fun clipboardUserCode(raw: String): String =
+            raw.trim().uppercase(java.util.Locale.US).replace("-", "").filter { it.isLetterOrDigit() }
+
+        /** Ссылка, которая сразу подставляет код на странице GitHub. */
+        fun verificationUrl(code: GitHubDeviceCode): String {
+            if (code.verificationUriComplete.isNotBlank()) return code.verificationUriComplete
+            val base = code.verificationUri.ifBlank { VERIFICATION_URI }
+            return "$base?user_code=${clipboardUserCode(code.userCode)}"
         }
 
         /** 12:34 из секунд таймера. */

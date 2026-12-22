@@ -80,6 +80,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.subq_code.data.ProviderProfile
 import com.example.subq_code.data.UpdateChecker
 import com.example.subq_code.data.UpdateResult
 import com.example.subq_code.ui.theme.SerifFontFamily
@@ -410,6 +411,7 @@ fun SubQApp(viewModel: ChatViewModel = viewModel()) {
             onDeleteMcp = { viewModel.deleteMcpServer(it) },
             onToggleMcp = { id, enabled -> viewModel.setMcpServerEnabled(id, enabled) },
             onSetLanguage = { viewModel.setAppLanguage(it) },
+            onOpenOpenRouter = { openExternalUrl(context, OPENROUTER_URL) },
             // Вход из настроек открывает тот же экран авторизации с крупным кодом.
             onGithubLogin = {
                 showSettings = false
@@ -445,6 +447,15 @@ fun SubQApp(viewModel: ChatViewModel = viewModel()) {
             onLogout = { viewModel.logoutGithub() },
             onRefreshRepos = { viewModel.refreshGithubRepos() },
             onCloneRepo = { viewModel.cloneGithubRepo(it) },
+            onSaveOpenRouterKey = { key ->
+                viewModel.saveProviderConfig(
+                    ProviderProfile.OPENROUTER,
+                    key,
+                    ProviderProfile.OPENROUTER.defaultModel,
+                    ProviderProfile.OPENROUTER.defaultBaseUrl
+                )
+                viewModel.dismissOnboarding()
+            },
             onUseApiKey = {
                 viewModel.dismissOnboarding()
                 showSettings = true

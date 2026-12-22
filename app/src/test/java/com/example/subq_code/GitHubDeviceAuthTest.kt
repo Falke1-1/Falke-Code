@@ -104,11 +104,38 @@ class GitHubDeviceAuthTest {
     }
 
     @Test
-    fun githubModelsProviderHasFreePresets() {
-        val presets = ModelCatalog.forProvider(ProviderProfile.GITHUB).map { it.id }
-        assertTrue(presets.contains("gpt-4o-mini"))
-        assertTrue(presets.contains("gpt-4o"))
-        assertEquals("https://models.inference.ai.azure.com", ProviderProfile.GITHUB.defaultBaseUrl)
-        assertFalse(ProviderProfile.GITHUB.quickModels.isEmpty())
+    fun openRouterIsMainProviderWithFreePresets() {
+        val presets = ModelCatalog.forProvider(ProviderProfile.OPENROUTER).map { it.id }
+        assertTrue(presets.contains("deepseek/deepseek-r1:free"))
+        assertTrue(presets.contains("qwen/qwen-2.5-coder-32b-instruct:free"))
+        assertTrue(presets.contains("meta-llama/llama-3.3-70b-instruct:free"))
+        assertTrue(presets.contains("google/gemini-2.0-flash-exp:free"))
+        assertTrue(presets.contains("anthropic/claude-sonnet-4"))
+        assertEquals("https://openrouter.ai/api/v1", ProviderProfile.OPENROUTER.defaultBaseUrl)
+        assertFalse(ProviderProfile.OPENROUTER.quickModels.isEmpty())
+        // GitHub Models закрыт: его провайдера больше нет, Device Flow остался.
+        assertFalse(ProviderProfile.entries.any { it.id == "github_models" })
+    }
+
+    @Test
+    fun clipboardCodeHasNoDashAndVerificationUrlCarriesIt() {
+        val json = """
+            {"device_code":"dc","user_code":"6eb9-26ed","verification_uri":"https://github.com/login/device",
+             "verification_uri_complete":"https://github.com/login/device?user_code=6EB9-26ED",
+             "expires_in":900,"interval":5}
+        """.trimIndent()
+        val code = GitHubDeviceAuthManager.parseDeviceCode(json)!!
+        assertEquals("6EB926ED", GitHubDeviceAuthManager.clipboardUserCode(code.userCode))
+        assertEquals("6EB9-26ED", GitHubDeviceAuthManager.formatUserCode(code.userCode))
+        assertEquals(
+            "https://github.com/login/device?user_code=6EB9-26ED",
+            GitHubDeviceAuthManager.verificationUrl(code)
+        )
+        // Если GitHub не прислал complete-ссылку, собираем её сами из 8 символов.
+        val withoutComplete = code.copy(verificationUriComplete = "")
+        assertEquals(
+            "https://github.com/login/device?user_code=6EB926ED",
+            GitHubDeviceAuthManager.verificationUrl(withoutComplete)
+        )
     }
 }

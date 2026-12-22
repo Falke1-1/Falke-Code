@@ -5,8 +5,8 @@ import android.content.Intent
 import android.graphics.BitmapFactory
 import android.net.Uri
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -21,8 +21,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -32,6 +30,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -50,9 +49,9 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -73,9 +72,11 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import java.util.Locale
 
 private val avatarClient = OkHttpClient()
+
+/** Ссылка на OpenRouter: там бесплатный ключ выдаётся за 15 секунд. */
+const val OPENROUTER_URL = "https://openrouter.ai"
 
 /** Аватар GitHub без сторонних библиотек: OkHttp + BitmapFactory в фоне. */
 @Composable
@@ -89,7 +90,13 @@ fun rememberGitHubAvatar(url: String, size: Int = 96): ImageBitmap? {
                 avatarClient.newCall(request).execute().use { response -> response.body?.bytes() }
             }.getOrNull()?.let { bytes ->
                 BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
-                    ?.let { if (it.width > size) android.graphics.Bitmap.createScaledBitmap(it, size, size, true) else it }
+                    ?.let {
+                        if (it.width > size) {
+                            android.graphics.Bitmap.createScaledBitmap(it, size, size, true)
+                        } else {
+                            it
+                        }
+                    }
                     ?.asImageBitmap()
             }
         }
@@ -102,16 +109,16 @@ fun formatUserCode(raw: String): String = GitHubDeviceAuthManager.formatUserCode
 
 fun formatCountdown(seconds: Int): String = GitHubDeviceAuthManager.formatCountdown(seconds)
 
-private fun openUrl(context: android.content.Context, url: String) {
+fun openExternalUrl(context: android.content.Context, url: String) {
     runCatching {
         context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
 }
 
 /**
- * Экран входа в Falke Code за 10 секунд: рекомендуемый путь через личный GitHub
- * (Device Flow) и запасной путь с готовым API-ключом. После авторизации здесь же
- * карточка аккаунта и клонирование любого репозитория в один тап.
+ * Экран быстрого старта Falke Code: шаг 1 — вход через GitHub (Device Flow),
+ * шаг 2 — подключение AI (OpenRouter / SubQ / свой ключ). После авторизации
+ * здесь же карточка аккаунта и клонирование любого репозитория в один тап.
  */
 @Composable
 fun GitHubAuthScreen(
@@ -121,6 +128,7 @@ fun GitHubAuthScreen(
     onLogout: () -> Unit,
     onRefreshRepos: () -> Unit,
     onCloneRepo: (GitHubRepo) -> Unit,
+    onSaveOpenRouterKey: (String) -> Unit,
     onUseApiKey: () -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -129,13 +137,15 @@ fun GitHubAuthScreen(
     val clipboardScope = rememberCoroutineScope()
     val device = state.githubDevice
     val code = device?.let { formatUserCode(it.userCode) }.orEmpty()
+    // В буфер всегда идут ровно 8 символов без дефиса: вставка в первую ячейку
+    // на github.com заполняет все 8 полей одним кликом.
+    val clipboardCode = device?.let { GitHubDeviceAuthManager.clipboardUserCode(it.userCode) }.orEmpty()
     var showGuide by remember { mutableStateOf(false) }
 
-    // Код копируется сам, как только GitHub его выдал.
-    LaunchedEffect(code) {
-        if (code.isNotBlank()) {
+    LaunchedEffect(clipboardCode) {
+        if (clipboardCode.isNotBlank()) {
             runCatching {
-                clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("GitHub device code", code)))
+                clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("GitHub device code", clipboardCode)))
             }
         }
     }
@@ -144,18 +154,17 @@ fun GitHubAuthScreen(
         Modifier
             .fillMaxSize()
             .background(SubQBlack.copy(alpha = 0.96f))
-            .clickable(enabled = false) {}
     ) {
         Column(
             Modifier
                 .fillMaxSize()
                 .statusBarsPadding()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp, vertical = 18.dp),
+                .padding(horizontal = 20.dp, vertical = 16.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            FalkeLogo(size = 54.dp)
-            Spacer(Modifier.height(10.dp))
+            FalkeLogo(size = 50.dp)
+            Spacer(Modifier.height(8.dp))
             Text(
                 "Falke Code",
                 fontFamily = SerifFontFamily,
@@ -164,13 +173,19 @@ fun GitHubAuthScreen(
                 color = SubQText
             )
             Text(
-                "Вход за 10 секунд · без серверов и Client Secret",
+                "Репозитории GitHub и автономный AI-агент в кармане",
                 style = MaterialTheme.typography.bodySmall,
                 color = SubQMuted,
                 textAlign = TextAlign.Center
             )
-            Spacer(Modifier.height(18.dp))
+            Spacer(Modifier.height(16.dp))
 
+            StepHeader(
+                number = "1",
+                title = "Подключить GitHub",
+                subtitle = "вход за 10 секунд · ваши репозитории и Git"
+            )
+            Spacer(Modifier.height(8.dp))
             when {
                 state.githubLogin.isNotBlank() -> ConnectedGitHubCard(
                     state = state,
@@ -182,11 +197,17 @@ fun GitHubAuthScreen(
                 device != null -> DeviceCodeCard(
                     code = code,
                     secondsLeft = state.githubSecondsLeft,
-                    onOpenGitHub = { openUrl(context, device.verificationUri) },
+                    onOpenGitHub = {
+                        // verification_uri_complete от GitHub либо ссылка с кодом:
+                        // страница открывается с уже заполненным кодом.
+                        openExternalUrl(context, GitHubDeviceAuthManager.verificationUrl(device))
+                    },
                     onCopy = {
                         clipboardScope.launch {
                             runCatching {
-                                clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("GitHub device code", code)))
+                                clipboard.setClipEntry(
+                                    ClipEntry(ClipData.newPlainText("GitHub device code", clipboardCode))
+                                )
                             }
                         }
                     },
@@ -202,33 +223,19 @@ fun GitHubAuthScreen(
                 )
             }
 
-            Spacer(Modifier.height(14.dp))
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                Box(Modifier.weight(1f).height(1.dp).background(SubQBorder))
-                Text(
-                    "  или  ",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = SubQMuted
-                )
-                Box(Modifier.weight(1f).height(1.dp).background(SubQBorder))
-            }
-            Spacer(Modifier.height(14.dp))
-
-            OutlinedButton(
-                onClick = onUseApiKey,
-                shape = RoundedCornerShape(14.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Text("У меня уже есть свой API-ключ", color = SubQAccent)
-            }
-            Spacer(Modifier.height(6.dp))
-            Text(
-                "SubQ · OpenRouter · DeepSeek · OpenAI · Custom URL",
-                style = MaterialTheme.typography.labelSmall,
-                color = SubQMuted,
-                textAlign = TextAlign.Center
+            Spacer(Modifier.height(18.dp))
+            StepHeader(
+                number = "2",
+                title = "Подключить AI",
+                subtitle = "OpenRouter / SubQ / Свой ключ"
             )
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(8.dp))
+            OpenRouterSetupCard(
+                onOpenOpenRouter = { openExternalUrl(context, OPENROUTER_URL) },
+                onSaveKey = onSaveOpenRouterKey,
+                onOpenSettings = onUseApiKey
+            )
+            Spacer(Modifier.height(8.dp))
             Text(
                 "Позже",
                 style = MaterialTheme.typography.labelLarge,
@@ -243,6 +250,32 @@ fun GitHubAuthScreen(
 }
 
 @Composable
+private fun StepHeader(number: String, title: String, subtitle: String) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Box(
+            Modifier
+                .size(24.dp)
+                .clip(CircleShape)
+                .background(SubQAccent.copy(alpha = 0.18f)),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(number, style = MaterialTheme.typography.labelSmall, color = SubQAccent)
+        }
+        Spacer(Modifier.width(8.dp))
+        Column {
+            Text(
+                title,
+                fontFamily = SerifFontFamily,
+                fontWeight = FontWeight.Medium,
+                style = MaterialTheme.typography.titleMedium,
+                color = SubQText
+            )
+            Text(subtitle, style = MaterialTheme.typography.labelSmall, color = SubQMuted)
+        }
+    }
+}
+
+@Composable
 private fun LoginCard(
     busy: Boolean,
     error: String?,
@@ -251,22 +284,7 @@ private fun LoginCard(
     onLogin: () -> Unit
 ) {
     GlassCard(borderColor = SubQAccent.copy(alpha = 0.35f)) {
-        Column(Modifier.padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(
-                "Войти через GitHub",
-                fontFamily = SerifFontFamily,
-                fontWeight = FontWeight.Medium,
-                style = MaterialTheme.typography.titleLarge,
-                color = SubQText
-            )
-            Spacer(Modifier.height(4.dp))
-            Text(
-                "Рекомендуемый старт: ваши репозитории и бесплатные модели GitHub Models сразу после входа.",
-                style = MaterialTheme.typography.bodySmall,
-                color = SubQMuted,
-                textAlign = TextAlign.Center
-            )
-            Spacer(Modifier.height(12.dp))
+        Column(Modifier.padding(14.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Button(
                 onClick = onLogin,
                 enabled = !busy,
@@ -291,7 +309,7 @@ private fun LoginCard(
                 Spacer(Modifier.height(8.dp))
                 Text(it, style = MaterialTheme.typography.labelSmall, color = SubQError, textAlign = TextAlign.Center)
             }
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(6.dp))
             Text(
                 if (showGuide) "▾ Нет аккаунта GitHub? Как создать бесплатно за 30 секунд"
                 else "▸ Нет аккаунта GitHub? Как создать бесплатно за 30 секунд",
@@ -303,7 +321,7 @@ private fun LoginCard(
                     .padding(vertical = 6.dp, horizontal = 4.dp)
             )
             if (showGuide) {
-                Spacer(Modifier.height(6.dp))
+                Spacer(Modifier.height(4.dp))
                 Column(
                     Modifier
                         .fillMaxWidth()
@@ -334,7 +352,7 @@ private fun DeviceCodeCard(
     onCancel: () -> Unit
 ) {
     GlassCard(borderColor = SubQAccent.copy(alpha = 0.5f)) {
-        Column(Modifier.padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Column(Modifier.padding(14.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Text(
                 "Введите этот код на GitHub",
                 fontFamily = SerifFontFamily,
@@ -342,7 +360,7 @@ private fun DeviceCodeCard(
                 style = MaterialTheme.typography.titleMedium,
                 color = SubQText
             )
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(8.dp))
             Text(
                 code,
                 fontFamily = FontFamily.Monospace,
@@ -353,11 +371,11 @@ private fun DeviceCodeCard(
             )
             Spacer(Modifier.height(2.dp))
             Text(
-                "Скопирован автоматически · действует ${formatCountdown(secondsLeft)}",
+                "8 символов скопированы · действует ${formatCountdown(secondsLeft)}",
                 style = MaterialTheme.typography.labelSmall,
                 color = SubQMuted
             )
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(10.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(
                     onClick = onOpenGitHub,
@@ -372,7 +390,7 @@ private fun DeviceCodeCard(
                     Text("Копировать")
                 }
             }
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(8.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 CircularProgressIndicator(
                     modifier = Modifier.size(14.dp),
@@ -386,7 +404,7 @@ private fun DeviceCodeCard(
                     color = SubQMuted
                 )
             }
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(6.dp))
             Text(
                 "Отмена",
                 style = MaterialTheme.typography.labelSmall,
@@ -395,6 +413,63 @@ private fun DeviceCodeCard(
                     .clip(RoundedCornerShape(8.dp))
                     .clickable(onClick = onCancel)
                     .padding(horizontal = 10.dp, vertical = 6.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun OpenRouterSetupCard(
+    onOpenOpenRouter: () -> Unit,
+    onSaveKey: (String) -> Unit,
+    onOpenSettings: () -> Unit
+) {
+    var key by remember { mutableStateOf("") }
+    GlassCard(borderColor = SubQAccent.copy(alpha = 0.35f)) {
+        Column(Modifier.padding(14.dp)) {
+            Text(
+                "Бесплатные модели OpenRouter работают без банковской карты.",
+                style = MaterialTheme.typography.bodySmall,
+                color = SubQMuted
+            )
+            Spacer(Modifier.height(8.dp))
+            OutlinedButton(
+                onClick = onOpenOpenRouter,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text("Получить бесплатный ключ OpenRouter за 15 сек", color = SubQAccent)
+            }
+            Spacer(Modifier.height(8.dp))
+            OutlinedTextField(
+                value = key,
+                onValueChange = { key = it.trim() },
+                label = { Text("Ключ OpenRouter (sk-or-v1-…)") },
+                placeholder = { Text("Вставьте ключ из буфера") },
+                singleLine = true,
+                visualTransformation = PasswordVisualTransformation(),
+                modifier = Modifier.fillMaxWidth()
+            )
+            Spacer(Modifier.height(8.dp))
+            Button(
+                onClick = { onSaveKey(key) },
+                enabled = key.startsWith("sk-or-"),
+                shape = RoundedCornerShape(12.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = SubQAccent,
+                    contentColor = SubQBlack
+                ),
+                modifier = Modifier.fillMaxWidth()
+            ) { Text("Сохранить ключ и начать") }
+            Spacer(Modifier.height(4.dp))
+            Text(
+                "У меня уже есть свой API-ключ (SubQ / OpenRouter / DeepSeek / OpenAI)",
+                style = MaterialTheme.typography.labelSmall,
+                color = SubQAccent,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable(onClick = onOpenSettings)
+                    .padding(vertical = 6.dp)
             )
         }
     }
@@ -414,18 +489,18 @@ fun ConnectedGitHubCard(
             Row(
                 Modifier
                     .fillMaxWidth()
-                    .padding(14.dp),
+                    .padding(12.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Box(
                     Modifier
-                        .size(46.dp)
+                        .size(44.dp)
                         .clip(CircleShape)
                         .background(SubQSurfaceHigh),
                     contentAlignment = Alignment.Center
                 ) {
                     if (avatar != null) {
-                        androidx.compose.foundation.Image(
+                        Image(
                             bitmap = avatar,
                             contentDescription = "Аватар GitHub",
                             contentScale = ContentScale.Crop,
@@ -445,7 +520,7 @@ fun ConnectedGitHubCard(
                         color = SubQText
                     )
                     Text(
-                        "GitHub подключён · Git и GitHub Models",
+                        "GitHub подключён · Git и репозитории",
                         style = MaterialTheme.typography.labelSmall,
                         color = SubQMuted
                     )
@@ -461,7 +536,7 @@ fun ConnectedGitHubCard(
                 )
             }
         }
-        Spacer(Modifier.height(10.dp))
+        Spacer(Modifier.height(8.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
                 "Ваши репозитории",
@@ -492,7 +567,7 @@ fun ConnectedGitHubCard(
             Column(
                 Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 300.dp)
+                    .heightIn(max = 260.dp)
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {

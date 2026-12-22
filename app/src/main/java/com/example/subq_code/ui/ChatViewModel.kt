@@ -1286,7 +1286,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
 
     /**
      * Вход через личный GitHub: запрашивает код, показывает его на экране и
-     * опрашивает токен. После успеха токен уходит в JGit и GitHub Models,
+     * опрашивает токен. После успеха токен уходит в JGit и профиль GitHub,
      * профиль и репозитории подтягиваются автоматически.
      */
     fun startGithubLogin() {
@@ -1350,11 +1350,6 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         }
         settings.setGithubSession(token, user)
         val repos = githubAuth.fetchRepos(token).getOrDefault(emptyList())
-        // Если другого ключа нет, сразу переключаемся на бесплатные GitHub Models.
-        val hasOtherKey = ProviderProfile.entries
-            .filter { it != ProviderProfile.GITHUB }
-            .any { settings.hasApiKey(it) }
-        if (!hasOtherKey) selectProvider(ProviderProfile.GITHUB)
         _state.update {
             it.copy(
                 githubBusy = false,

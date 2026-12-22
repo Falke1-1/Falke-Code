@@ -128,44 +128,69 @@ object ModelCatalog {
         )
     )
 
-    /** Бесплатные пресеты GitHub Models: вход по личному GitHub вместо покупки ключей. */
-    private val github = listOf(
+    /**
+     * OpenRouter: сначала бесплатные :free модели (без банковской карты),
+     * ниже популярные платные и любой свой ID вручную.
+     */
+    private val openRouter = listOf(
         ModelOption(
-            "gpt-4o-mini",
-            "GPT-4o mini",
-            "Быстрая · GitHub Models",
-            ModelCategory.CHAT,
-            contextWindow = CONTEXT_WINDOW_128K,
-            vision = true
-        ),
-        ModelOption(
-            "gpt-4o",
-            "GPT-4o",
-            "Флагман · GitHub Models",
+            "deepseek/deepseek-r1:free",
+            "DeepSeek R1 · free",
+            "Рассуждения · бесплатно",
             ModelCategory.CODE,
-            contextWindow = CONTEXT_WINDOW_128K,
-            vision = true
+            contextWindow = CONTEXT_WINDOW_128K
         ),
         ModelOption(
-            "Meta-Llama-3.3-70B-Instruct",
-            "Llama 3.3 70B",
-            "Открытая модель Meta · GitHub Models",
+            "qwen/qwen-2.5-coder-32b-instruct:free",
+            "Qwen 2.5 Coder 32B · free",
+            "Код · бесплатно",
+            ModelCategory.CODE,
+            contextWindow = CONTEXT_WINDOW_131K
+        ),
+        ModelOption(
+            "meta-llama/llama-3.3-70b-instruct:free",
+            "Llama 3.3 70B · free",
+            "Универсальная · бесплатно",
             ModelCategory.CHAT,
             contextWindow = CONTEXT_WINDOW_128K
         ),
         ModelOption(
-            "DeepSeek-R1",
-            "DeepSeek R1",
-            "Глубокие рассуждения · GitHub Models",
+            "google/gemini-2.0-flash-exp:free",
+            "Gemini 2.0 Flash · free",
+            "Быстрая · бесплатно",
+            ModelCategory.CHAT,
+            contextWindow = CONTEXT_WINDOW_1M,
+            vision = true
+        ),
+        ModelOption(
+            "anthropic/claude-sonnet-4",
+            "Claude Sonnet 4",
+            "Платно · сильный код",
             ModelCategory.CODE,
+            contextWindow = CONTEXT_WINDOW_200K,
+            vision = true
+        ),
+        ModelOption(
+            "openai/gpt-4o",
+            "GPT-4o",
+            "Платно · мультимодальная",
+            ModelCategory.CHAT,
+            contextWindow = CONTEXT_WINDOW_128K,
+            vision = true
+        ),
+        ModelOption(
+            "deepseek/deepseek-chat",
+            "DeepSeek Chat",
+            "Платно · дешёвая",
+            ModelCategory.CHAT,
             contextWindow = CONTEXT_WINDOW_128K
         )
     )
 
     fun forProvider(provider: ProviderProfile): List<ModelOption> = when (provider) {
         ProviderProfile.SUBQ -> subq
+        ProviderProfile.OPENROUTER -> openRouter
         ProviderProfile.POLZA, ProviderProfile.CUSTOM -> general
-        ProviderProfile.GITHUB -> github
     }
 
     /**

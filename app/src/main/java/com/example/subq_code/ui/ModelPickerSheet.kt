@@ -359,8 +359,8 @@ fun ModelPickerSheet(
 private fun ProviderBadge(provider: ProviderProfile) {
     val color = when (provider) {
         ProviderProfile.SUBQ -> SubQAccent
+        ProviderProfile.OPENROUTER -> SubQNeon
         ProviderProfile.POLZA -> SubQBlue
-        ProviderProfile.GITHUB -> SubQNeon
         ProviderProfile.CUSTOM -> SubQMuted
     }
     Surface(

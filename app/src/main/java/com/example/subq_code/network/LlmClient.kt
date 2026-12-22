@@ -260,6 +260,7 @@ class LlmClient {
                     .header("Authorization", "Bearer ${apiKey.trim()}")
                     .header("Accept", "application/json")
                     .header("User-Agent", USER_AGENT)
+                    .openRouterHeaders(url)
                     .get()
                     .build()
                 modelsClient.newCall(request).execute().use { response ->
@@ -336,6 +337,7 @@ class LlmClient {
                 .header("Content-Type", "application/json")
                 .header("Accept", "text/event-stream")
                 .header("User-Agent", USER_AGENT)
+                .openRouterHeaders(url)
                 .post(body.toString().toRequestBody(JSON_MEDIA_TYPE))
                 .build()
             val call = (if (fastMode) voiceClient else client).newCall(request)
@@ -549,6 +551,16 @@ class LlmClient {
         val id = model.lowercase()
         val reasoning = id.startsWith("subq-") || "reasoner" in id || "reasoning" in id
         return if (reasoning) 1.0 else 0.3
+    }
+
+    /**
+     * Рекомендуемые заголовки OpenRouter для статистики и маршрутизации:
+     * HTTP-Referer и X-Title. Другим провайдерам они не отправляются.
+     */
+    private fun Request.Builder.openRouterHeaders(url: String): Request.Builder {
+        if (!url.contains("openrouter.ai", ignoreCase = true)) return this
+        return header("HTTP-Referer", "https://github.com")
+            .header("X-Title", "Falke Code")
     }
 
     private fun endpoint(baseUrl: String): String {

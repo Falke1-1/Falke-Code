@@ -21,6 +21,20 @@ enum class ProviderProfile(
     val defaultModel: String,
     val quickModels: List<String>
 ) {
+    // OpenRouter первым: бесплатные :free модели без привязки карты —
+    // самый быстрый старт для нового пользователя.
+    OPENROUTER(
+        id = "openrouter",
+        label = "OpenRouter",
+        defaultBaseUrl = "https://openrouter.ai/api/v1",
+        defaultModel = "deepseek/deepseek-r1:free",
+        quickModels = listOf(
+            "deepseek/deepseek-r1:free",
+            "qwen/qwen-2.5-coder-32b-instruct:free",
+            "meta-llama/llama-3.3-70b-instruct:free",
+            "google/gemini-2.0-flash-exp:free"
+        )
+    ),
     SUBQ(
         id = "subq",
         label = "SubQ",
@@ -44,18 +58,6 @@ enum class ProviderProfile(
             "moonshotai/kimi-k2",
             "moonshotai/kimi-k2-instruct",
             "moonshotai/moonshot-v1-auto"
-        )
-    ),
-    GITHUB(
-        id = "github_models",
-        label = "GitHub Models",
-        defaultBaseUrl = "https://models.inference.ai.azure.com",
-        defaultModel = "gpt-4o-mini",
-        quickModels = listOf(
-            "gpt-4o-mini",
-            "gpt-4o",
-            "Meta-Llama-3.3-70B-Instruct",
-            "DeepSeek-R1"
         )
     ),
     CUSTOM(
@@ -131,7 +133,8 @@ class SettingsStore(context: Context) {
     fun hasApiKey(provider: ProviderProfile): Boolean = apiKey(provider).isNotEmpty()
 
     var providerId: String
-        get() = plain.getString("provider_id", ProviderProfile.SUBQ.id) ?: ProviderProfile.SUBQ.id
+        get() = plain.getString("provider_id", ProviderProfile.OPENROUTER.id)
+            ?: ProviderProfile.OPENROUTER.id
         set(value) {
             plain.edit().putString("provider_id", value).apply()
         }
@@ -333,12 +336,11 @@ class SettingsStore(context: Context) {
 
     /**
      * После успешного входа токен подставляется сразу везде: в JGit (клон/push)
-     * и во встроенный провайдер GitHub Models.
+     * и в профиль GitHub.
      */
     fun setGithubSession(token: String, user: GitHubUser) {
         secure.edit().putString("github_token", token.trim()).apply()
         setGitToken(token)
-        setApiKey(ProviderProfile.GITHUB, token)
         githubLogin = user.login
         githubName = user.name
         githubAvatar = user.avatarUrl
@@ -349,7 +351,6 @@ class SettingsStore(context: Context) {
         githubLogin = ""
         githubName = ""
         githubAvatar = ""
-        if (provider == ProviderProfile.GITHUB) providerId = ProviderProfile.SUBQ.id
     }
 
     // ---------------- MCP-серверы ----------------
