@@ -361,7 +361,7 @@ private fun MarkdownProse(text: String) {
                     block += lines[i].trim()
                     i++
                 }
-                MarkdownTable(parseTableRows(block))
+                MarkdownTable(parseTableRowsCached(block))
                 continue
             }
             when {
@@ -381,14 +381,14 @@ private fun MarkdownProse(text: String) {
                 trimmed.startsWith("- ") || trimmed.startsWith("• ") -> Text(
                     text = buildAnnotatedString {
                         withStyle(SpanStyle(color = SubQAccent)) { append("•  ") }
-                        append(inlineMarkdown(trimmed.drop(2)))
+                        append(cachedInlineMarkdown(trimmed.drop(2)))
                     },
                     style = prose,
                     color = SubQText
                 )
 
                 else -> Text(
-                    text = inlineMarkdown(trimmed),
+                    text = cachedInlineMarkdown(trimmed),
                     style = prose,
                     color = SubQText
                 )
@@ -409,6 +409,9 @@ private fun parseTableRows(lines: List<String>): List<List<String>> =
         val cells = line.trim().trim('|').split('|').map { it.trim() }
         if (cells.all { it.isEmpty() || TABLE_SEPARATOR.matches(it) }) null else cells
     }
+
+private fun parseTableRowsCached(lines: List<String>): List<List<String>> =
+    MarkdownTableCache.getOrPut(lines) { parseTableRows(lines) }
 
 /** Аккуратная markdown-таблица: шапка выделена, ячейки с рамками, широкая прокручивается. */
 @Composable
@@ -455,7 +458,7 @@ private fun MarkdownTable(rows: List<List<String>>) {
                             .padding(horizontal = 8.dp, vertical = 6.dp)
                     ) {
                         Text(
-                            text = inlineMarkdown(row.getOrNull(column).orEmpty()),
+                            text = cachedInlineMarkdown(row.getOrNull(column).orEmpty()),
                             style = MaterialTheme.typography.bodySmall,
                             color = if (header) SubQAccent else SubQText,
                             fontWeight = if (header) FontWeight.SemiBold else FontWeight.Normal
@@ -474,6 +477,14 @@ private fun MarkdownTable(rows: List<List<String>>) {
  */
 fun splitMarkdownChunks(text: String, maxLines: Int = 36): List<String> {
     if (text.isEmpty()) return emptyList()
+    // Длинный стримящийся текст не кэшируем (он меняется каждый чанк), готовые ответы — кэшируем.
+    if (text.length > 80_000) return splitMarkdownChunksRaw(text, maxLines)
+    return MarkdownSplitCache.getOrPut("$maxLines\u0000$text") {
+        splitMarkdownChunksRaw(text, maxLines)
+    }
+}
+
+private fun splitMarkdownChunksRaw(text: String, maxLines: Int): List<String> {
     val lines = text.split('\n')
     if (lines.size <= maxLines) return listOf(text)
     val chunks = mutableListOf<String>()
@@ -506,6 +517,9 @@ fun splitMarkdownChunks(text: String, maxLines: Int = 36): List<String> {
     emit(force = false)
     return chunks.ifEmpty { listOf(text) }
 }
+
+private fun cachedInlineMarkdown(text: String): AnnotatedString =
+    InlineMarkdownCache.getOrPut(text) { inlineMarkdown(text) }
 
 /** Мини-Markdown: **жирный** и `код` без внешних зависимостей. */
 private fun inlineMarkdown(text: String): AnnotatedString = buildAnnotatedString {
@@ -564,8 +578,29 @@ private val PythonKeywords = setOf(
     "None", "True", "False", "list", "dict", "str", "int", "sum", "len"
 )
 
+private val InlineMarkdownCache = MarkdownLru<String, AnnotatedString>(512)
+private val SyntaxHighlightCache = MarkdownLru<String, AnnotatedString>(64)
+private val MarkdownSplitCache = MarkdownLru<String, List<String>>(32)
+private val MarkdownTableCache = MarkdownLru<List<String>, List<List<String>>>(64)
+
+/** Небольшой потокобезопасный LRU-кэш для разобранного Markdown и подсветки. */
+private class MarkdownLru<K, V>(private val maxEntries: Int) {
+    private val map = object : LinkedHashMap<K, V>(maxEntries, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<K, V>?): Boolean =
+            size > maxEntries
+    }
+
+    @Synchronized
+    fun getOrPut(key: K, compute: () -> V): V = map[key] ?: compute().also { map[key] = it }
+}
+
 /** Лёгкая подсветка синтаксиса Kotlin/Python без внешних библиотек. */
 private fun highlightCode(code: String, language: String): AnnotatedString {
+    val key = "$language\u0000$code"
+    return SyntaxHighlightCache.getOrPut(key) { highlightCodeRaw(code, language) }
+}
+
+private fun highlightCodeRaw(code: String, language: String): AnnotatedString {
     val lang = language.lowercase()
     val keywords = when {
         lang.startsWith("kt") -> KotlinKeywords

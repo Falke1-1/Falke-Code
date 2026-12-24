@@ -32,6 +32,8 @@ object WebSearchTagParser {
     /** Текст без тегов и найденные запросы в порядке появления, без повторов. */
     fun parse(raw: String): Parsed {
         if (raw.isEmpty()) return Parsed("", emptyList())
+        // Обычный текст без '<' не прогоняем через регэкспы на каждом SSE-чанке.
+        if (raw.indexOf('<') < 0) return Parsed(raw, emptyList())
         val queries = mutableListOf<String>()
         var text = blockRegex.replace(raw) { match ->
             extractQuery(match.groupValues[1])?.let(queries::add)
@@ -53,6 +55,7 @@ object WebSearchTagParser {
 
     /** Текст для живого стрима: без завершённых блоков и без недописанного открывающего тега. */
     fun stripForDisplay(raw: String): String {
+        if (raw.indexOf('<') < 0) return raw
         var text = parse(raw).text
         val lastOpen = text.lastIndexOf('<')
         if (lastOpen >= 0) {

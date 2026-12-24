@@ -120,6 +120,26 @@ internal fun modelsCountText(count: Int, language: AppLanguage): String {
     return "$count $word"
 }
 
+private data class ProviderOptionsCacheKey(
+    val provider: ProviderProfile,
+    val remoteIds: List<String>,
+    val contextByModel: Map<String, Int>,
+    val pinnedIds: List<String>
+)
+
+/** Кэш собранных списков моделей: повторное открытие окна не пересобирает 400+ ModelOption. */
+private object ModelOptionsCache {
+    private val cache = object : LinkedHashMap<ProviderOptionsCacheKey, List<ModelOption>>(8, 0.75f, true) {
+        override fun removeEldestEntry(
+            eldest: MutableMap.MutableEntry<ProviderOptionsCacheKey, List<ModelOption>>?
+        ): Boolean = size > 8
+    }
+
+    @Synchronized
+    fun get(key: ProviderOptionsCacheKey, compute: () -> List<ModelOption>): List<ModelOption> =
+        cache[key] ?: compute().also { cache[key] = it }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ModelPickerSheet(
@@ -138,32 +158,37 @@ fun ModelPickerSheet(
     // При старте диалога активна вкладка текущего провайдера пользователя.
     var selectedProvider by remember { mutableStateOf(state.provider) }
 
-    val modelsByProvider = remember(
+    // Собираем список только для выбранной вкладки (а не для всех 5 провайдеров сразу)
+    // и переиспользуем готовый результат из памяти при повторном открытии/переключении.
+    val selectedModels = remember(
+        selectedProvider,
         state.provider,
         state.modelId,
-        state.cachedModels,
         state.cachedModelContexts,
         state.openRouterFreeModels,
         state.remoteModelsByProvider,
         state.modelContextsByKey
     ) {
-        ProviderProfile.entries.associateWith { provider ->
-            val catalog = ModelCatalog.forProvider(provider)
-            val remoteIds = state.remoteModelsByProvider[provider.id].orEmpty()
-            val pinnedIds = buildList {
-                if (provider == ProviderProfile.OPENROUTER) add("openrouter/free")
-                if (provider == state.provider && state.modelId.isNotBlank()) {
-                    add(state.modelId)
-                }
+        val provider = selectedProvider
+        val catalog = ModelCatalog.forProvider(provider)
+        val remoteIds = state.remoteModelsByProvider[provider.id].orEmpty()
+        val pinnedIds = buildList {
+            if (provider == ProviderProfile.OPENROUTER) add("openrouter/free")
+            if (provider == state.provider && state.modelId.isNotBlank()) {
+                add(state.modelId)
             }
-            val contextByModel = if (provider == state.provider) {
-                state.cachedModelContexts
-            } else {
-                val prefix = "${provider.id}|"
-                state.modelContextsByKey.mapNotNull { (key, value) ->
-                    if (key.startsWith(prefix)) key.removePrefix(prefix) to value else null
-                }.toMap()
-            }
+        }
+        val contextByModel = if (provider == state.provider) {
+            state.cachedModelContexts
+        } else {
+            val prefix = "${provider.id}|"
+            state.modelContextsByKey.mapNotNull { (key, value) ->
+                if (key.startsWith(prefix)) key.removePrefix(prefix) to value else null
+            }.toMap()
+        }
+        ModelOptionsCache.get(
+            ProviderOptionsCacheKey(provider, remoteIds, contextByModel, pinnedIds)
+        ) {
             buildProviderModelOptions(
                 provider = provider,
                 catalog = catalog,
@@ -173,7 +198,6 @@ fun ModelPickerSheet(
             )
         }
     }
-    val selectedModels = modelsByProvider[selectedProvider].orEmpty()
     val filtered = remember(selectedModels, selectedProvider, category, query) {
         selectedModels.filter { option ->
             (category == null || option.category == category) &&

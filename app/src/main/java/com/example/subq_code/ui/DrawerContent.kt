@@ -39,6 +39,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -62,6 +63,21 @@ import com.example.subq_code.ui.theme.SubQSurface
 import com.example.subq_code.ui.theme.SubQSurfaceHigh
 import com.example.subq_code.ui.theme.SubQText
 
+/**
+ * Неизменяемый срез состояния для боковой шторки: стриминг токенов и прочие
+ * поля ChatUiState больше не рекомпозируют DrawerContent.
+ */
+@Immutable
+data class DrawerUiState(
+    val chats: List<com.example.subq_code.data.ChatEntity> = emptyList(),
+    val activeChatId: Long? = null,
+    val projects: List<String> = emptyList(),
+    val projectName: String = "",
+    val provider: com.example.subq_code.data.ProviderProfile = com.example.subq_code.data.ProviderProfile.OPENROUTER,
+    val modelId: String = "",
+    val githubLogin: String = ""
+)
+
 private val PushPinIcon: ImageVector by lazy {
     ImageVector.Builder(
         name = "PushPin",
@@ -83,7 +99,7 @@ private val PushPinIcon: ImageVector by lazy {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DrawerContent(
-    state: ChatUiState,
+    state: DrawerUiState,
     onNewChat: () -> Unit,
     onVoiceChat: () -> Unit = {},
     onUsage: () -> Unit = {},

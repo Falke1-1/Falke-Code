@@ -272,11 +272,11 @@ fun SettingsSheet(
             ),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            item(key = "settings_header") {
+            item(key = "settings_header", contentType = "header") {
                 SettingsHeader()
             }
 
-            item(key = "section_account") {
+            item(key = "section_account", contentType = "section_account") {
                 AccountSection(
                     state = AccountSectionState(
                         githubLogin = state.githubLogin,
@@ -298,7 +298,7 @@ fun SettingsSheet(
                 )
             }
 
-            item(key = "section_ai") {
+            item(key = "section_ai", contentType = "section_ai") {
                 AiSection(
                     state = AiSectionState(
                         provider = state.provider,
@@ -315,7 +315,7 @@ fun SettingsSheet(
                 )
             }
 
-            item(key = "section_appearance") {
+            item(key = "section_appearance", contentType = "section_appearance") {
                 AppearanceSection(
                     state = AppearanceSectionState(
                         theme = state.appTheme,
@@ -327,7 +327,7 @@ fun SettingsSheet(
                 )
             }
 
-            item(key = "section_tools") {
+            item(key = "section_tools", contentType = "section_tools") {
                 ToolsSection(
                     state = ToolsSectionState(
                         contextLimit = state.contextLimit,

@@ -246,7 +246,16 @@ fun ChatScreen(
                             )
                         }
                     }
-                    items(rows, key = { it.key }) { row ->
+                    items(
+                        items = rows,
+                        key = { it.key },
+                        contentType = { row ->
+                            when (row) {
+                                is ChatRow.Single -> "message_${row.message.role.name}"
+                                is ChatRow.AssistantPart -> "assistant_part"
+                            }
+                        }
+                    ) { row ->
                         Column(Modifier.padding(bottom = if (row.isTail) 12.dp else 0.dp)) {
                             when (row) {
                                 is ChatRow.Single -> when (row.message.role) {
@@ -283,7 +292,8 @@ fun ChatScreen(
                         }
                         itemsIndexed(
                             streamChunks,
-                            key = { index, _ -> "stream#$index" }
+                            key = { index, _ -> "stream#$index" },
+                            contentType = { _, _ -> "stream_chunk" }
                         ) { index, chunk ->
                             Column(
                                 Modifier.padding(

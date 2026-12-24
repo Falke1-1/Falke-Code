@@ -81,4 +81,13 @@ class WebSearchTagParserTest {
         assertTrue(cleaned.contains("Текст"))
         assertTrue(cleaned.contains("дальше"))
     }
+
+    @Test
+    fun plainStreamingTextFastPathIsIdentical() {
+        val raw = "Обычный длинный ответ модели без XML-тегов и угловых скобок " + "x".repeat(2000)
+        assertEquals(raw, WebSearchTagParser.stripForDisplay(raw))
+        val parsed = WebSearchTagParser.parse(raw)
+        assertEquals(raw, parsed.text)
+        assertTrue(parsed.queries.isEmpty())
+    }
 }

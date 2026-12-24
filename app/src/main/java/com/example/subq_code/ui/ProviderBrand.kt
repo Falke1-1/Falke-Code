@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -25,6 +26,7 @@ import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.example.subq_code.data.ProviderProfile
+import java.util.concurrent.ConcurrentHashMap
 
 // ---------------------------------------------------------------------------
 // Официальные брендовые цвета и векторные знаки провайдеров.
@@ -64,6 +66,7 @@ val RouterAiBlue = Color(0xFF2D67F6)
 val RouterAiLightBlue = Color(0xFF60A5FA)
 
 /** Брендовая палитра и подпись провайдера для карточки в настройках. */
+@Immutable
 data class ProviderBrand(
     val accent: Color,
     val secondary: Color,
@@ -73,7 +76,10 @@ data class ProviderBrand(
     val secondaryName: String? = null
 )
 
-fun ProviderProfile.brand(): ProviderBrand = when (this) {
+private val BrandCache = ConcurrentHashMap<ProviderProfile, ProviderBrand>()
+
+fun ProviderProfile.brand(): ProviderBrand = BrandCache.computeIfAbsent(this) { provider ->
+    when (provider) {
     ProviderProfile.OPENROUTER -> ProviderBrand(
         accent = OpenRouterLime,
         secondary = Color(0xFFB4F000),
@@ -115,6 +121,7 @@ fun ProviderProfile.brand(): ProviderBrand = when (this) {
         badgeColor = Color(0xFF0C1320),
         secondaryName = "Свой API"
     )
+    }
 }
 
 // ---------------- Официальные SVG-контуры ----------------
@@ -221,6 +228,8 @@ private class LogoArt(
     val shapes: List<LogoShape>
 )
 
+private val LogoArtCache = ConcurrentHashMap<ProviderProfile, LogoArt>()
+
 private fun buildLogoArt(provider: ProviderProfile): LogoArt {
     val spec = providerLogoSpec(provider)
     val shapes = spec.paths.map { item ->
@@ -236,6 +245,10 @@ private fun buildLogoArt(provider: ProviderProfile): LogoArt {
         shapes = shapes
     )
 }
+
+/** Path-объекты знака парсятся один раз на провайдера и переиспользуются всеми экранами. */
+private fun logoArtFor(provider: ProviderProfile): LogoArt =
+    LogoArtCache.computeIfAbsent(provider) { buildLogoArt(it) }
 
 private val BadgeShape = RoundedCornerShape(12.dp)
 
@@ -275,8 +288,8 @@ fun ProviderBrandGlyph(
     modifier: Modifier = Modifier,
     size: Dp = 18.dp
 ) {
-    // Path-объекты логотипа парсятся один раз на провайдера и живут в remember.
-    val art = remember(provider) { buildLogoArt(provider) }
+    // Path-объекты логотипа парсятся один раз на провайдера и живут в remember + кэше.
+    val art = remember(provider) { logoArtFor(provider) }
     Canvas(modifier.size(size)) {
         drawLogoArt(art)
     }
@@ -303,8 +316,8 @@ fun ProviderBrandIcon(
             ProviderProfile.CUSTOM -> 7.dp
         }
     }
-    // Path-объекты логотипа парсятся один раз на провайдера и живут в remember.
-    val art = remember(provider) { buildLogoArt(provider) }
+    // Path-объекты логотипа парсятся один раз на провайдера и живут в remember + кэше.
+    val art = remember(provider) { logoArtFor(provider) }
 
     Surface(
         color = brand.badgeColor,

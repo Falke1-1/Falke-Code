@@ -81,4 +81,12 @@ class SseChunkBatcherTest {
         batcher.flush()
         assertEquals(1, emitted.size)
     }
+
+    @Test
+    fun defaultIntervalStaysInSixtyFpsBudget() {
+        assertTrue(
+            "UI batching must be 32-40 ms, was ${SseChunkBatcher.DEFAULT_INTERVAL_MS}",
+            SseChunkBatcher.DEFAULT_INTERVAL_MS in 32L..40L
+        )
+    }
 }

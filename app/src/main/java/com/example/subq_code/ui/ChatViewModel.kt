@@ -178,6 +178,8 @@ data class LoopGuardPause(
 )
 
 data class ChatUiState(
+    /** Стартовая загрузка настроек/проекта с IO завершена: можно показывать UI. */
+    val bootstrapped: Boolean = false,
     val chats: List<ChatEntity> = emptyList(),
     val activeChatId: Long? = null,
     /** ID чата, к которому относится текущий список [messages] (нуль при загрузке). */
@@ -409,17 +411,25 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                 )
             }
         }
-        runCatching { loadSettings() }
-            .onFailure { Log.e("FalkeChat", "Не удалось загрузить настройки", it) }
+        launchSafe {
+            runCatching { loadSettings() }
+                .onFailure {
+                    Log.e("FalkeChat", "Не удалось загрузить настройки", it)
+                    _state.update { state -> state.copy(bootstrapped = true) }
+                }
+        }
         launchSafe {
             val existing = db.chatDao().observeChats().first()
             if (existing.isEmpty()) createChat() else selectChat(existing.first().id)
         }
     }
 
-    /** Стартовая инициализация не должна ронять приложение: ошибку логируем, отмену пробрасываем. */
+    /**
+     * Инициализация не должна ронять приложение, а её дисковая часть не должна
+     * выполняться на Main: все блоки стартуют на Dispatchers.IO.
+     */
     private fun launchSafe(block: suspend () -> Unit) {
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             try {
                 block()
             } catch (e: CancellationException) {
@@ -471,7 +481,8 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                 githubAvatar = settings.githubAvatar,
                 // Первый запуск без единого ключа и без GitHub: показываем вход.
                 showOnboarding = !settings.hasGithubToken() &&
-                    ProviderProfile.entries.none { settings.hasApiKey(it) }
+                    ProviderProfile.entries.none { settings.hasApiKey(it) },
+                bootstrapped = true
             )
         }
         recomputeChatCost()
@@ -495,17 +506,21 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         return detected
     }
 
-    /** Переключатель «Язык / Language» в настройках: сохраняем выбор и обновляем UI сразу. */
+    /** Переключатель «Язык / Language» в настройках: UI сразу, запись prefs на IO. */
     fun setAppLanguage(language: AppLanguage) {
-        settings.appLanguage = language.code
-        settings.languageChosen = true
         _state.update { it.copy(language = language) }
+        viewModelScope.launch(Dispatchers.IO) {
+            settings.appLanguage = language.code
+            settings.languageChosen = true
+        }
     }
 
-    /** Переключатель темы «Режим и внешний вид»: Liquid Glass / Pro Terminal. */
+    /** Переключатель темы «Режим и внешний вид»: UI сразу, запись prefs на IO. */
     fun setAppTheme(theme: AppTheme) {
-        settings.appTheme = theme.id
         _state.update { it.copy(appTheme = theme) }
+        viewModelScope.launch(Dispatchers.IO) {
+            settings.appTheme = theme.id
+        }
     }
 
     /** Однократный прогрев TLS для активного хоста: вход в чат или смена провайдера. */
@@ -520,7 +535,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     // ---------------- Чаты ----------------
 
     fun newChat() {
-        viewModelScope.launch { createChat() }
+        viewModelScope.launch(Dispatchers.IO) { createChat() }
     }
 
     private suspend fun createChat() {
@@ -560,7 +575,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         lastApiUsageTokens = null
         chatApprovals.clear()
         warmUpConnection(settings.baseUrl(settings.provider))
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             val chat = db.chatDao().getChat(id)
             _state.update {
                 it.copy(
@@ -584,7 +599,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun deleteChat(id: Long) {
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             if (_state.value.activeChatId == id) stop()
             db.chatDao().deleteChat(id)
             if (_state.value.activeChatId == id) createChat()
@@ -594,7 +609,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     /** Закрепляет/открепляет чат: Room-flow сразу пересортирует список (pinned сверху). */
     fun toggleChatPinned(chatId: Long) {
         val current = _state.value.chats.firstOrNull { it.id == chatId } ?: return
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             db.chatDao().setPinned(chatId, !current.pinned)
         }
     }
@@ -608,7 +623,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         if (text.isEmpty()) return
         val chatId = activeChatId.value ?: _state.value.activeChatId ?: return
         if (_state.value.isStreaming) stop()
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             val history = db.messageDao().getMessages(chatId)
             val plan = planUserMessageEdit(history, messageId, text) ?: return@launch
             db.messageDao().updateMessageContent(plan.messageId, plan.updatedContent)
@@ -629,23 +644,42 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         if (name.isBlank()) return
         // Старое имя дефолтного проекта всегда ведёт в единый Falke Code.
         val normalized = if (name in LEGACY_DEFAULT_PROJECTS) DEFAULT_PROJECT_NAME else name
-        val sanitized = projects.createProject(normalized)
-        settings.activeProject = sanitized
-        _state.update {
-            it.copy(
-                projectName = sanitized,
-                projects = projects.listProjects(),
-                projectFiles = projects.listTree(sanitized),
-                previewPath = null,
-                previewContent = ""
-            )
+        viewModelScope.launch(Dispatchers.IO) {
+            val sanitized = projects.createProject(normalized)
+            settings.activeProject = sanitized
+            val projectList = projects.listProjects()
+            val files = projects.listTree(sanitized)
+            _state.update {
+                it.copy(
+                    projectName = sanitized,
+                    projects = projectList,
+                    projectFiles = files,
+                    previewPath = null,
+                    previewContent = ""
+                )
+            }
+            gitRefresh()
         }
-        gitRefresh()
     }
 
     fun createProject(name: String) {
         if (name.isBlank()) return
-        selectProject(projects.createProject(name))
+        viewModelScope.launch(Dispatchers.IO) {
+            val created = projects.createProject(name)
+            settings.activeProject = created
+            val projectList = projects.listProjects()
+            val files = projects.listTree(created)
+            _state.update {
+                it.copy(
+                    projectName = created,
+                    projects = projectList,
+                    projectFiles = files,
+                    previewPath = null,
+                    previewContent = ""
+                )
+            }
+            gitRefresh()
+        }
     }
 
     fun importProject(uri: Uri) {
@@ -664,12 +698,19 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
 
     fun refreshProjectFiles() {
         val name = _state.value.projectName
-        _state.update { it.copy(projectFiles = projects.listTree(name), projects = projects.listProjects()) }
+        viewModelScope.launch(Dispatchers.IO) {
+            val files = projects.listTree(name)
+            val projectList = projects.listProjects()
+            _state.update { it.copy(projectFiles = files, projects = projectList) }
+        }
     }
 
     fun openFile(path: String) {
-        val content = projects.readProjectFile(_state.value.projectName, path) ?: "Не удалось прочитать файл"
-        _state.update { it.copy(previewPath = path, previewContent = content) }
+        val name = _state.value.projectName
+        viewModelScope.launch(Dispatchers.IO) {
+            val content = projects.readProjectFile(name, path) ?: "Не удалось прочитать файл"
+            _state.update { it.copy(previewPath = path, previewContent = content) }
+        }
     }
 
     fun closePreview() {
@@ -702,45 +743,53 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     // ---------------- Настройки провайдеров ----------------
 
     fun selectProvider(provider: ProviderProfile) {
-        settings.providerId = provider.id
-        val modelId = settings.selectedModel(provider)
-        val limit = resolveContextLimit(provider, modelId)
-        _state.update {
-            it.copy(
-                provider = provider,
-                modelId = modelId,
-                contextLimit = limit,
-                contextPercent = contextPercentFor(it.contextTokens, limit),
-                baseUrl = settings.baseUrl(provider),
-                hasApiKey = settings.hasApiKey(provider)
-            )
+        viewModelScope.launch(Dispatchers.IO) {
+            settings.providerId = provider.id
+            val modelId = settings.selectedModel(provider)
+            val limit = resolveContextLimit(provider, modelId)
+            val baseUrl = settings.baseUrl(provider)
+            val hasKey = settings.hasApiKey(provider)
+            _state.update {
+                it.copy(
+                    provider = provider,
+                    modelId = modelId,
+                    contextLimit = limit,
+                    contextPercent = contextPercentFor(it.contextTokens, limit),
+                    baseUrl = baseUrl,
+                    hasApiKey = hasKey
+                )
+            }
+            loadCachedModels(provider)
+            warmUpConnection(baseUrl)
+            // Актуализируем живой каталог выбранного провайдера (без ошибок поверх UI:
+            // без ключа/сети остаются зашитые пресеты как fallback).
+            refreshModels(provider, showErrors = false)
         }
-        loadCachedModels(provider)
-        warmUpConnection(settings.baseUrl(provider))
-        // Актуализируем живой каталог выбранного провайдера (без ошибок поверх UI:
-        // без ключа/сети остаются зашитые пресеты как fallback).
-        refreshModels(provider, showErrors = false)
     }
 
     fun saveProviderConfig(provider: ProviderProfile, apiKey: String, modelId: String, baseUrl: String) {
-        if (apiKey.isNotBlank()) settings.setApiKey(provider, apiKey)
-        if (modelId.isNotBlank()) settings.setModelId(provider, modelId)
-        if (baseUrl.isNotBlank() || provider == ProviderProfile.CUSTOM) settings.setBaseUrl(provider, baseUrl)
-        settings.providerId = provider.id
-        val activeModel = settings.selectedModel(provider)
-        val limit = resolveContextLimit(provider, activeModel)
-        _state.update {
-            it.copy(
-                provider = provider,
-                modelId = activeModel,
-                contextLimit = limit,
-                contextPercent = contextPercentFor(it.contextTokens, limit),
-                baseUrl = settings.baseUrl(provider),
-                hasApiKey = settings.hasApiKey(provider),
-                notice = "Настройки ${provider.label} сохранены"
-            )
+        viewModelScope.launch(Dispatchers.IO) {
+            if (apiKey.isNotBlank()) settings.setApiKey(provider, apiKey)
+            if (modelId.isNotBlank()) settings.setModelId(provider, modelId)
+            if (baseUrl.isNotBlank() || provider == ProviderProfile.CUSTOM) settings.setBaseUrl(provider, baseUrl)
+            settings.providerId = provider.id
+            val activeModel = settings.selectedModel(provider)
+            val limit = resolveContextLimit(provider, activeModel)
+            val savedBaseUrl = settings.baseUrl(provider)
+            val savedHasKey = settings.hasApiKey(provider)
+            _state.update {
+                it.copy(
+                    provider = provider,
+                    modelId = activeModel,
+                    contextLimit = limit,
+                    contextPercent = contextPercentFor(it.contextTokens, limit),
+                    baseUrl = savedBaseUrl,
+                    hasApiKey = savedHasKey,
+                    notice = "Настройки ${provider.label} сохранены"
+                )
+            }
+            warmUpConnection(savedBaseUrl)
         }
-        warmUpConnection(settings.baseUrl(provider))
     }
 
     /** Реальный лимит: сохранённый из API для этого провайдера, иначе каталог/эвристика, иначе 0 («Авто»). */
@@ -754,7 +803,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         if (limit <= 0) 0f else (tokens.toFloat() / limit).coerceIn(0f, 1f)
 
     private fun loadCachedModels(provider: ProviderProfile) {
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             val rawCached = db.modelCacheDao().getModels(provider.id)
             // Убираем из кэша старые быстрые модели SubQ, выведенные из линейки.
             val cached = if (provider == ProviderProfile.SUBQ) {
@@ -901,7 +950,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                 error = if (showErrors) null else it.error
             )
         }
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             val result = llm.listModels(baseUrl, apiKey)
             result.onSuccess { models ->
                 val now = System.currentTimeMillis()
@@ -1021,8 +1070,8 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun setThinkingMode(mode: ThinkingMode) {
-        settings.thinkingMode = mode.id
         _state.update { it.copy(thinkingMode = mode) }
+        viewModelScope.launch(Dispatchers.IO) { settings.thinkingMode = mode.id }
     }
 
     fun dismissError() {
@@ -1151,7 +1200,10 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun refreshAccessState() {
-        _state.update { it.copy(externalAccess = hasAllFilesAccess()) }
+        viewModelScope.launch(Dispatchers.IO) {
+            val access = hasAllFilesAccess()
+            _state.update { it.copy(externalAccess = access) }
+        }
     }
 
     private fun hasAllFilesAccess(): Boolean = when {
@@ -1408,10 +1460,10 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** Живая оценка текущего стрима, чтобы бейдж менялся до завершения запроса. */
-    private fun updateLiveCost(streamedChars: Int) {
+    /** Живая оценка стоимости стрима (чистая, без отдельной эмиссии StateFlow). */
+    private fun liveCostFor(streamedChars: Int): Double {
         val snapshot = _state.value
-        val line = UsageTelemetry.estimateLiveCost(
+        return UsageTelemetry.estimateLiveCost(
             providerId = snapshot.provider.id,
             model = snapshot.modelId,
             inputTokens = lastApiUsageTokens ?: snapshot.contextTokens,
@@ -1419,8 +1471,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             outputTokens = streamedChars / 4,
             pricingSettings = snapshot.pricing,
             apiPricing = snapshot.apiPricing
-        )
-        _state.update { it.copy(liveCostUsd = line.totalUsd) }
+        ).totalUsd
     }
 
     // ---------------- MCP ----------------
@@ -1465,7 +1516,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         authHeader: String,
         token: String
     ) {
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             val cleanName = name.trim()
             val cleanUrl = url.trim()
             if (cleanName.isBlank() || cleanUrl.isBlank()) {
@@ -1497,7 +1548,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun deleteMcpServer(id: Long) {
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             val server = db.mcpServerDao().get(id) ?: return@launch
             db.mcpServerDao().delete(id)
             settings.setMcpToken(server.name, "")
@@ -1506,7 +1557,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun setMcpServerEnabled(id: Long, enabled: Boolean) {
-        viewModelScope.launch { db.mcpServerDao().setEnabled(id, enabled) }
+        viewModelScope.launch(Dispatchers.IO) { db.mcpServerDao().setEnabled(id, enabled) }
     }
 
     // ---------------- GitHub Device Flow ----------------
@@ -1611,7 +1662,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     fun refreshGithubRepos() {
         val token = settings.githubToken()
         if (token.isBlank()) return
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             githubAuth.fetchRepos(token).onSuccess { repos ->
                 _state.update { it.copy(githubRepos = repos) }
             }.onFailure { error ->
@@ -1689,7 +1740,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                 githubIssuesRepo = "$owner/$repo"
             )
         }
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             githubAuth.fetchIssues(token, owner, repo).onSuccess { issues ->
                 _state.update {
                     it.copy(
@@ -1758,7 +1809,6 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             try {
                 val projectName = _state.value.projectName.ifBlank { settings.activeProject }
-                val root = projects.projectDir(projectName)
                 val remoteUrl = settings.gitRemoteUrl.ifBlank {
                     "https://github.com/$owner/$repo.git"
                 }
@@ -1771,27 +1821,31 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                 _state.update {
                     it.copy(issueFixStatus = "Создаю ветку fix/issue-${issue.number}…")
                 }
-                val manager = GitManager(
-                    root,
-                    remoteUrl,
-                    token,
-                    settings.gitAuthorName.ifBlank { "Falke Code" },
-                    settings.gitAuthorEmail.ifBlank { "falke@code.local" }
-                )
-                if (!File(root, ".git").isDirectory) {
-                    manager.init()
-                    settings.gitRemoteUrl = remoteUrl
-                }
                 val branch = GitHubDeviceAuthManager.issueBranch(issue.number)
-                manager.checkoutFixBranch(branch)
-                val commitMessage = "fix: issue #${issue.number} — ${issue.title}"
-                val commitResult = manager.commitCurrentBranch(commitMessage)
-                if (!commitResult.startsWith("Коммит")) {
-                    throw IllegalStateException("Агент не внёс изменений: $commitResult")
-                }
-                val pushResult = manager.pushCurrentBranch()
-                if (!pushResult.startsWith("Push выполнен") && !pushResult.startsWith("Push:")) {
-                    throw IllegalStateException(pushResult)
+                // JGit и файловые операции — только на IO, не на UI-потоке.
+                withContext(Dispatchers.IO) {
+                    val root = projects.projectDir(projectName)
+                    val manager = GitManager(
+                        root,
+                        remoteUrl,
+                        token,
+                        settings.gitAuthorName.ifBlank { "Falke Code" },
+                        settings.gitAuthorEmail.ifBlank { "falke@code.local" }
+                    )
+                    if (!File(root, ".git").isDirectory) {
+                        manager.init()
+                        settings.gitRemoteUrl = remoteUrl
+                    }
+                    manager.checkoutFixBranch(branch)
+                    val commitMessage = "fix: issue #${issue.number} — ${issue.title}"
+                    val commitResult = manager.commitCurrentBranch(commitMessage)
+                    if (!commitResult.startsWith("Коммит")) {
+                        throw IllegalStateException("Агент не внёс изменений: $commitResult")
+                    }
+                    val pushResult = manager.pushCurrentBranch()
+                    if (!pushResult.startsWith("Push выполнен") && !pushResult.startsWith("Push:")) {
+                        throw IllegalStateException(pushResult)
+                    }
                 }
                 _state.update { it.copy(issueFixStatus = "Создаю Pull Request…") }
                 val pullRequest = githubAuth.createPullRequest(
@@ -2391,33 +2445,39 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                     ) { chunk ->
                         telemetry.onChunk(chunk, System.currentTimeMillis())
                         applyUsageChunk(chunk)
+                        var nextText: String? = null
+                        var nextReasoning: String? = null
+                        var nextStage: String? = null
+                        var nextLiveCost: Double? = null
                         chunk.content?.let {
                             textBuf.append(it)
                             partialAnswer.append(it)
-                            updateLiveCost(textBuf.length)
                             if (_state.value.voiceMode) {
                                 voiceStreamer.append(it) { sentence ->
                                     _voiceReplies.tryEmit(VoiceReplyEvent.Say(sentence, voiceRound))
                                 }
                             }
-                            val stage = when {
+                            nextStage = when {
                                 it.contains("```") -> "Пишу код…"
                                 _state.value.agentStage == "Думаю…" -> "Размышление завершено"
                                 else -> _state.value.agentStage
                             }
-                            _state.update { st ->
-                                st.copy(
-                                    streamingText = WebSearchTagParser.stripForDisplay(textBuf.toString()),
-                                    agentStage = stage
-                                )
-                            }
+                            nextText = WebSearchTagParser.stripForDisplay(textBuf.toString())
+                            nextLiveCost = liveCostFor(textBuf.length)
                         }
                         chunk.reasoning?.let {
                             reasonBuf.append(it)
+                            nextReasoning = WebSearchTagParser.stripForDisplay(reasonBuf.toString())
+                            nextStage = "Думаю…"
+                        }
+                        // Одна эмиссия StateFlow на батч вместо двух-трёх (текст + reasoning + стоимость).
+                        if (nextText != null || nextReasoning != null) {
                             _state.update { st ->
                                 st.copy(
-                                    streamingReasoning = WebSearchTagParser.stripForDisplay(reasonBuf.toString()),
-                                    agentStage = "Думаю…"
+                                    streamingText = nextText ?: st.streamingText,
+                                    streamingReasoning = nextReasoning ?: st.streamingReasoning,
+                                    agentStage = nextStage ?: st.agentStage,
+                                    liveCostUsd = nextLiveCost ?: st.liveCostUsd
                                 )
                             }
                         }
@@ -2711,23 +2771,31 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                     ) { chunk ->
                         finalTelemetry.onChunk(chunk, System.currentTimeMillis())
                         applyUsageChunk(chunk)
+                        var nextText: String? = null
+                        var nextReasoning: String? = null
+                        var nextLiveCost: Double? = null
                         chunk.content?.let {
                             finalText.append(it)
                             partialAnswer.append(it)
-                            updateLiveCost(finalText.length)
                             if (_state.value.voiceMode) {
                                 voiceStreamer.append(it) { sentence ->
                                     _voiceReplies.tryEmit(VoiceReplyEvent.Say(sentence, voiceRound))
                                 }
                             }
-                            _state.update { st ->
-                                st.copy(streamingText = WebSearchTagParser.stripForDisplay(finalText.toString()))
-                            }
+                            nextText = WebSearchTagParser.stripForDisplay(finalText.toString())
+                            nextLiveCost = liveCostFor(finalText.length)
                         }
                         chunk.reasoning?.let {
                             finalReason.append(it)
+                            nextReasoning = WebSearchTagParser.stripForDisplay(finalReason.toString())
+                        }
+                        if (nextText != null || nextReasoning != null) {
                             _state.update { st ->
-                                st.copy(streamingReasoning = WebSearchTagParser.stripForDisplay(finalReason.toString()))
+                                st.copy(
+                                    streamingText = nextText ?: st.streamingText,
+                                    streamingReasoning = nextReasoning ?: st.streamingReasoning,
+                                    liveCostUsd = nextLiveCost ?: st.liveCostUsd
+                                )
                             }
                         }
                     }
