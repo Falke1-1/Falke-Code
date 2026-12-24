@@ -204,12 +204,6 @@ fun SubQApp(viewModel: ChatViewModel = viewModel()) {
     ) { uri -> if (uri != null) viewModel.connectExternalTree(uri) }
 
     CompositionLocalProvider(LocalAppStrings provides AppStrings(state.language)) {
-    // Первый кадр до окончания IO-загрузки настроек: чистый фон без мигания
-    // дефолтным провайдером/онбордингом.
-    if (!state.bootstrapped) {
-        AmbientBackground(theme = state.appTheme)
-        return@CompositionLocalProvider
-    }
     ModalNavigationDrawer(
         drawerState = drawerState,
         scrimColor = SubQScrim,

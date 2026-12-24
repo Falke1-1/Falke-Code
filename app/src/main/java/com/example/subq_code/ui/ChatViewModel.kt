@@ -178,8 +178,6 @@ data class LoopGuardPause(
 )
 
 data class ChatUiState(
-    /** Стартовая загрузка настроек/проекта с IO завершена: можно показывать UI. */
-    val bootstrapped: Boolean = false,
     val chats: List<ChatEntity> = emptyList(),
     val activeChatId: Long? = null,
     /** ID чата, к которому относится текущий список [messages] (нуль при загрузке). */
@@ -206,10 +204,10 @@ data class ChatUiState(
     /** Метка запроса фокуса в поле ввода (кнопка «Дать подсказку»). */
     val focusInputAt: Long = 0L,
     val isCompressing: Boolean = false,
-    val provider: ProviderProfile = ProviderProfile.SUBQ,
-    val modelId: String = "",
+    val provider: ProviderProfile = ProviderProfile.OPENROUTER,
+    val modelId: String = "openrouter/free",
     val thinkingMode: ThinkingMode = ThinkingMode.AUTO,
-    val projectName: String = "",
+    val projectName: String = "Falke Code",
     val projects: List<String> = emptyList(),
     val projectFiles: List<FileNode> = emptyList(),
     val previewPath: String? = null,
@@ -413,10 +411,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         }
         launchSafe {
             runCatching { loadSettings() }
-                .onFailure {
-                    Log.e("FalkeChat", "Не удалось загрузить настройки", it)
-                    _state.update { state -> state.copy(bootstrapped = true) }
-                }
+                .onFailure { Log.e("FalkeChat", "Не удалось загрузить настройки", it) }
         }
         launchSafe {
             val existing = db.chatDao().observeChats().first()
@@ -481,8 +476,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                 githubAvatar = settings.githubAvatar,
                 // Первый запуск без единого ключа и без GitHub: показываем вход.
                 showOnboarding = !settings.hasGithubToken() &&
-                    ProviderProfile.entries.none { settings.hasApiKey(it) },
-                bootstrapped = true
+                    ProviderProfile.entries.none { settings.hasApiKey(it) }
             )
         }
         recomputeChatCost()

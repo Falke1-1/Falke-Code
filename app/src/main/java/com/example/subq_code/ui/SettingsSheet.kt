@@ -4,6 +4,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.ScrollableDefaults
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -19,6 +20,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
@@ -44,6 +46,7 @@ import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -242,6 +245,7 @@ fun SettingsSheet(
     onRunTermux: (String) -> Unit = {}
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val listState = rememberLazyListState()
     val terminal = state.appTheme == AppTheme.PRO_TERMINAL
 
     val accountInputs = remember {
@@ -253,6 +257,9 @@ fun SettingsSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
+        // Вложенный LazyColumn сам обрабатывает вертикальный скролл и fling:
+        // жест больше не спорит с drag-to-dismiss шторки на Poco M5.
+        sheetGesturesEnabled = false,
         containerColor = if (terminal) SubQBlack else SubQGlassDense,
         contentColor = SubQText,
         scrimColor = SubQScrim,
@@ -261,6 +268,7 @@ fun SettingsSheet(
         // Ленивый список: на Helio G99 компонуются только видимые секции,
         // а не все 4 тяжёлые карточки разом при открытии шторки.
         LazyColumn(
+            state = listState,
             modifier = Modifier
                 .fillMaxWidth()
                 .navigationBarsPadding(),
@@ -270,7 +278,8 @@ fun SettingsSheet(
                 top = 4.dp,
                 bottom = 28.dp
             ),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+            flingBehavior = ScrollableDefaults.flingBehavior()
         ) {
             item(key = "settings_header", contentType = "header") {
                 SettingsHeader()
@@ -399,6 +408,7 @@ private fun AccountSection(
     onSaveGit: (String, String, String, String) -> Unit
 ) {
     val s = LocalAppStrings.current
+    var gitExpanded by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(state.gitRemoteUrl, state.gitAuthorName, state.gitAuthorEmail) {
         inputs.gitRemote = state.gitRemoteUrl
         inputs.gitAuthor = state.gitAuthorName
@@ -451,11 +461,21 @@ private fun AccountSection(
             )
         }
         SettingsDivider()
-        GitProjectFields(
-            inputs = inputs,
-            hasGitToken = state.hasGitToken,
-            onSaveGit = onSaveGit
-        )
+        SettingsCollapsible(
+            title = s.t("Git проекта", "Project Git"),
+            subtitle = s.t(
+                "Remote URL, PAT, автор коммитов и email",
+                "Remote URL, PAT, commit author and email"
+            ),
+            expanded = gitExpanded,
+            onToggle = { gitExpanded = !gitExpanded }
+        ) {
+            GitProjectFields(
+                inputs = inputs,
+                hasGitToken = state.hasGitToken,
+                onSaveGit = onSaveGit
+            )
+        }
     }
 }
 
@@ -467,11 +487,6 @@ private fun GitProjectFields(
     onSaveGit: (String, String, String, String) -> Unit
 ) {
     val s = LocalAppStrings.current
-    Text(
-        s.t("Git проекта", "Project Git"),
-        style = MaterialTheme.typography.titleSmall,
-        color = SubQText
-    )
     OutlinedTextField(
         value = inputs.gitRemote,
         onValueChange = { inputs.gitRemote = it },
@@ -794,6 +809,8 @@ private fun ToolsSection(
     onRunTermux: (String) -> Unit
 ) {
     val s = LocalAppStrings.current
+    var elevenExpanded by rememberSaveable { mutableStateOf(false) }
+    var mcpExpanded by rememberSaveable { mutableStateOf(false) }
     SettingsSection(
         title = s.t("Инструменты и система", "Tools & system"),
         subtitle = s.t(
@@ -828,23 +845,45 @@ private fun ToolsSection(
             onRunTermux = onRunTermux
         )
         SettingsDivider()
-        ElevenLabsBlock(
-            hasElevenKey = state.hasElevenKey,
-            elevenError = state.elevenError,
-            voiceId = state.voiceId,
-            inputs = inputs,
-            onSelectVoice = onSelectVoice,
-            onPreviewVoice = onPreviewVoice,
-            onSaveElevenKey = onSaveElevenKey
-        )
+        // Тяжёлые поля ElevenLabs и MCP компонуются только по нажатию на заголовок,
+        // чтобы скролл секций не создавал десятки OutlinedTextField разом.
+        SettingsCollapsible(
+            title = s.t("Голосовой чат / ElevenLabs", "Voice chat / ElevenLabs"),
+            subtitle = s.t(
+                "Живые голоса ElevenLabs, ключ и встроенные Free API голоса",
+                "Live ElevenLabs voices, API key and built-in Free API voices"
+            ),
+            expanded = elevenExpanded,
+            onToggle = { elevenExpanded = !elevenExpanded }
+        ) {
+            ElevenLabsBlock(
+                hasElevenKey = state.hasElevenKey,
+                elevenError = state.elevenError,
+                voiceId = state.voiceId,
+                inputs = inputs,
+                onSelectVoice = onSelectVoice,
+                onPreviewVoice = onPreviewVoice,
+                onSaveElevenKey = onSaveElevenKey
+            )
+        }
         SettingsDivider()
-        McpBlock(
-            servers = state.mcpServers,
-            inputs = inputs,
-            onSaveMcp = onSaveMcp,
-            onDeleteMcp = onDeleteMcp,
-            onToggleMcp = onToggleMcp
-        )
+        SettingsCollapsible(
+            title = s.t("MCP-серверы", "MCP servers"),
+            subtitle = s.t(
+                "Streamable HTTP / SSE, токен в Android Keystore, таймаут 30 с",
+                "Streamable HTTP / SSE, token in Android Keystore, 30 s timeout"
+            ),
+            expanded = mcpExpanded,
+            onToggle = { mcpExpanded = !mcpExpanded }
+        ) {
+            McpBlock(
+                servers = state.mcpServers,
+                inputs = inputs,
+                onSaveMcp = onSaveMcp,
+                onDeleteMcp = onDeleteMcp,
+                onToggleMcp = onToggleMcp
+            )
+        }
     }
 }
 
@@ -1109,15 +1148,6 @@ private fun ElevenLabsBlock(
     onSaveElevenKey: (String) -> Unit
 ) {
     val s = LocalAppStrings.current
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Text(
-            s.t("Голосовой чат / ElevenLabs", "Voice chat / ElevenLabs"),
-            style = MaterialTheme.typography.titleSmall,
-            color = SubQText,
-            modifier = Modifier.weight(1f)
-        )
-        FreeApiBadge()
-    }
     Text(
         "Живые русские голоса ElevenLabs (eleven_flash_v2_5) с MP3-кэшем: повторные фразы " +
             "звучат мгновенно и бесплатно. Без ключа или сети жучок говорит системным TTS.",
@@ -1183,11 +1213,6 @@ private fun McpBlock(
     onToggleMcp: (Long, Boolean) -> Unit
 ) {
     val s = LocalAppStrings.current
-    Text(
-        s.t("MCP-серверы", "MCP servers"),
-        style = MaterialTheme.typography.titleSmall,
-        color = SubQText
-    )
     Text(
         "Удалённые MCP-серверы (Streamable HTTP / SSE). Инструменты подключаются на старт " +
             "хода и передаются модели только в режиме «Глубокое», чтобы не ломать Prefix Cache " +
@@ -1508,6 +1533,63 @@ private fun SectionGlyph(
                 )
             }
         }
+    }
+}
+
+/**
+ * Лёгкий сворачиваемый блок для тяжёлых наборов полей ввода: содержимое
+ * (OutlinedTextField и списки) компонуется только по явному нажатию, а не
+ * в момент прокрутки секций настроек.
+ */
+@Composable
+private fun SettingsCollapsible(
+    title: String,
+    subtitle: String,
+    expanded: Boolean,
+    onToggle: () -> Unit,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    Surface(
+        color = SubQSurfaceHigh.copy(alpha = 0.45f),
+        shape = RoundedCornerShape(12.dp),
+        border = BorderStroke(1.dp, SubQBorder.copy(alpha = 0.75f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onToggle)
+    ) {
+        Row(
+            Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(
+                    title,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = SubQText,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = SubQMuted,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Spacer(Modifier.width(8.dp))
+            Text(
+                if (expanded) "−" else "+",
+                style = MaterialTheme.typography.titleMedium,
+                color = SubQAccent
+            )
+        }
+    }
+    if (expanded) {
+        Column(
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+            content = content
+        )
     }
 }
 
