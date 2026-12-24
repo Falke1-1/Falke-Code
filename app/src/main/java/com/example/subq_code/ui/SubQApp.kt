@@ -8,11 +8,6 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.util.Log
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -356,12 +351,11 @@ fun SubQApp(viewModel: ChatViewModel = viewModel()) {
                         },
                         onStop = { viewModel.stop() }
                     )
-                    // Приборка прячется под клавиатурой и в полноэкранном голосовом чате.
-                    AnimatedVisibility(
-                        visible = !imeVisible,
-                        enter = slideInVertically { it } + fadeIn(),
-                        exit = slideOutVertically { it } + fadeOut()
-                    ) {
+                    // При открытой клавиатуре нижний бар вкладок мгновенно убирается из layout:
+                    // его высота и navigationBarsPadding() больше не складываются с imePadding()
+                    // в переходных кадрах, поэтому капсула ввода встаёт ровно на границу клавиатуры
+                    // без прыжка вверх и падения обратно.
+                    if (!imeVisible) {
                         FalkeGlassDock(
                             selected = dockTab,
                             onSelect = { tab ->
