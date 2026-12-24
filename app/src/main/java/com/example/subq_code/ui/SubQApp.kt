@@ -8,6 +8,11 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.util.Log
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -351,11 +356,20 @@ fun SubQApp(viewModel: ChatViewModel = viewModel()) {
                         },
                         onStop = { viewModel.stop() }
                     )
-                    // При открытой клавиатуре нижний бар вкладок мгновенно убирается из layout:
-                    // его высота и navigationBarsPadding() больше не складываются с imePadding()
-                    // в переходных кадрах, поэтому капсула ввода встаёт ровно на границу клавиатуры
-                    // без прыжка вверх и падения обратно.
-                    if (!imeVisible) {
+                    // Асимметричная анимация дока:
+                    // - клавиатура открывается: ExitTransition.None — док исчезает за 0 мс,
+                    //   его высота и navigationBarsPadding() не складываются с imePadding(),
+                    //   капсула ввода поднимается строго с клавиатурой без подскока;
+                    // - клавиатура закрывается: плавный fadeIn + expandVertically снизу (180 мс).
+                    AnimatedVisibility(
+                        visible = !imeVisible,
+                        enter = fadeIn(animationSpec = tween(180)) +
+                            expandVertically(
+                                animationSpec = tween(180),
+                                expandFrom = Alignment.Bottom
+                            ),
+                        exit = ExitTransition.None
+                    ) {
                         FalkeGlassDock(
                             selected = dockTab,
                             onSelect = { tab ->
