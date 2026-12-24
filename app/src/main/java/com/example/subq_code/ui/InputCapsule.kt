@@ -419,6 +419,8 @@ fun InputCapsule(
     contextTokens: Int,
     contextPercent: Float,
     contextLimit: Int,
+    /** Попадания в prompt cache в последнем запросе (0 — индикатор скрыт). */
+    cachedTokens: Int = 0,
     contextLayers: List<ContextLayer> = emptyList(),
     /** Стоимость активного чата по завершённым запросам и живая оценка стрима, USD. */
     costUsd: Double = 0.0,
@@ -469,6 +471,11 @@ fun InputCapsule(
     } else {
         ""
     }
+    // Cache 98% · Saved $0.18 — скрывается при 0% попаданий.
+    val cacheLabel = com.example.subq_code.data.PromptCachePolicy
+        .cacheIndicatorLabel(contextTokens, cachedTokens, savedUsd)
+        ?.let { " · $it" }
+        .orEmpty()
     Surface(color = Color.Transparent) {
         Column(
             Modifier
@@ -531,10 +538,10 @@ fun InputCapsule(
                                 s.t(
                                     "Контекст ${formatContextPercent(contextPercent)} · $tokensLabel / $limitLabel",
                                     "Context ${formatContextPercent(contextPercent)} · $tokensLabel / $limitLabel"
-                                ) + costLabel
+                                ) + costLabel + cacheLabel
                             } else {
                                 s.t("Контекст · $tokensLabel / $limitLabel", "Context · $tokensLabel / $limitLabel") +
-                                    costLabel
+                                    costLabel + cacheLabel
                             },
                             style = MaterialTheme.typography.labelSmall,
                             color = when {

@@ -11,7 +11,9 @@ data class ChatEntity(
     val title: String,
     val projectName: String,
     val createdAt: Long,
-    val updatedAt: Long
+    val updatedAt: Long,
+    /** Закреплённый чат всегда показывается вверху списка истории. */
+    val pinned: Boolean = false
 )
 
 @Entity(

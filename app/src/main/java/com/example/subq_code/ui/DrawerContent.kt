@@ -47,6 +47,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.subq_code.ui.theme.SubQAccent
@@ -59,17 +62,35 @@ import com.example.subq_code.ui.theme.SubQSurface
 import com.example.subq_code.ui.theme.SubQSurfaceHigh
 import com.example.subq_code.ui.theme.SubQText
 
+private val PushPinIcon: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "PushPin",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f
+    ).apply {
+        addPath(
+            pathData = PathParser().parsePathString(
+                "M16,9V4l1,0c0.55,0,1,-0.45,1,-1v0c0,-0.55,-0.45,-1,-1,-1H7C6.45,1,6,1.45,6,2v0" +
+                    "c0,0.55,0.45,1,1,1l1,0v5c0,1.66,-1.34,3,-3,3v2h5.2v8h1.6v-8H18v-2C16.34,12,15,10.66,15,9z"
+            ).toNodes(),
+            fill = SolidColor(Color.Black)
+        )
+    }.build()
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DrawerContent(
     state: ChatUiState,
     onNewChat: () -> Unit,
-    onDemo: () -> Unit,
     onVoiceChat: () -> Unit = {},
     onUsage: () -> Unit = {},
     onGithubIssues: () -> Unit = {},
     onSelectChat: (Long) -> Unit,
     onDeleteChat: (Long) -> Unit,
+    onTogglePin: (Long) -> Unit = {},
     onSelectProject: (String) -> Unit,
     onCreateProject: (String) -> Unit,
     onImportProject: () -> Unit
@@ -111,21 +132,6 @@ fun DrawerContent(
                 Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(8.dp))
                 Text(s.t("Новый чат", "New chat"))
-            }
-            Button(
-                onClick = onDemo,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = SubQSurfaceHigh,
-                    contentColor = SubQAccent
-                ),
-                shape = RoundedCornerShape(12.dp)
-            ) {
-                Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(8.dp))
-                Text(s.t("Демо-тест чата", "Demo chat"))
             }
             Spacer(Modifier.height(8.dp))
             // Стеклянная кнопка голосового чата.
@@ -285,6 +291,17 @@ fun DrawerContent(
                             style = MaterialTheme.typography.bodyMedium,
                             color = if (active) SubQAccent else SubQText
                         )
+                        IconButton(
+                            onClick = { onTogglePin(chat.id) },
+                            modifier = Modifier.size(30.dp)
+                        ) {
+                            Icon(
+                                PushPinIcon,
+                                contentDescription = if (chat.pinned) "Открепить чат" else "Закрепить чат",
+                                tint = if (chat.pinned) SubQAccent else SubQMuted.copy(alpha = 0.45f),
+                                modifier = Modifier.size(15.dp)
+                            )
+                        }
                         IconButton(
                             onClick = { onDeleteChat(chat.id) },
                             modifier = Modifier.size(28.dp)

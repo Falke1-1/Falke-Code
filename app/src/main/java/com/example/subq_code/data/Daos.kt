@@ -8,8 +8,11 @@ import kotlinx.coroutines.flow.Flow
 
 @Dao
 interface ChatDao {
-    @Query("SELECT * FROM chats ORDER BY updatedAt DESC")
+    @Query("SELECT * FROM chats ORDER BY pinned DESC, updatedAt DESC")
     fun observeChats(): Flow<List<ChatEntity>>
+
+    @Query("UPDATE chats SET pinned = :pinned WHERE id = :chatId")
+    suspend fun setPinned(chatId: Long, pinned: Boolean)
 
     @Query("SELECT * FROM chats WHERE id = :chatId")
     suspend fun getChat(chatId: Long): ChatEntity?

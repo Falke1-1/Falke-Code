@@ -1,5 +1,10 @@
 package com.example.subq_code.ui
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
@@ -57,13 +62,17 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
+import kotlinx.coroutines.launch
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -74,6 +83,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.subq_code.ui.theme.CodeFontFamily
@@ -105,6 +115,11 @@ fun ChatScreen(
     onRegenerate: () -> Unit = {},
     onPreview: (code: String, language: String) -> Unit = { _, _ -> },
     onOpenPullRequest: (String) -> Unit = {},
+    /** Сохранение отредактированного сообщения пользователя: ViewModel обрежет хвост и запустит новый ответ. */
+    onEditMessage: (Long, String) -> Unit = { _, _ -> },
+    /** Быстрый старт с пустого экрана без ключа. */
+    onGithubLogin: () -> Unit = {},
+    onOpenSettings: () -> Unit = {},
     /** Высота верхней стеклянной шапки: контент начинается под ней. */
     topInset: androidx.compose.ui.unit.Dp = 0.dp,
     /** Высота плавающего ввода и приборки: лента прокручивается под стеклом. */
@@ -112,6 +127,34 @@ fun ChatScreen(
 ) {
     val s = LocalAppStrings.current
     val listState = rememberLazyListState()
+    val coroutineScope = rememberCoroutineScope()
+    val rows = remember(state.messages) { buildChatRows(state.messages) }
+
+    // При открытии существующего чата один раз прыгаем в самый низ,
+    // когда сообщения именно этого чата уже загрузились из Room.
+    var pendingBottomChatId by remember { mutableStateOf<Long?>(null) }
+    LaunchedEffect(state.activeChatId) {
+        pendingBottomChatId = state.activeChatId
+    }
+    LaunchedEffect(state.activeChatId, state.messagesChatId, rows) {
+        val target = pendingBottomChatId ?: return@LaunchedEffect
+        if (target != state.activeChatId) return@LaunchedEffect
+        if (state.messagesChatId != target || rows.isEmpty()) return@LaunchedEffect
+        withFrameNanos { }
+        val last = listState.layoutInfo.totalItemsCount - 1
+        if (last >= 0) listState.scrollToItem(last)
+        pendingBottomChatId = null
+    }
+
+    val showJumpToBottom by remember {
+        derivedStateOf {
+            val info = listState.layoutInfo
+            val total = info.totalItemsCount
+            if (total == 0) return@derivedStateOf false
+            val lastVisible = info.visibleItemsInfo.lastOrNull()?.index ?: 0
+            lastVisible < total - 2
+        }
+    }
 
     LaunchedEffect(state.messages.size, state.streamingText.length, state.streamingReasoning.length) {
         // Держим низ ленты только если пользователь и так у нижнего края:
@@ -173,7 +216,6 @@ fun ChatScreen(
 
             Column(Modifier.fillMaxSize()) {
                 Spacer(Modifier.height(companionInset))
-                val rows = remember(state.messages) { buildChatRows(state.messages) }
                 val streamChunks = remember(state.streamingText) {
                     splitMarkdownChunks(state.streamingText)
                 }
@@ -196,13 +238,22 @@ fun ChatScreen(
                     verticalArrangement = Arrangement.spacedBy(0.dp)
                 ) {
                     if (state.messages.isEmpty() && !state.isStreaming) {
-                        item(key = "empty") { EmptyState() }
+                        item(key = "empty") {
+                            EmptyState(
+                                hasApiKey = state.hasApiKey,
+                                onGithubLogin = onGithubLogin,
+                                onOpenSettings = onOpenSettings
+                            )
+                        }
                     }
                     items(rows, key = { it.key }) { row ->
                         Column(Modifier.padding(bottom = if (row.isTail) 12.dp else 0.dp)) {
                             when (row) {
                                 is ChatRow.Single -> when (row.message.role) {
-                                    MessageRole.USER -> UserBubble(row.message)
+                                    MessageRole.USER -> UserBubble(
+                                        message = row.message,
+                                        onEdit = { newText -> onEditMessage(row.message.id, newText) }
+                                    )
                                     MessageRole.TOOL -> ToolMessageCard(row.message, onPreview)
                                     MessageRole.SUMMARY -> SummaryBubble(row.message)
                                     MessageRole.ASSISTANT -> AssistantBubble(row.message, onPreview)
@@ -290,7 +341,7 @@ fun ChatScreen(
                             }
                         }
                     }
-                    if (!state.isStreaming && state.messages.lastOrNull()?.role == MessageRole.ASSISTANT) {
+                    if (canRegenerateMessages(state.messages, state.isStreaming)) {
                         item(key = "regenerate") {
                             Row(
                                 Modifier.fillMaxWidth(),
@@ -315,6 +366,21 @@ fun ChatScreen(
                     }
                 }
             }
+
+            // Плавающая кнопка «вниз»: появляется, когда пользователь пролистал чат вверх.
+            JumpToBottomButton(
+                visible = showJumpToBottom,
+                bottomInset = bottomInset,
+                onClick = {
+                    coroutineScope.launch {
+                        val last = listState.layoutInfo.totalItemsCount - 1
+                        if (last >= 0) listState.animateScrollToItem(last)
+                    }
+                },
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(end = 16.dp, bottom = bottomInset + 12.dp)
+            )
 
             // Компаньон-плашка в левом верхнем углу: в неё садится жучок после перелёта.
             Box(
@@ -419,6 +485,39 @@ private fun buildChatRows(messages: List<UiMessage>): List<ChatRow> = buildList 
     }
 }
 
+/** Отдельный composable, чтобы не конфликтовать с ColumnScope.AnimatedVisibility. */
+@Composable
+private fun JumpToBottomButton(
+    visible: Boolean,
+    bottomInset: Dp,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    AnimatedVisibility(
+        visible = visible,
+        enter = fadeIn() + scaleIn(initialScale = 0.85f),
+        exit = fadeOut() + scaleOut(targetScale = 0.85f),
+        modifier = modifier
+    ) {
+        Surface(
+            color = SubQAccentSoft,
+            shape = CircleShape,
+            border = BorderStroke(1.dp, SubQAccent.copy(alpha = 0.65f)),
+            modifier = Modifier
+                .size(42.dp)
+                .clickable(onClick = onClick)
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Text(
+                    "↓",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = SubQAccent
+                )
+            }
+        }
+    }
+}
+
 @Composable
 private fun Banner(text: String, isError: Boolean, onDismiss: () -> Unit) {
     val s = LocalAppStrings.current
@@ -454,7 +553,11 @@ private fun Banner(text: String, isError: Boolean, onDismiss: () -> Unit) {
 }
 
 @Composable
-private fun EmptyState() {
+private fun EmptyState(
+    hasApiKey: Boolean,
+    onGithubLogin: () -> Unit,
+    onOpenSettings: () -> Unit
+) {
     val s = LocalAppStrings.current
     Column(
         modifier = Modifier
@@ -463,38 +566,65 @@ private fun EmptyState() {
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Spacer(Modifier.height(160.dp))
-        Spacer(Modifier.height(14.dp))
         Greeting()
-        Spacer(Modifier.height(10.dp))
-        Text(
-            s.t(
-                "Falke Code · мобильный ИИ-агент разработчика",
-                "Falke Code · mobile AI coding agent"
-            ),
-            style = MaterialTheme.typography.bodySmall,
-            fontFamily = SerifFontFamily,
-            fontWeight = FontWeight.Medium,
-            color = SubQMuted,
-            textAlign = TextAlign.Center
-        )
-        Spacer(Modifier.height(10.dp))
-        VersionBadge()
-        Spacer(Modifier.height(22.dp))
-        Text(
-            s.t(
-                "Спросите что-нибудь или попросите создать файлы проекта в песочнице.",
-                "Ask anything or request project files to be created in the sandbox."
-            ),
-            style = MaterialTheme.typography.bodyMedium,
-            color = SubQMuted,
-            textAlign = TextAlign.Center,
-            modifier = Modifier.padding(horizontal = 32.dp)
-        )
+        if (!hasApiKey) {
+            Spacer(Modifier.height(22.dp))
+            Surface(
+                color = SubQSurface.copy(alpha = 0.72f),
+                shape = RoundedCornerShape(20.dp),
+                border = BorderStroke(1.dp, SubQBorder),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+            ) {
+                Column(
+                    Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(9.dp)
+                ) {
+                    Text(
+                        s.t("Быстрый старт", "Quick start"),
+                        style = MaterialTheme.typography.titleMedium,
+                        color = SubQText
+                    )
+                    Button(
+                        onClick = onGithubLogin,
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = SubQAccent,
+                            contentColor = SubQBlack
+                        ),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Text(
+                            s.t(
+                                "Войти через GitHub — бесплатные модели",
+                                "Sign in with GitHub — free models"
+                            ),
+                            textAlign = TextAlign.Center
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = onOpenSettings,
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Text(
+                            s.t(
+                                "Настроить провайдера: RouterAI, SubQ, OpenRouter",
+                                "Configure provider: RouterAI, SubQ, OpenRouter"
+                            ),
+                            color = SubQAccent,
+                            textAlign = TextAlign.Center
+                        )
+                    }
+                }
+            }
+        }
     }
 }
 
 @Composable
-private fun UserBubble(message: UiMessage) {
+private fun UserBubble(message: UiMessage, onEdit: (String) -> Unit) {
     val parsed = remember(message.content) { runCatching { JSONArray(message.content) }.getOrNull() }
     val rawText = if (parsed != null) {
         buildString {
@@ -514,25 +644,82 @@ private fun UserBubble(message: UiMessage) {
     } else {
         0
     }
+    var editing by remember(message.id) { mutableStateOf(false) }
+    var draft by remember(message.id) { mutableStateOf(text) }
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
         Surface(
             color = SubQAccentSoft,
             shape = RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp, bottomEnd = 4.dp, bottomStart = 18.dp),
-            border = BorderStroke(1.dp, SubQAccentDim)
+            border = BorderStroke(1.dp, SubQAccentDim),
+            modifier = Modifier.fillMaxWidth(if (editing) 0.92f else 0.86f)
         ) {
             Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
-                SelectionContainer {
-                    Column {
-                        if (text.isNotBlank()) {
-                            Text(text, color = SubQText, style = MaterialTheme.typography.bodyLarge)
+                if (editing) {
+                    OutlinedTextField(
+                        value = draft,
+                        onValueChange = { draft = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        minLines = 2,
+                        maxLines = 6,
+                        textStyle = MaterialTheme.typography.bodyLarge.copy(color = SubQText),
+                        shape = RoundedCornerShape(12.dp)
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        TextButton(onClick = {
+                            draft = text
+                            editing = false
+                        }) {
+                            Text("Отмена", color = SubQMuted)
                         }
-                        if (images > 0) {
-                            Text(
-                                "📎 $images изображение(й)",
-                                color = SubQAccent,
-                                style = MaterialTheme.typography.labelSmall
-                            )
+                        TextButton(
+                            onClick = {
+                                val trimmed = draft.trim()
+                                if (trimmed.isNotEmpty()) {
+                                    onEdit(trimmed)
+                                    editing = false
+                                }
+                            }
+                        ) {
+                            Text("Сохранить", color = SubQAccent)
                         }
+                    }
+                } else {
+                    SelectionContainer {
+                        Column {
+                            if (text.isNotBlank()) {
+                                Text(text, color = SubQText, style = MaterialTheme.typography.bodyLarge)
+                            }
+                            if (images > 0) {
+                                Text(
+                                    "📎 $images изображение(й)",
+                                    color = SubQAccent,
+                                    style = MaterialTheme.typography.labelSmall
+                                )
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(2.dp))
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End
+                    ) {
+                        Text(
+                            "Изменить",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = SubQMuted,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .clickable {
+                                    draft = text
+                                    editing = true
+                                }
+                                .padding(horizontal = 4.dp, vertical = 3.dp)
+                        )
                     }
                 }
             }

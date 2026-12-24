@@ -58,6 +58,19 @@ enum class ProviderProfile(
             "moonshotai/moonshot-v1-auto"
         )
     ),
+    ROUTERAI(
+        id = "routerai",
+        label = "RouterAI",
+        // Официальный сайт и API: https://routerai.ru (API работает на /api/v1,
+        // LlmClient сам добавляет этот префикс для домена routerai.ru).
+        defaultBaseUrl = "https://routerai.ru",
+        defaultModel = "deepseek/deepseek-v4.1-flash-1214",
+        quickModels = listOf(
+            "deepseek/deepseek-v4.1-flash-1214",
+            "openai/gpt-4o-mini",
+            "anthropic/claude-sonnet-4.5"
+        )
+    ),
     CUSTOM(
         id = "custom",
         label = "Custom",

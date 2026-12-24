@@ -61,6 +61,31 @@ class ThinkingModeClassifierTest {
     }
 
     @Test
+    fun autoGoesDeepForAppLaunchFilesGitTermuxAndSystem() {
+        listOf(
+            "Открой приложение Телеграм",
+            "Запусти калькулятор",
+            "открой файл настроек",
+            "Запусти javac в Termux",
+            "покажи системные настройки",
+            "сделай git status и коммит",
+            "open camera app",
+            "launch settings",
+            "создай папку проекта и файл",
+            "запусти Gradle test"
+        ).forEach { text ->
+            val plan = TurnPlanner.plan(ThinkingMode.AUTO, text)
+            assertEquals("Request must be DEEP: $text", RequestProfile.DEEP, plan.profile)
+            assertEquals("Full tools required: $text", ToolScope.FULL, plan.toolScope)
+        }
+        // Обычный диалог и поиск без запуска приложений остаются быстрыми.
+        assertEquals(
+            RequestProfile.FAST,
+            ThinkingModeClassifier.resolve(ThinkingMode.AUTO, "Привет! Как дела?")
+        )
+    }
+
+    @Test
     fun autoGoesDeepWhenFilesOrPhotosAreAttached() {
         assertEquals(RequestProfile.DEEP, ThinkingModeClassifier.resolve(ThinkingMode.AUTO, "Что тут?", 1))
         assertTrue(ThinkingModeClassifier.needsDeep("просто текст", 1))

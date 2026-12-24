@@ -31,7 +31,16 @@ object ThinkingModeClassifier {
         "gradle", "android", "kotlin", "java", "python", "javascript", "typescript",
         "xml", "json", "sql", "bash", "shell", "терминал", "terminal", "рефактор",
         "исправ", "debug", "api", "http", "base url", "docx", "xlsx", "pptx",
-        "read_file", "write_file", "edit_file", "run_shell", "tool", "инструмент"
+        "read_file", "write_file", "edit_file", "run_shell", "tool", "инструмент",
+        // Запуск/открытие приложений и работа с системой/файлами/Git/Termux
+        // всегда требуют полного набора инструментов, а не лёгкого режима.
+        "открой", "откры", "запуст", "приложени", "приложение",
+        "open ", "launch", "start ", "run ", "app ", "system",
+        "termux", "термукс", "систем", "устройств", "настройк",
+        "файл", "папк", "диск", "usb", "otg", "shell", "команд",
+        "git", "коммит", "commit", "ветк", "branch", "push", "pull", "clone", "клон",
+        "pull request", "read_file", "write_file", "edit_file",
+        "run_shell", "run_termux"
     )
 
     private val codeFilePattern = Regex(

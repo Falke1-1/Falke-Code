@@ -16,7 +16,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         RequestTelemetryEntity::class,
         McpServerEntity::class
     ],
-    version = 5,
+    version = 6,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -112,6 +112,18 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * v4.2: закрепление чатов. Только ADD COLUMN с дефолтом 0 —
+         * все существующие чаты, сообщения и настройки сохраняются.
+         */
+        internal val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "ALTER TABLE `chats` ADD COLUMN `pinned` INTEGER NOT NULL DEFAULT 0"
+                )
+            }
+        }
+
         fun get(context: Context): AppDatabase = instance ?: synchronized(this) {
             instance ?: build(context.applicationContext).also { instance = it }
         }
@@ -119,7 +131,13 @@ abstract class AppDatabase : RoomDatabase() {
         /** Если файловая база не открылась (повреждение/права), работаем на in-memory базе. */
         private fun build(context: Context): AppDatabase = runCatching {
             Room.databaseBuilder(context, AppDatabase::class.java, "subq_code.db")
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+                .addMigrations(
+                    MIGRATION_1_2,
+                    MIGRATION_2_3,
+                    MIGRATION_3_4,
+                    MIGRATION_4_5,
+                    MIGRATION_5_6
+                )
                 .build()
         }.getOrElse { error ->
             Log.e("FalkeDatabase", "Не удалось открыть базу, использую in-memory", error)

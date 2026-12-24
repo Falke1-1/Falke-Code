@@ -214,10 +214,6 @@ fun SubQApp(viewModel: ChatViewModel = viewModel()) {
                     viewModel.newChat()
                     scope.launch { drawerState.close() }
                 },
-                onDemo = {
-                    viewModel.startDemo()
-                    scope.launch { drawerState.close() }
-                },
                 onVoiceChat = {
                     showVoiceChat = true
                     scope.launch { drawerState.close() }
@@ -236,6 +232,7 @@ fun SubQApp(viewModel: ChatViewModel = viewModel()) {
                     scope.launch { drawerState.close() }
                 },
                 onDeleteChat = { id -> viewModel.deleteChat(id) },
+                onTogglePin = { id -> viewModel.toggleChatPinned(id) },
                 onSelectProject = { name -> viewModel.selectProject(name) },
                 onCreateProject = { name -> viewModel.createProject(name) },
                 onImportProject = { treePicker.launch(null) }
@@ -275,6 +272,15 @@ fun SubQApp(viewModel: ChatViewModel = viewModel()) {
                     onRegenerate = { viewModel.regenerate() },
                     onPreview = { code, language -> preview = PreviewContent(code, language) },
                     onOpenPullRequest = { url -> openExternalUrl(context, url) },
+                    onEditMessage = { id, text -> viewModel.editUserMessage(id, text) },
+                    onGithubLogin = {
+                        viewModel.openOnboarding()
+                        viewModel.startGithubLogin()
+                    },
+                    onOpenSettings = {
+                        viewModel.refreshAccessState()
+                        showSettings = true
+                    },
                     topInset = topBarHeight,
                     bottomInset = bottomOverlayHeight
                 )
@@ -325,6 +331,7 @@ fun SubQApp(viewModel: ChatViewModel = viewModel()) {
                         contextTokens = state.contextTokens,
                         contextPercent = state.contextPercent,
                         contextLimit = state.contextLimit,
+                        cachedTokens = state.lastCachedTokens,
                         contextLayers = state.contextLayers,
                         costUsd = state.chatCostUsd,
                         liveCostUsd = state.liveCostUsd,

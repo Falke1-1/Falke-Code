@@ -477,6 +477,7 @@ private fun GitProjectFields(
         onValueChange = { inputs.gitRemote = it },
         label = { Text("Git Remote URL (HTTPS)") },
         placeholder = { Text("https://github.com/user/repo.git") },
+        textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = CodeFontFamily),
         modifier = Modifier.fillMaxWidth(),
         singleLine = true,
         colors = subqFieldColors()
@@ -599,7 +600,7 @@ private fun AiSection(
             provider = state.provider
         )
         Text(
-            "Для SubQ, OpenRouter и Custom адрес можно изменить. Polza.ai использует https://api.polza.ai/api/v1.",
+            "Для SubQ, OpenRouter, RouterAI и Custom адрес можно изменить. Polza.ai использует https://api.polza.ai/api/v1.",
             style = MaterialTheme.typography.bodySmall,
             color = SubQMuted
         )

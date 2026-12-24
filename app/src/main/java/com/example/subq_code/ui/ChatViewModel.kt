@@ -45,6 +45,7 @@ import com.example.subq_code.data.ModelCatalog
 import com.example.subq_code.data.ModelPricing
 import com.example.subq_code.data.ProjectRepository
 import com.example.subq_code.data.ProviderProfile
+import com.example.subq_code.data.planUserMessageEdit
 import com.example.subq_code.data.ReasoningEffortPolicy
 import com.example.subq_code.data.PricingSettings
 import com.example.subq_code.data.RequestTelemetryCollector
@@ -179,6 +180,8 @@ data class LoopGuardPause(
 data class ChatUiState(
     val chats: List<ChatEntity> = emptyList(),
     val activeChatId: Long? = null,
+    /** ID чата, к которому относится текущий список [messages] (нуль при загрузке). */
+    val messagesChatId: Long? = null,
     val activeChatTitle: String = "",
     val messages: List<UiMessage> = emptyList(),
     val streamingText: String = "",
@@ -211,7 +214,6 @@ data class ChatUiState(
     val previewContent: String = "",
     val baseUrl: String = "",
     val hasApiKey: Boolean = false,
-    val demoMode: Boolean = false,
     val cachedModels: List<String> = emptyList(),
     /** Удалённые MCP-серверы из таблицы настроек. */
     val mcpServers: List<McpServerEntity> = emptyList(),
@@ -225,6 +227,10 @@ data class ChatUiState(
     val chatSavedUsd: Double = 0.0,
     /** Живая оценка текущего незавершённого запроса, USD. */
     val liveCostUsd: Double = 0.0,
+    /** Последний запрос: prompt-токены и попадания в кэш для индикатора Cache N% · Saved $X. */
+    val lastPromptTokens: Int = 0,
+    val lastCachedTokens: Int = 0,
+    val lastCacheHitPercent: Float = 0f,
     /** Реальные лимиты контекста, полученные от API для кэшированных моделей. */
     val cachedModelContexts: Map<String, Int> = emptyMap(),
     /**
@@ -348,7 +354,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     init {
         launchSafe {
             db.chatDao().observeChats().collect { chats ->
-                _state.update { it.copy(chats = chats) }
+                _state.update { it.copy(chats = sortChatsForDisplay(chats)) }
             }
         }
         launchSafe {
@@ -367,9 +373,11 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                 if (id == null) flowOf(emptyList()) else db.messageDao().observeMessages(id)
             }.collect { messages ->
                 val tokens = lastApiUsageTokens ?: estimateTokens(messages)
+                val loadedChatId = activeChatId.value
                 _state.update {
                     it.copy(
                         messages = messages.map { message -> message.toUi() },
+                        messagesChatId = loadedChatId,
                         contextTokens = tokens,
                         contextPercent = contextPercentFor(tokens, it.contextLimit)
                     )
@@ -515,16 +523,6 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch { createChat() }
     }
 
-    /** Включает офлайн-демо: новый чат отвечает без API-ключа и без траты токенов. */
-    fun startDemo() {
-        viewModelScope.launch {
-            createChat()
-            _state.update {
-                it.copy(demoMode = true, notice = "Демо-режим включён: ответ без API-ключа")
-            }
-        }
-    }
-
     private suspend fun createChat() {
         stop()
         lastApiUsageTokens = null
@@ -538,6 +536,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             it.copy(
                 activeChatId = id,
                 activeChatTitle = "Новый чат",
+                messagesChatId = null,
                 streamingText = "",
                 streamingReasoning = "",
                 streamingTools = emptyList(),
@@ -546,8 +545,10 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                 agentElapsedMs = 0L,
                 agentActions = emptyList(),
                 approval = null,
-                demoMode = false,
-                error = null
+                error = null,
+                lastPromptTokens = 0,
+                lastCachedTokens = 0,
+                lastCacheHitPercent = 0f
             )
         }
         chatApprovals.clear()
@@ -565,13 +566,16 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                 it.copy(
                     activeChatId = id,
                     activeChatTitle = chat?.title.orEmpty(),
+                    messagesChatId = null,
                     agentStage = "",
                     agentStartedAt = 0L,
                     agentElapsedMs = 0L,
                     agentActions = emptyList(),
                     approval = null,
-                    demoMode = false,
-                    error = null
+                    error = null,
+                    lastPromptTokens = 0,
+                    lastCachedTokens = 0,
+                    lastCacheHitPercent = 0f
                 )
             }
             chat?.projectName?.takeIf { it.isNotBlank() }?.let { selectProject(it) }
@@ -584,6 +588,38 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             if (_state.value.activeChatId == id) stop()
             db.chatDao().deleteChat(id)
             if (_state.value.activeChatId == id) createChat()
+        }
+    }
+
+    /** Закрепляет/открепляет чат: Room-flow сразу пересортирует список (pinned сверху). */
+    fun toggleChatPinned(chatId: Long) {
+        val current = _state.value.chats.firstOrNull { it.id == chatId } ?: return
+        viewModelScope.launch {
+            db.chatDao().setPinned(chatId, !current.pinned)
+        }
+    }
+
+    /**
+     * Редактирование своего сообщения: текст заменяется (фото сохраняются),
+     * все сообщения ниже удаляются, затем сразу запускается новый ответ ИИ.
+     */
+    fun editUserMessage(messageId: Long, newText: String) {
+        val text = newText.trim()
+        if (text.isEmpty()) return
+        val chatId = activeChatId.value ?: _state.value.activeChatId ?: return
+        if (_state.value.isStreaming) stop()
+        viewModelScope.launch {
+            val history = db.messageDao().getMessages(chatId)
+            val plan = planUserMessageEdit(history, messageId, text) ?: return@launch
+            db.messageDao().updateMessageContent(plan.messageId, plan.updatedContent)
+            if (plan.deleteIdsAfter.isNotEmpty()) {
+                db.messageDao().deleteMessagesByIds(plan.deleteIdsAfter)
+            }
+            lastApiUsageTokens = null
+            _state.update {
+                it.copy(lastPromptTokens = 0, lastCachedTokens = 0, lastCacheHitPercent = 0f)
+            }
+            regenerate()
         }
     }
 
@@ -701,7 +737,6 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                 contextPercent = contextPercentFor(it.contextTokens, limit),
                 baseUrl = settings.baseUrl(provider),
                 hasApiKey = settings.hasApiKey(provider),
-                demoMode = false,
                 notice = "Настройки ${provider.label} сохранены"
             )
         }
@@ -758,14 +793,23 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                 "${row.providerId}|${row.modelId}" to row.pricing()
             }
             // Живым списком считается только реально полученный /models (не пресеты).
-            val remoteByProvider = if (cached.isEmpty()) {
-                emptyMap()
-            } else {
-                mapOf(provider.id to cached.map { it.modelId })
-            }
-            val contextsByKey = cached
+            // Загружаем кэш всех провайдеров, чтобы вкладки работали офлайн по ID провайдера.
+            val remoteByProvider = allRows
+                .filterNot {
+                    it.providerId == ProviderProfile.SUBQ.id &&
+                        it.modelId in ModelCatalog.LEGACY_SUBQ_MODEL_IDS
+                }
+                .groupBy { it.providerId }
+                .mapValues { (_, list) -> list.map { it.modelId } }
+                .toMutableMap()
+            if (cached.isEmpty()) remoteByProvider.remove(provider.id)
+            val contextsByKey = allRows
+                .filterNot {
+                    it.providerId == ProviderProfile.SUBQ.id &&
+                        it.modelId in ModelCatalog.LEGACY_SUBQ_MODEL_IDS
+                }
                 .mapNotNull { row ->
-                    row.contextLength.takeIf { it > 0 }?.let { "${provider.id}|${row.modelId}" to it }
+                    row.contextLength.takeIf { it > 0 }?.let { "${row.providerId}|${row.modelId}" to it }
                 }
                 .toMap()
             _state.update { state ->
@@ -1336,6 +1380,32 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         settings.savePricingSettings(value)
         _state.update { it.copy(pricing = value) }
         recomputeChatCost()
+    }
+
+    /**
+     * Обновляет контекст и индикатор кэша по usage-чанку:
+     * prompt_tokens и нормализованные cached_tokens (cache_read_input_tokens и др.).
+     */
+    private fun applyUsageChunk(chunk: StreamChunk) {
+        val prompt = chunk.promptTokens
+        val cached = chunk.cachedTokens
+        if (prompt == null && cached == null) return
+        if (prompt != null) lastApiUsageTokens = prompt
+        _state.update { st ->
+            val promptTokens = prompt ?: st.lastPromptTokens
+            val cachedTokens = if (prompt != null) (cached ?: 0) else (cached ?: st.lastCachedTokens)
+            val hit = com.example.subq_code.data.PromptCachePolicy.cacheHitPercent(
+                promptTokens, cachedTokens
+            )
+            st.copy(
+                contextTokens = prompt ?: st.contextTokens,
+                contextPercent = prompt?.let { contextPercentFor(it, st.contextLimit) }
+                    ?: st.contextPercent,
+                lastPromptTokens = promptTokens,
+                lastCachedTokens = cachedTokens,
+                lastCacheHitPercent = hit
+            )
+        }
     }
 
     /** Живая оценка текущего стрима, чтобы бейдж менялся до завершения запроса. */
@@ -2098,19 +2168,17 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         val apiKey = settings.apiKey(provider).trim()
         val baseUrl = settings.baseUrl(provider).trim()
         val model = settings.selectedModel(provider).trim()
-        // Демо запускается только явно (кнопка «Демо-тест чата»), а не вместо реального API.
-        val demo = snapshot.demoMode
-        if (!demo && apiKey.isEmpty()) {
+        if (apiKey.isEmpty()) {
             _state.update {
                 it.copy(error = "Укажите API-ключ в Настройках для ${provider.label}")
             }
             return
         }
-        if (!demo && baseUrl.isBlank()) {
+        if (baseUrl.isBlank()) {
             _state.update { it.copy(error = "Укажите Base URL для ${provider.label}") }
             return
         }
-        if (!demo && model.isBlank()) {
+        if (model.isBlank()) {
             _state.update { it.copy(error = "Выберите модель для ${provider.label}") }
             return
         }
@@ -2127,7 +2195,6 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             baseUrl = baseUrl,
             apiKey = apiKey,
             model = model,
-            demo = demo,
             insertUser = true
         )
     }
@@ -2157,7 +2224,6 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             baseUrl = baseUrl,
             apiKey = apiKey,
             model = model,
-            demo = false,
             insertUser = false
         )
     }
@@ -2195,14 +2261,13 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         baseUrl: String,
         apiKey: String,
         model: String,
-        demo: Boolean,
         insertUser: Boolean
     ) {
         val projectName = _state.value.projectName
         val voiceTurn = _state.value.voiceMode
         partialAnswer.clear()
         streamJob = viewModelScope.launch {
-            if (!demo && _state.value.contextPercent >= AUTO_COMPRESS_THRESHOLD) {
+            if (_state.value.contextPercent >= AUTO_COMPRESS_THRESHOLD) {
                 _state.update { it.copy(status = "Контекст заполнен · автоматическое сжатие…") }
                 if (!compressContextInternal()) {
                     _state.update { it.copy(isStreaming = false, status = null) }
@@ -2240,13 +2305,6 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             }
             var completed = false
             try {
-                if (demo) {
-                    // Демо одноразовое: следующее сообщение снова идёт в реальный API.
-                    _state.update { it.copy(demoMode = false) }
-                    runDemoStream(chatId, now)
-                    completed = true
-                    return@launch
-                }
                 val mounts = ExternalStorage.mounts(getApplication())
                 val executor = ToolExecutor(
                     projects.projectDir(projectName),
@@ -2328,18 +2386,11 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                     val telemetry = RequestTelemetryCollector(chatId, provider.id, model, requestStartedAt)
                     val result = runWithRetry(
                         baseUrl, apiKey, model, payload, toolsForTurn, turnPlan.reasoningEffort,
-                        fastMode = _state.value.voiceMode
+                        fastMode = _state.value.voiceMode,
+                        chatId = chatId
                     ) { chunk ->
                         telemetry.onChunk(chunk, System.currentTimeMillis())
-                        chunk.promptTokens?.let { tokens ->
-                            lastApiUsageTokens = tokens
-                            _state.update { st ->
-                                st.copy(
-                                    contextTokens = tokens,
-                                    contextPercent = contextPercentFor(tokens, st.contextLimit)
-                                )
-                            }
-                        }
+                        applyUsageChunk(chunk)
                         chunk.content?.let {
                             textBuf.append(it)
                             partialAnswer.append(it)
@@ -2655,18 +2706,11 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                     // tools = emptyList(): провайдер не получает описаний инструментов.
                     val result = runWithRetry(
                         baseUrl, apiKey, model, payload, JSONArray(), null,
-                        fastMode = _state.value.voiceMode
+                        fastMode = _state.value.voiceMode,
+                        chatId = chatId
                     ) { chunk ->
                         finalTelemetry.onChunk(chunk, System.currentTimeMillis())
-                        chunk.promptTokens?.let { tokens ->
-                            lastApiUsageTokens = tokens
-                            _state.update { st ->
-                                st.copy(
-                                    contextTokens = tokens,
-                                    contextPercent = contextPercentFor(tokens, st.contextLimit)
-                                )
-                            }
-                        }
+                        applyUsageChunk(chunk)
                         chunk.content?.let {
                             finalText.append(it)
                             partialAnswer.append(it)
@@ -2734,9 +2778,9 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             } catch (e: Exception) {
                 _state.update { it.copy(error = "Ошибка: ${e.message ?: e.javaClass.simpleName}") }
             } finally {
-                // Перебили жучка посреди ответа: недописанный текст всё равно
-                // сохраняется в чат, чтобы он не пропал вместе с потоком.
-                if (!completed && voiceTurn && partialAnswer.isNotBlank()) {
+                // Перебили жучка посреди ответа или сеть оборвалась: недописанный текст
+                // всё равно сохраняется в чат, чтобы его можно было перегенерировать.
+                if (!completed && partialAnswer.isNotBlank()) {
                     val text = partialAnswer.toString().trim()
                     partialAnswer.clear()
                     withContext(NonCancellable) {
@@ -2853,69 +2897,6 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         else -> "Работаю с инструментом…"
     }
 
-    // ---------------- Офлайн-демо ----------------
-
-    private suspend fun runDemoStream(chatId: Long, startedAt: Long) {
-        val demoTitle = "Демо-агент: рефакторинг парсера и генерация тестов Kotlin/Python"
-        db.chatDao().updateChat(chatId, demoTitle, startedAt)
-        _state.update { it.copy(activeChatTitle = demoTitle) }
-
-        val response = DEMO_RESPONSE.trimIndent()
-        val chunks = Regex("\\S+\\s*").findAll(response).map { it.value }.toList()
-        val baseTokens = estimateTokens(db.messageDao().getMessages(chatId))
-        val shown = StringBuilder()
-
-        _state.update { it.copy(status = "Демо-режим · анализирую запрос…") }
-        delay(700)
-        chunks.forEachIndexed { index, chunk ->
-            shown.append(chunk)
-            if (_state.value.voiceMode) {
-                voiceStreamer.append(chunk) { sentence ->
-                    _voiceReplies.tryEmit(VoiceReplyEvent.Say(sentence, voiceRound))
-                }
-            }
-            val tokens = baseTokens + shown.length / 4
-            _state.update {
-                it.copy(
-                    streamingText = shown.toString(),
-                    contextTokens = tokens,
-                    contextPercent = contextPercentFor(tokens, it.contextLimit)
-                )
-            }
-            if (index == chunks.size / 3) {
-                _state.update { it.copy(status = "Демо-режим · пишу код…") }
-            }
-            delay(24L)
-        }
-
-        _state.update {
-            it.copy(
-                status = "Демо-режим · создаю тестовый файл…",
-                streamingTools = listOf(
-                    ToolCard(0, DEMO_TOOL_NAME, DEMO_TOOL_ARGS, DEMO_TOOL_RESULT)
-                )
-            )
-        }
-        delay(1400)
-
-        val finishedAt = System.currentTimeMillis()
-        db.messageDao().insertMessage(
-            MessageEntity(chatId = chatId, role = "assistant", content = response, createdAt = finishedAt)
-        )
-        db.messageDao().insertMessage(
-            MessageEntity(
-                chatId = chatId,
-                role = "tool",
-                content = DEMO_TOOL_RESULT,
-                toolName = DEMO_TOOL_NAME,
-                toolArgs = DEMO_TOOL_ARGS,
-                toolResult = DEMO_TOOL_RESULT,
-                createdAt = finishedAt + 1
-            )
-        )
-        _state.update { it.copy(streamingTools = emptyList()) }
-    }
-
     // ---------------- Сжатие контекста ----------------
 
     fun compressContext() {
@@ -2986,7 +2967,9 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                 )
             }
             val summary = StringBuilder()
-            val result = runWithRetry(baseUrl, apiKey, model, payload, null, null) { chunk ->
+            val result = runWithRetry(
+                baseUrl, apiKey, model, payload, null, null, chatId = chatId
+            ) { chunk ->
                 chunk.content?.let { summary.append(it) }
             }
             if (result.isFailure) {
@@ -3044,12 +3027,17 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         reasoningEffort: String?,
         /** Голосовой чат: без долгих повторов и с коротким таймаутом первого токена. */
         fastMode: Boolean = false,
+        /** ID чата для стабильного prompt_cache_key. */
+        chatId: Long? = null,
         onChunk: (StreamChunk) -> Unit
     ): Result<Unit> {
         val delays = if (fastMode) emptyList() else listOf(2_000L, 5_000L, 12_000L)
         var attempt = 0
         // Модель, единожды ответившая 400 на reasoning_effort, больше его не получает.
         var effort = if (model in reasoningUnsupportedModels) null else reasoningEffort
+        // OpenCode-style prompt cache: стабильный ключ сессии + ephemeral breakpoints.
+        // Если провайдер отверг разметку кэша (400), один раз повторяем без неё.
+        var promptCacheEnabled = true
         while (true) {
             gate.acquire()
             var emitted = false
@@ -3060,7 +3048,13 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                 messages = messages,
                 tools = tools,
                 reasoningEffort = effort,
-                fastMode = fastMode
+                fastMode = fastMode,
+                promptCacheKey = if (promptCacheEnabled) {
+                    com.example.subq_code.data.PromptCachePolicy.sessionCacheKey(chatId)
+                } else {
+                    null
+                },
+                promptCacheBreakpoints = promptCacheEnabled
             ) { chunk ->
                 emitted = true
                 onChunk(chunk)
@@ -3077,6 +3071,10 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             ) {
                 reasoningUnsupportedModels += model
                 effort = null
+                continue
+            }
+            if (http != null && http.code == 400 && promptCacheEnabled) {
+                promptCacheEnabled = false
                 continue
             }
             if (http != null && http.retryable && !emitted && attempt < delays.size) {
@@ -3427,38 +3425,6 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                 "(1–3 предложения). Без эмодзи и смайликов, без списков со звёздочками, " +
                 "без markdown-таблиц и без кода. Если нужен код, назови файл и суть " +
                 "изменения одной фразой."
-
-        private const val DEMO_TOOL_NAME = "write_file"
-        private const val DEMO_TOOL_ARGS =
-            "{\"path\":\"app/src/test/DemoParserTest.kt\",\"language\":\"kotlin\"}"
-        private const val DEMO_TOOL_RESULT =
-            "Создан app/src/test/DemoParserTest.kt · 24 строки · тест на граничные случаи"
-        private val DEMO_RESPONSE = """
-## Демо-ответ Falke Code
-
-Это офлайн-демо: API-ключ не нужен, токены не тратятся. Я разобрал запрос как настоящий агент и подготовил результат.
-
-**План:**
-- Прочитал структуру проекта и нашёл точку входа.
-- Выполнил безопасный рефакторинг парсера.
-- Добавил тест на граничные случаи и создал файл в песочнице.
-
-```kotlin
-data class DemoResult(val ok: Boolean, val tokens: Int)
-
-fun parseDemo(input: String): DemoResult {
-    val tokens = input.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
-    return DemoResult(ok = tokens.isNotEmpty(), tokens = tokens.size)
-}
-```
-
-```python
-def summarize(items: list[str]) -> dict[str, int]:
-    return {"count": len(items), "chars": sum(len(i) for i in items)}
-```
-
-Готово: тестовый файл app/src/test/DemoParserTest.kt создан, контекст обновлён.
-        """
 
         /**
          * Многошаговые задачи доводятся до конца за один ход: агент не имеет права

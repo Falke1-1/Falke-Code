@@ -181,10 +181,36 @@ object ModelCatalog {
         )
     )
 
+    /** RouterAI: реальные модели каталога routerai.ru (резервный пресет до GET /models). */
+    private val routerAi = listOf(
+        ModelOption(
+            "deepseek/deepseek-v4.1-flash-1214",
+            "DeepSeek V4.1 Flash",
+            "Быстрая универсальная",
+            ModelCategory.CHAT,
+            contextWindow = CONTEXT_WINDOW_1M
+        ),
+        ModelOption(
+            "openai/gpt-4o-mini",
+            "GPT-4o mini",
+            "Лёгкая и быстрая",
+            ModelCategory.CHAT,
+            contextWindow = CONTEXT_WINDOW_128K
+        ),
+        ModelOption(
+            "anthropic/claude-sonnet-4.5",
+            "Claude Sonnet 4.5",
+            "Код и рассуждения",
+            ModelCategory.CODE,
+            contextWindow = CONTEXT_WINDOW_200K
+        )
+    )
+
     fun forProvider(provider: ProviderProfile): List<ModelOption> = when (provider) {
         ProviderProfile.SUBQ -> subq
         ProviderProfile.OPENROUTER -> openRouter
         ProviderProfile.POLZA, ProviderProfile.CUSTOM -> general
+        ProviderProfile.ROUTERAI -> routerAi
     }
 
     /**

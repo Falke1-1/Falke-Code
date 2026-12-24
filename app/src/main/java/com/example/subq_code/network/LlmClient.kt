@@ -317,18 +317,36 @@ class LlmClient {
         reasoningEffort: String?,
         /** Голосовой чат: короткие таймауты, чтобы ответ не ждался минуту. */
         fastMode: Boolean = false,
+        /** Стабильный идентификатор сессии для OpenAI-совместимого prompt_cache_key. */
+        promptCacheKey: String? = null,
+        /** Расставлять ephemeral cache_control на system, последний tool и хвост истории. */
+        promptCacheBreakpoints: Boolean = false,
         onChunk: (StreamChunk) -> Unit
     ): Result<Unit> = withContext(Dispatchers.IO) {
         val batcher = SseChunkBatcher(sink = onChunk)
         fun emitChunk(chunk: StreamChunk) = batcher.accept(chunk)
         try {
             val url = endpoint(baseUrl)
+            // OpenCode-style ephemeral breakpoints (system → last tool → last 2 messages).
+            val decorated = if (promptCacheBreakpoints) {
+                com.example.subq_code.data.PromptCachePolicy.decorateRequest(messages, tools)
+            } else {
+                null
+            }
+            val requestMessages = decorated?.messages ?: messages
+            val requestTools = decorated?.tools ?: tools
             val body = JSONObject().apply {
                 put("model", model)
-                put("messages", messages)
+                put("messages", requestMessages)
                 put("stream", true)
                 put("temperature", temperatureFor(model))
-                if (tools != null && tools.length() > 0) put("tools", tools)
+                if (requestTools != null && requestTools.length() > 0) put("tools", requestTools)
+                promptCacheKey?.takeIf { it.isNotBlank() }?.let {
+                    put(
+                        "prompt_cache_key",
+                        it.take(com.example.subq_code.data.PromptCachePolicy.CACHE_KEY_MAX_LENGTH)
+                    )
+                }
                 reasoningEffort?.takeIf { it.isNotBlank() }?.let {
                     put("reasoning_effort", it.lowercase())
                 }
@@ -449,60 +467,18 @@ class LlmClient {
      */
     private fun parseUsage(obj: JSONObject): StreamChunk? {
         val usage = obj.optJSONObject("usage") ?: return null
-        val prompt = if (usage.has("prompt_tokens") && !usage.isNull("prompt_tokens")) {
-            usage.optInt("prompt_tokens", 0)
-        } else {
-            0
-        }
-        val total = if (usage.has("total_tokens") && !usage.isNull("total_tokens")) {
-            usage.optInt("total_tokens", 0)
-        } else {
-            0
-        }
-        val completion = if (usage.has("completion_tokens") && !usage.isNull("completion_tokens")) {
-            usage.optInt("completion_tokens", 0)
-        } else {
-            0
-        }
-        // Prefix Cache провайдеры отдают по-разному: OpenAI-совместимые через
-        // prompt_tokens_details.cached_tokens, часть шлюзов плоским cached_tokens
-        // или cache_read_input_tokens.
-        val details = usage.optJSONObject("prompt_tokens_details")
-        val cached = when {
-            details != null && details.has("cached_tokens") && !details.isNull("cached_tokens") ->
-                details.optInt("cached_tokens", 0)
-            usage.has("cached_tokens") && !usage.isNull("cached_tokens") ->
-                usage.optInt("cached_tokens", 0)
-            usage.has("cache_read_input_tokens") && !usage.isNull("cache_read_input_tokens") ->
-                usage.optInt("cache_read_input_tokens", 0)
-            else -> 0
-        }
-        // Cache write: Anthropic-совместимые шлюзы и OpenAI-подобные details.
-        val cacheWrite = when {
-            details != null && details.has("cache_creation_tokens") && !details.isNull("cache_creation_tokens") ->
-                details.optInt("cache_creation_tokens", 0)
-            usage.has("cache_creation_input_tokens") && !usage.isNull("cache_creation_input_tokens") ->
-                usage.optInt("cache_creation_input_tokens", 0)
-            usage.has("cache_write_tokens") && !usage.isNull("cache_write_tokens") ->
-                usage.optInt("cache_write_tokens", 0)
-            usage.has("cache_write_input_tokens") && !usage.isNull("cache_write_input_tokens") ->
-                usage.optInt("cache_write_input_tokens", 0)
-            else -> 0
-        }
-        if (prompt <= 0 && total <= 0) return null
-        // Приоритет 1: готовая стоимость из usage (OpenRouter, Polza и др.).
-        val cost = when {
-            usage.has("cost") && !usage.isNull("cost") -> usage.optDouble("cost", 0.0)
-            usage.has("total_cost") && !usage.isNull("total_cost") -> usage.optDouble("total_cost", 0.0)
-            else -> 0.0
-        }
+        // Единая нормализация кэша: prompt_tokens_details.cached_tokens,
+        // input_tokens_details.cached_tokens, flat cached_tokens, cache_read_input_tokens,
+        // prompt_cache_hit_tokens и cache write/creation поля.
+        val normalized = com.example.subq_code.data.PromptCachePolicy.normalizeUsage(usage)
+            ?: return null
         return StreamChunk(
-            promptTokens = prompt.takeIf { it > 0 },
-            cachedTokens = cached.takeIf { it > 0 },
-            cacheWriteTokens = cacheWrite.takeIf { it > 0 },
-            completionTokens = completion.takeIf { it > 0 },
-            totalTokens = total.takeIf { it > 0 },
-            costUsd = cost.takeIf { it > 0.0 }
+            promptTokens = normalized.promptTokens.takeIf { it > 0 },
+            cachedTokens = normalized.cachedTokens.takeIf { it > 0 },
+            cacheWriteTokens = normalized.cacheWriteTokens.takeIf { it > 0 },
+            completionTokens = normalized.completionTokens.takeIf { it > 0 },
+            totalTokens = normalized.totalTokens.takeIf { it > 0 },
+            costUsd = normalized.costUsd.takeIf { it > 0.0 }
         )
     }
 
@@ -566,11 +542,27 @@ class LlmClient {
     }
 
     private fun endpoint(baseUrl: String): String {
-        val trimmed = baseUrl.trim().trimEnd('/')
+        val trimmed = normalizeBaseUrl(baseUrl)
         require(trimmed.startsWith("http://") || trimmed.startsWith("https://")) {
             "Некорректный Base URL: укажите адрес вида https://api.example.com/v1"
         }
         return if (trimmed.endsWith("/chat/completions")) trimmed else "$trimmed/chat/completions"
+    }
+
+    /**
+     * RouterAI в настройках указывается как https://routerai.ru, а его официальный
+     * API (routerai.ru/docs) живёт под /api/v1: добавляем префикс автоматически.
+     */
+    internal fun normalizeBaseUrl(baseUrl: String): String {
+        val trimmed = baseUrl.trim().trimEnd('/')
+        return if (
+            trimmed.equals("https://routerai.ru", ignoreCase = true) ||
+            trimmed.equals("http://routerai.ru", ignoreCase = true)
+        ) {
+            "$trimmed/api/v1"
+        } else {
+            trimmed
+        }
     }
 
     /**
@@ -717,7 +709,7 @@ class LlmClient {
     }
 
     private fun modelsEndpoint(baseUrl: String): String {
-        val trimmed = baseUrl.trim().trimEnd('/')
+        val trimmed = normalizeBaseUrl(baseUrl)
         require(trimmed.startsWith("http://") || trimmed.startsWith("https://")) {
             "Некорректный Base URL: укажите адрес вида https://api.example.com/v1"
         }

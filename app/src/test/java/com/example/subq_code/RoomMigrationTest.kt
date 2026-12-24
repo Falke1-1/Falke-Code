@@ -74,6 +74,18 @@ class RoomMigrationTest {
     }
 
     @Test
+    fun migration5To6AddsPinnedToChatsWithoutDroppingData() {
+        val recorder = SqlRecorder()
+        AppDatabase.MIGRATION_5_6.migrate(recorder.database())
+
+        val sql = recorder.statements.joinToString("\n")
+        assertTrue(sql.contains("ALTER TABLE `chats` ADD COLUMN `pinned` INTEGER NOT NULL DEFAULT 0"))
+        assertTrue(recorder.statements.all { it.trim().uppercase().startsWith("ALTER TABLE") })
+        assertFalse(sql.uppercase().contains("DROP TABLE"))
+        assertFalse(sql.uppercase().contains("DELETE"))
+    }
+
+    @Test
     fun telemetryTableHasAllReportedColumns() {
         val recorder = SqlRecorder()
         AppDatabase.MIGRATION_2_3.migrate(recorder.database())
