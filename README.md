@@ -78,6 +78,14 @@ The app is built around the **SubQ API** and the **SubQ Savant** family (`subq-s
 | **Termux runner** | Both an agent tool (`run_termux`) and a «Запустить в Termux» button execute `javac`, `python`, `./gradlew test` or `node` on Android through the official `com.termux.RUN_COMMAND` Intent, with a clear hint when Termux or `allow-external-apps` is missing. |
 | **Stress-tested on Helio G99** | Validated on a real Poco M5 (MediaTek Helio G99): 10+ hours continuous, 228M+ tokens in one session, 3000+ consecutive tool calls, 95.1% cache hit rate. |
 
+## Official Agent Skill — Android ADB Env Doctor (Free)
+
+**Android ADB Env Doctor** is our official free `SKILL.md` for **Claude Code, Cursor, OpenCode and Codex CLI**. It automatically diagnoses and fixes a broken ADB connection (`unauthorized` / `offline`), stuck Gradle daemons, and Java / Android SDK path mismatches.
+
+**Android ADB Env Doctor** — бесплатный официальный `SKILL.md` для **Claude Code, Cursor, OpenCode и Codex CLI**, который автоматически диагностирует и чинит отвалившийся ADB (`unauthorized` / `offline`), зависшие Gradle-демоны и несовпадение путей Java / Android SDK.
+
+**[Get Android ADB Env Doctor on Agensi.io →](https://www.agensi.io/skills/android-adb-env-doctor)** · Free ($0)
+
 ## Show Android App
 
 <p align="center">
@@ -94,6 +102,7 @@ The app is built around the **SubQ API** and the **SubQ Savant** family (`subq-s
 
 - [Release v4.1 highlights](#release-v41-highlights)
 - [First screen: what Falke Code does](#first-screen-what-falke-code-does)
+- [Official Agent Skill — Android ADB Env Doctor (Free)](#official-agent-skill--android-adb-env-doctor-free)
 - [Product tour](#product-tour)
 - [Model providers and live catalog](#model-providers-and-live-catalog)
 - [GitHub Issue → Fix → Pull Request](#github-issue--fix--pull-request)
