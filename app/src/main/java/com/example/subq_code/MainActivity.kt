@@ -17,26 +17,10 @@ import java.io.File
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Если прошлый запуск упал, показываем сохранённый стектрейс вместо очередного краша.
+        if (showPreviousCrashIfAny()) return
         runCatching { enableEdgeToEdge() }
             .onFailure { Log.w(TAG, "enableEdgeToEdge недоступен", it) }
-        // Чтение прошлого стектрейса — только на IO: холодный старт не должен
-        // блокировать UI-поток файловыми операциями.
-        Thread({
-            val previous = readPreviousCrash()
-            runOnUiThread {
-                if (isFinishing || isDestroyed) return@runOnUiThread
-                if (previous != null) {
-                    showCrashScreen(previous)
-                } else {
-                    startComposeUi()
-                }
-            }
-        }, "falke-cold-start").start()
-    }
-
-    private data class PreviousCrash(val file: File, val text: String)
-
-    private fun startComposeUi() {
         try {
             setContent {
                 SubQCodeTheme {
@@ -49,19 +33,16 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    /** Последний falke_crash_*.txt из SubQApplication (читается на фоновом потоке). */
-    private fun readPreviousCrash(): PreviousCrash? {
+    /** Последний falke_crash_*.txt из SubQApplication: текст ошибки + кнопка продолжить. */
+    private fun showPreviousCrashIfAny(): Boolean {
         val dir = getExternalFilesDir(null) ?: filesDir
-        val crash = dir.listFiles { file ->
+        val crash: File = dir.listFiles { file ->
             file.name.startsWith("falke_crash_") && file.name.endsWith(".txt")
-        }?.maxByOrNull { it.lastModified() } ?: return null
-        val text = runCatching { crash.readText() }.getOrNull() ?: return null
-        return PreviousCrash(crash, text)
-    }
+        }?.maxByOrNull { it.lastModified() } ?: return false
+        val text = runCatching { crash.readText() }.getOrNull() ?: return false
 
-    private fun showCrashScreen(previous: PreviousCrash) {
         val logView = TextView(this).apply {
-            this.text = previous.text
+            this.text = text
             textSize = 12f
             setTextIsSelectable(true)
             setPadding(32, 32, 32, 32)
@@ -69,7 +50,7 @@ class MainActivity : ComponentActivity() {
         val continueButton = Button(this).apply {
             this.text = "Продолжить"
             setOnClickListener {
-                runCatching { previous.file.delete() }
+                runCatching { crash.delete() }
                 recreate()
             }
         }
@@ -80,6 +61,7 @@ class MainActivity : ComponentActivity() {
                 addView(continueButton)
             }
         )
+        return true
     }
 
     private fun weightParams() = LinearLayout.LayoutParams(

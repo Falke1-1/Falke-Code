@@ -204,10 +204,10 @@ data class ChatUiState(
     /** Метка запроса фокуса в поле ввода (кнопка «Дать подсказку»). */
     val focusInputAt: Long = 0L,
     val isCompressing: Boolean = false,
-    val provider: ProviderProfile = ProviderProfile.OPENROUTER,
-    val modelId: String = "openrouter/free",
+    val provider: ProviderProfile = ProviderProfile.SUBQ,
+    val modelId: String = "",
     val thinkingMode: ThinkingMode = ThinkingMode.AUTO,
-    val projectName: String = "Falke Code",
+    val projectName: String = "",
     val projects: List<String> = emptyList(),
     val projectFiles: List<FileNode> = emptyList(),
     val previewPath: String? = null,
@@ -409,22 +409,17 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                 )
             }
         }
-        launchSafe {
-            runCatching { loadSettings() }
-                .onFailure { Log.e("FalkeChat", "Не удалось загрузить настройки", it) }
-        }
+        runCatching { loadSettings() }
+            .onFailure { Log.e("FalkeChat", "Не удалось загрузить настройки", it) }
         launchSafe {
             val existing = db.chatDao().observeChats().first()
             if (existing.isEmpty()) createChat() else selectChat(existing.first().id)
         }
     }
 
-    /**
-     * Инициализация не должна ронять приложение, а её дисковая часть не должна
-     * выполняться на Main: все блоки стартуют на Dispatchers.IO.
-     */
+    /** Стартовая инициализация не должна ронять приложение: ошибку логируем, отмену пробрасываем. */
     private fun launchSafe(block: suspend () -> Unit) {
-        viewModelScope.launch(Dispatchers.IO) {
+        viewModelScope.launch {
             try {
                 block()
             } catch (e: CancellationException) {
