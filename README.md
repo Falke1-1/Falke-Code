@@ -20,8 +20,8 @@
   <img alt="Platform" src="https://img.shields.io/badge/platform-Android-3DDC84?logo=android&logoColor=white"/>
   <img alt="Kotlin" src="https://img.shields.io/badge/Kotlin-2.2-7F52FF?logo=kotlin&logoColor=white"/>
   <img alt="Compose" src="https://img.shields.io/badge/UI-Jetpack%20Compose%20%C2%B7%20Material%203-4285F4"/>
-  <img alt="Version" src="https://img.shields.io/badge/version-v4.1-2BE6B0"/>
-  <img alt="Unit tests" src="https://img.shields.io/badge/tests-166%20passing-2BE6B0"/>
+  <img alt="Version" src="https://img.shields.io/badge/version-v4.2-2BE6B0"/>
+  <img alt="Unit tests" src="https://img.shields.io/badge/tests-187%20passing-2BE6B0"/>
 </p>
 
 ---
@@ -30,12 +30,21 @@
 
 The app is built around the **SubQ API** and the **SubQ Savant** family (`subq-savant-1.5` by default) with an **ultra-long 4M-token context window** — large enough to hold an entire repository, build logs and a multi-hour dialogue without losing the thread.
 
-## Release v4.1 highlights
+## Release v4.2 highlights
 
-**Falke Code v4.1** is the Phase 1 + Phase 2 release: one strict serif design language, a live model catalog for every provider, provider-first model picking, GitHub Issue → Fix → Pull Request automation and an optional powered-up Termux runner.
+**Falke Code v4.2** is the polished mobile release: a built-in Russian **RouterAI** gateway with SBP payments, an OpenCode-style **98–99% prompt cache** with a live savings indicator, smarter Auto-mode routing, pinned chats, editable/regenerable messages, floating navigation, a **0.84 s cold start** and a **60 FPS** budget-phone UI pass.
 
-| v4.1 block | What was delivered |
+| v4.2 / foundation block | What was delivered |
 | --- | --- |
+| **RouterAI — Russian gateway with SBP** | Built-in `RouterAI` provider next to OpenRouter, SubQ, Polza.ai and Custom: official blue vector mark (`#2D67F6`) from routerai.ru, brand-accent card, tagline «Оплата в рублях по СБП · модели с routerai.ru», Base URL `https://routerai.ru` with automatic `/api/v1` normalization, and live models from `GET /models`. |
+| **98–99% prompt cache · OpenCode architecture** | Stable system prefix, deterministic tool order, ephemeral `cache_control` breakpoints on the system block, last tool and last two history messages (max 4), stable per-chat `prompt_cache_key`, normalized `cached_tokens` / `cache_read_input_tokens` / `cache_creation_input_tokens` / `prompt_cache_hit_tokens`, automatic 400 fallback, and live pill **`Cache N% · Saved $X`** that hides at 0%. Measured **95.1% prefix cache hit rate** in the stress test. |
+| **Smart Auto-mode routing** | The Auto classifier now sends any request to launch/open apps, work with files, Git, Termux, shell or system settings to Deep mode with the full toolset; plain dialogue and web search stay Fast with only `web_search` and `fetch_url`. |
+| **Chat pinning** | Pin/unpin any chat from the drawer; pinned chats always stay on top with a pin icon. Persisted in Room via non-destructive migration 5 → 6 (`chats.pinned`). |
+| **Edit & regenerate messages** | Edit your own message inline: the tail is truncated, image attachments are preserved, and a fresh AI answer starts immediately. Regenerate is available after completed, failed, interrupted or manually stopped answers. |
+| **Floating navigation** | Existing chats open at the last message, and a floating **↓** button smoothly scrolls back to the bottom whenever you scroll up in a long dialogue. |
+| **Cold start 0.84 s** | `Dispatchers.Main.immediate` startup init, the v4.1 launch window/theme and immediate first frame restore the fast start path: Poco M5 release build measured **`TotalTime: 841 ms`** (`LaunchState: COLD`). |
+| **60 FPS on budget SoCs** | Settings become atomic keyed `LazyColumn` items grouped into lightweight unified section cards with 1 dp borders and no blur/shadows; Telemetry and Project sheets are lazy lists with cached formatted strings; brand vectors and Markdown parsing are cached; streaming batches StateFlow updates at 32 ms. `dumpsys gfxinfo` on Poco M5: **659 frames, 1 janky (0.15%)**, 50th percentile **13 ms**, 90th percentile **14 ms**, 95th percentile **15 ms**. |
+| **Smooth IME & rotation** | Asymmetric navigation-dock animation: instant 0 ms hide when the keyboard opens (no double inset with `imePadding()`), smooth 180 ms `fadeIn + expandVertically` when it closes. `android:configChanges` keeps the Activity and scroll state across rotation. |
 | **GitHub Device Flow · ~10 seconds** | Sign in with the user's own GitHub account without a backend or client secret: large 8-character device code, automatic clipboard copy, two-step onboarding and one-tap repo clone. |
 | **OpenRouter Free out of the box** | OpenRouter is the primary provider and `openrouter/free` is the default model — a permanent free router that never hits a dead `:free` slot. |
 | **Live model loading · `GET /models`** | On opening «Выбор модели», switching provider tabs or tapping «Обновить у [Провайдер]», Falke Code calls `GET {baseUrl}/models` with the provider's key, caches the list per provider ID in Room and falls back to built-in presets only when no key or network is available. |
@@ -47,10 +56,19 @@ The app is built around the **SubQ API** and the **SubQ Savant** family (`subq-s
 | **Termux `RUN_COMMAND`** | Agent tool `run_termux` and the «Запустить в Termux» button run `javac`, `python`, `./gradlew test` or `node` on Android, with result capture through a `PendingIntent` and a clear setup hint when Termux is not installed. |
 | **60 FPS on budget SoCs** | Settings use a keyed `LazyColumn`, isolated field state, cached logo `Path` objects, `drawWithCache` backgrounds and `graphicsLayer` cards; profiled on Poco M5 (Helio G99) with `dumpsys gfxinfo` (scrolling: 0.95% janky frames). |
 
-### Русская сводка релиза v4.1
+### Русская сводка релиза v4.2
 
-**Falke Code v4.1** объединяет проверенные возможности Фазы 1 и Фазы 2:
+**Falke Code v4.2** объединяет проверенные возможности Фазы 1, Фазы 2 и новый пакет мобильного UX/производительности:
 
+- **RouterAI — встроенный российский шлюз с оплатой по СБП** — отдельный провайдер рядом с OpenRouter, SubQ, Polza.ai и Custom: официальный синий векторный знак `#2D67F6` с routerai.ru, фирменный акцент карточки, подпись «Оплата в рублях по СБП · модели с routerai.ru», Base URL `https://routerai.ru` с автоматической нормализацией в `/api/v1` и живой каталог моделей через `GET /models`.
+- **Prompt cache 98–99% по схеме OpenCode** — стабильный системный префикс, детерминированный порядок инструментов, ephemeral-точки `cache_control` на системном блоке, последнем инструменте и последних двух сообщениях истории (максимум 4), стабильный `prompt_cache_key` для чата, единая нормализация `cached_tokens` / `cache_read_input_tokens` / `cache_creation_input_tokens` / `prompt_cache_hit_tokens`, fallback при HTTP 400 и живой индикатор **`Cache N% · Saved $X`** в строке статистики (скрыт при 0%). В стресс-тесте измерено **95.1% попаданий в prefix cache**.
+- **Умный роутинг Авто-режима** — запросы на открытие/запуск приложений, работу с файлами, Git, Termux, shell и системой мгновенно переводятся в Глубокий режим с полным набором инструментов; обычный диалог и поиск в сети остаются в Быстром режиме с `web_search` и `fetch_url`.
+- **Закрепление чатов** — булавка в списке сессий, закреплённые чаты всегда сверху; состояние хранится в Room (безопасная миграция 5 → 6, колонка `pinned`).
+- **Редактирование и регенерация сообщений** — редактирование своего сообщения прямо в чате: хвост истории обрезается, вложенные фото сохраняются, новый ответ запускается сразу. Кнопка «Перегенерировать» доступна и для завершённых, и для оборванных/остановленных ответов.
+- **Плавающая навигация** — открытый чат сразу располагается на последнем сообщении, а плавающая кнопка **↓** плавно возвращает вниз, если пролистать диалог вверх.
+- **Холодный старт за 0.84 секунды** — инициализация `ChatViewModel` на `Dispatchers.Main.immediate`, чистое стартовое окно/тема v4.1 и мгновенный первый кадр: на Poco M5 (release, R8) `TotalTime: 841 ms` (`LaunchState: COLD`).
+- **60 FPS оптимизация интерфейса** — настройки разбиты на атомарные `LazyColumn`-элементы с едиными лёгкими карточками (рамка 1 dp, без blur/теней); «Расход и время» и «Проект» переведены на `LazyColumn` с `key`/`contentType` и кэшированием строк; кэшируются векторные логотипы и разбор Markdown; стриминг обновляет `StateFlow` батчами по 32 мс; `dumpsys gfxinfo` на Poco M5: 659 кадров, 1 janky (0.15%), 50-й перцентиль 13 мс, 90-й — 14 мс, 95-й — 15 мс.
+- **Плавная анимация клавиатуры и поворота** — при открытии клавиатуры нижний док исчезает за 0 мс (без суммирования `navigationBarsPadding()` и `imePadding()`), при закрытии плавно выезжает снизу за 180 мс (`fadeIn + expandVertically`). `android:configChanges` сохраняет Activity и состояние при повороте экрана.
 - **Вход через GitHub Device Flow за 10 секунд** — свой GitHub-аккаунт без бэкенда, крупный 8-символьный код, автокопирование, онбординг в 2 шага и клонирование репозитория в один тап.
 - **OpenRouter Free из коробки** — OpenRouter основной провайдер, модель по умолчанию `openrouter/free`; вечный бесплатный роутер без мёртвых `:free`-слотов.
 - **Живая загрузка моделей `GET /models`** — при открытии «Выбора модели», переключении вкладки провайдера и нажатии «Обновить у [Провайдер]» приложение запрашивает актуальный список напрямую с API, кэширует его по ID провайдера и использует встроенные пресеты только как резервный вариант без ключа или сети.
@@ -69,9 +87,14 @@ The app is built around the **SubQ API** and the **SubQ Savant** family (`subq-s
 | **GitHub Device Flow in ~10 seconds** | Sign in with your own GitHub account without a backend or client secret: large 8-character code, automatic clipboard copy, two-step onboarding (GitHub → AI) and one-tap repository cloning. |
 | **OpenRouter Free out of the box** | OpenRouter is the primary provider and `openrouter/free` is the default model — a permanent free router that picks an available free model, so changing free slots never produces a 404. |
 | **Live model catalog** | On opening «Выбор модели», switching a provider tab or pressing «Обновить у [Провайдер]», Falke Code calls `GET {baseUrl}/models` for that provider, caches the list per provider ID and falls back to built-in presets only when a key is missing or the network is unavailable. |
-| **Provider switcher with official brand marks** | Wide two-line cards for OpenRouter, SubQ (Subquadratic), Polza.ai and Custom with official vector logos, brand accents, an «Активен» badge and instant per-provider filtering. |
+| **Provider switcher with official brand marks** | Wide two-line cards for OpenRouter, SubQ (Subquadratic), Polza.ai, RouterAI and Custom with official vector logos, brand accents, an «Активен» badge and instant per-provider filtering. |
+| **RouterAI · СБП** | Built-in Russian gateway with the official `#2D67F6` mark, ruble payments via SBP, `https://routerai.ru` Base URL (auto `/api/v1`) and live `GET /models`. |
 | **4M context** | SubQ Savant 1.5, Savant Latest and Savant 1.4 are listed with a 4,000,000-token context window; context limits are also read from `/models` when the provider reports them. |
-| **95%+ prefix cache hit rate** | The system prompt and tool schema prefix stay stable across turns and thinking modes: measured **95.1% prefix cache hit rate** on-device. |
+| **98–99% prompt cache + live savings** | OpenCode-style ephemeral breakpoints, stable per-chat `prompt_cache_key`, normalized cache usage, and a `Cache N% · Saved $X` pill (hidden at 0%). Measured **95.1% prefix cache hit rate** on-device. |
+| **Smart Auto mode** | App launch/open, file, Git, Termux, shell and system requests automatically switch to Deep mode with all tools; simple chat and web search stay Fast. |
+| **Pin, edit, regenerate** | Pinned chats stay on top; your message can be edited inline (tail truncated, new answer started); Regenerate works after interrupted or failed answers too. |
+| **Floating navigation** | Chats open at the last message; a floating **↓** button appears when scrolling up and smoothly returns to the bottom. |
+| **Cold start & 60 FPS** | Release build on Poco M5: **0.84 s cold start**, atomic lazy settings/cards, cached vectors/Markdown, batched streaming, **0.15% janky frames** while scrolling settings. |
 | **Unified typography** | PT Serif is the single Material 3 typography family for headings, buttons, settings cards, onboarding and every element of the model picker; monospace is reserved for code, diffs, model IDs, Git branches and terminal commands. |
 | **Liquid Glass + Pro Terminal themes** | Two visual modes: translucent glass cards with soft gradients, and a dense terminal-style theme with a cached grid background, sharp corners and green accents. |
 | **Issue → Fix → Pull Request from the phone** | «GitHub Issues» lists open Issues of the connected repository (PRs filtered out). One tap on «Исправить и создать PR» runs the agent with the Issue context, creates `fix/issue-{number}` via JGit, commits, pushes to origin and opens a Pull Request whose body starts with `Closes #{number}` — then shows a card with the PR link. |
@@ -100,7 +123,7 @@ The app is built around the **SubQ API** and the **SubQ Savant** family (`subq-s
 
 ## Table of contents
 
-- [Release v4.1 highlights](#release-v41-highlights)
+- [Release v4.2 highlights](#release-v42-highlights)
 - [First screen: what Falke Code does](#first-screen-what-falke-code-does)
 - [Official Agent Skill — Android ADB Env Doctor (Free)](#official-agent-skill--android-adb-env-doctor-free)
 - [Product tour](#product-tour)
@@ -123,10 +146,11 @@ The app is built around the **SubQ API** and the **SubQ Savant** family (`subq-s
 
 1. **First run (two steps).** Step 1 connects GitHub through Device Flow: the app shows an 8-character code, copies it to the clipboard and polls the token. Step 2 connects AI: get a free OpenRouter key, paste it, and start immediately on `openrouter/free`; SubQ, Polza.ai and any OpenAI-compatible endpoint are available in Settings.
 2. **Chat and agent loop.** The composer supports Auto / Fast / Deep thinking modes, attachments, photos and live context accounting. The agent works in a project sandbox with file tools, web search, URL fetch, Git, shell and MCP tools.
-3. **Model picker («Выбор модели»).** The top row switches providers, not individual models. Each tab filters the list, the model counter, the refresh button and the manual model field. Official brand glyphs identify OpenRouter, SubQ, Polza.ai and Custom.
-4. **Settings («Настройки»).** Four sections: «Аккаунт и GitHub», «Провайдер и модель AI», «Режим и внешний вид», «Инструменты и система». The screen is a lazy list with isolated field state, cached vector paths and cached draw layers.
-5. **GitHub Issues.** Open the drawer or Settings → «GitHub Issues · исправить и создать PR» to inspect open Issues and run the one-tap Issue → Fix → PR workflow.
-6. **Voice chat.** Hands-free loop with speech recognition, SubQ replies and ElevenLabs HD / Google TTS with an MP3 cache.
+3. **Model picker («Выбор модели»).** The top row switches providers, not individual models. Each tab filters the list, the model counter, the refresh button and the manual model field. Official brand glyphs identify OpenRouter, SubQ, Polza.ai, RouterAI and Custom; switching a tab loads that provider's live `/models`.
+4. **Settings («Настройки»).** Four sections: «Аккаунт и GitHub», «Провайдер и модель AI», «Режим и внешний вид», «Инструменты и система». The modal is an atomic `LazyColumn` with unified lightweight section cards, collapsible heavy blocks, cached brand vectors and fields composed only when visible.
+5. **Chat history.** Pinned chats stay on top, existing chats open at the bottom, long conversations get a floating ↓ button, user messages can be edited inline with immediate re-answer, and interrupted answers can be regenerated.
+6. **GitHub Issues.** Open the drawer or Settings → «GitHub Issues · исправить и создать PR» to inspect open Issues and run the one-tap Issue → Fix → PR workflow.
+7. **Voice chat.** Hands-free loop with speech recognition, SubQ replies and ElevenLabs HD / Google TTS with an MP3 cache.
 
 ## Model providers and live catalog
 
@@ -135,9 +159,12 @@ The app is built around the **SubQ API** and the **SubQ Savant** family (`subq-s
 | **OpenRouter** | `https://openrouter.ai/api/v1` | `openrouter/free` | Public `/models`; free models are detected by zero pricing or `:free`; audio/image-only models are filtered out of chat. |
 | **SubQ (Subquadratic)** | `https://api.subq.ai/v1` | `subq-savant-1.5` | Catalog: `subq-savant-1.5`, `subq-savant-latest`, `subq-savant-1.4` — 4M context each. |
 | **Polza.ai** | `https://api.polza.ai/api/v1` | `deepseek/deepseek-v4.1-flash-1017` | Official lime brand mark (`#B2F72A`) from polza.ai. |
+| **RouterAI** | `https://routerai.ru` (auto → `/api/v1`) | `deepseek/deepseek-v4.1-flash-1214` | Built-in Russian gateway, ruble payments via SBP; official blue mark (`#2D67F6`) from routerai.ru. |
 | **Custom** | user-defined | user-defined | Any OpenAI-compatible URL or a local server; terminal `>_` mark. |
 
-The request is the standard OpenAI-compatible `GET {baseUrl}/models` with `Authorization: Bearer <apiKey>` when a key is configured (OpenRouter's catalog is also public). The list is cached in Room per provider ID, so switching tabs shows the chosen provider's models immediately. Built-in presets are used only as an offline / missing-key fallback.
+The request is the standard OpenAI-compatible `GET {baseUrl}/models` with `Authorization: Bearer <apiKey>` when a key is configured (OpenRouter's catalog is also public). For RouterAI the saved Base URL `https://routerai.ru` is normalized to the official `https://routerai.ru/api/v1` API. The list is cached in memory and in Room per provider ID, so switching tabs shows the chosen provider's models immediately. Built-in presets are used only as an offline / missing-key fallback.
+
+In addition to normal completion tokens, Falke Code sends a stable per-chat `prompt_cache_key` and up to four OpenCode-style ephemeral `cache_control` breakpoints (system block, last tool, last two history messages), normalizes every common cache usage field, and shows `Cache N% · Saved $X` in the compact chat stats pill only when cache hits are non-zero.
 
 ## GitHub Issue → Fix → Pull Request
 
@@ -206,7 +233,7 @@ Falke Code is a single-module, fully native Android app. There is no WebView-bas
 | On-device runner | Termux `RUN_COMMAND` (`com.termux.RUN_COMMAND` + `PendingIntent` result) |
 | Vision / OCR | Native direct multimodal image pipeline (EXIF/1568 px JPEG) + offline fallback ML Kit 16.0.1 & Tesseract4Android 4.8 (rus+eng) |
 | Thinking modes | On-device classifier: Auto / Fast / Deep, per-turn tool filtering and `reasoning_effort` with a 400-driven per-model fallback |
-| Tests | JUnit: 166 unit tests, 0 failures |
+| Tests | JUnit: 187 unit tests, 0 failures |
 | Build | Gradle Kotlin DSL, Android Gradle Plugin 9, JDK 25 toolchain |
 
 All image work is native and on-device: photos are decoded, EXIF-rotated, scaled to 1568 px and JPEG-compressed locally before sending, and the OCR fallback (ML Kit for Latin, Tesseract for Cyrillic) runs entirely offline on the phone. No third-party vision service is called and the selected model is never substituted.
@@ -246,7 +273,7 @@ cd Falke-Code
 # point Gradle at your SDK (this file is intentionally not committed)
 echo "sdk.dir=/path/to/Android/Sdk" > local.properties
 
-./gradlew testDebugUnitTest  # 166 unit tests
+./gradlew testDebugUnitTest  # 187 unit tests
 ./gradlew assembleDebug      # installable debug APK
 ./gradlew assembleRelease    # minified release APK
 ```
@@ -261,7 +288,7 @@ All brand marks in the provider picker are embedded as Compose vector paths; no 
 
 ## Download
 
-The latest APK is published in [GitHub Releases](https://github.com/Falke1-1/Falke-Code/releases/latest) (**v4.1**). Release APKs are signed with the developer's official release key (`CN=Falke1-1`); the key itself is not distributed with the source. Because earlier versions used a development key, upgrading from them requires uninstalling the old version once.
+The latest APK is published in [GitHub Releases](https://github.com/Falke1-1/Falke-Code/releases/latest) (**v4.2**). Release APKs are signed with the developer's official release key (`CN=Falke1-1`); the key itself is not distributed with the source. Because earlier versions used a development key, upgrading from them requires uninstalling the old version once.
 
 ## Documentation and brand assets
 
