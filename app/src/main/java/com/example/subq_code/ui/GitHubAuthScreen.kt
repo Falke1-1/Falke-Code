@@ -543,12 +543,8 @@ fun ConnectedGitHubCard(
             }
         }
         if (lightweight) {
-            Surface(
-                color = SubQSurface.copy(alpha = 0.45f),
-                shape = RoundedCornerShape(12.dp),
-                border = BorderStroke(1.dp, SubQBorder),
-                modifier = Modifier.fillMaxWidth()
-            ) {
+            // Внутри общей карточки настроек: без вложенной рамки и градиентов.
+            Column(Modifier.fillMaxWidth()) {
                 accountRow()
             }
         } else {

@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -56,8 +57,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -170,6 +177,127 @@ private class ToolsInputs {
     var mcpTransport by mutableStateOf("http")
 }
 
+/**
+ * Положение атомарного item внутри визуальной карточки секции:
+ * скругление рисуется только у верхнего первого и нижнего последнего элементов,
+ * поэтому отдельные LazyColumn-item'ы визуально образуют единый контейнер с рамкой.
+ */
+private enum class SettingsCardPosition { FIRST, MIDDLE, LAST, ONLY }
+
+private fun LazyListScope.settingsCardItem(
+    key: String,
+    contentType: String,
+    position: SettingsCardPosition,
+    content: @Composable () -> Unit
+) {
+    item(key = key, contentType = contentType) {
+        SettingsCardSegment(position = position) {
+            content()
+        }
+    }
+}
+
+/**
+ * Лёгкий сегмент карточки: только заливка и тонкая рамка 1.dp (без blur/теней).
+ * Path-объекты кэшируются через drawWithCache и пересоздаются только при смене размера.
+ */
+@Composable
+private fun SettingsCardSegment(
+    position: SettingsCardPosition,
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit
+) {
+    val background = SubQSurface.copy(alpha = 0.45f)
+    val border = SubQBorder
+    Box(
+        modifier
+            .fillMaxWidth()
+            .drawWithCache {
+                val w = size.width
+                val h = size.height
+                val radius = 12.dp.toPx().coerceAtMost(minOf(w, h) / 2f)
+                val strokeWidth = 1.dp.toPx()
+                val topRadius = if (position == SettingsCardPosition.FIRST ||
+                    position == SettingsCardPosition.ONLY
+                ) radius else 0f
+                val bottomRadius = if (position == SettingsCardPosition.LAST ||
+                    position == SettingsCardPosition.ONLY
+                ) radius else 0f
+                val fillPath = Path().apply {
+                    addRoundRect(
+                        RoundRect(
+                            0f, 0f, w, h,
+                            CornerRadius(topRadius),
+                            CornerRadius(topRadius),
+                            CornerRadius(bottomRadius),
+                            CornerRadius(bottomRadius)
+                        )
+                    )
+                }
+                val strokePath = sectionStrokePath(position, w, h, radius, strokeWidth)
+                onDrawBehind {
+                    drawPath(fillPath, background)
+                    drawPath(strokePath, border, style = Stroke(width = strokeWidth))
+                }
+            }
+            .padding(horizontal = 14.dp, vertical = 12.dp)
+    ) {
+        content()
+    }
+}
+
+private fun sectionStrokePath(
+    position: SettingsCardPosition,
+    w: Float,
+    h: Float,
+    cardRadius: Float,
+    strokeWidth: Float
+): Path {
+    val inset = strokeWidth / 2f
+    val left = inset
+    val right = w - inset
+    val top = inset
+    val bottom = h - inset
+    val r = (cardRadius - inset).coerceAtLeast(0f)
+    return Path().apply {
+        when (position) {
+            SettingsCardPosition.FIRST -> {
+                moveTo(left, h)
+                lineTo(left, top + r)
+                arcTo(Rect(left, top, left + r * 2f, top + r * 2f), 180f, 90f, false)
+                lineTo(right - r, top)
+                arcTo(Rect(right - r * 2f, top, right, top + r * 2f), 270f, 90f, false)
+                lineTo(right, h)
+            }
+
+            SettingsCardPosition.MIDDLE -> {
+                moveTo(left, 0f)
+                lineTo(left, h)
+                moveTo(right, 0f)
+                lineTo(right, h)
+            }
+
+            SettingsCardPosition.LAST -> {
+                moveTo(left, 0f)
+                lineTo(left, bottom - r)
+                arcTo(Rect(left, bottom - r * 2f, left + r * 2f, bottom), 180f, -90f, false)
+                lineTo(right - r, bottom)
+                arcTo(Rect(right - r * 2f, bottom - r * 2f, right, bottom), 90f, -90f, false)
+                lineTo(right, 0f)
+            }
+
+            SettingsCardPosition.ONLY -> {
+                addRoundRect(
+                    RoundRect(
+                        left, top, right, bottom,
+                        CornerRadius(r)
+                    )
+                )
+            }
+        }
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsSheet(
@@ -261,7 +389,7 @@ fun SettingsSheet(
                 top = 2.dp,
                 bottom = 24.dp
             ),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.Top,
             flingBehavior = ScrollableDefaults.flingBehavior()
         ) {
             // ---------------- Шапка (в стиле GlassMenu) ----------------
@@ -270,7 +398,7 @@ fun SettingsSheet(
             }
 
             // ---------------- 1. Аккаунт и GitHub ----------------
-            item(key = "section_account_header", contentType = "section_header") {
+            settingsCardItem(key = "section_account_header", contentType = "section_header", position = SettingsCardPosition.FIRST) {
                 SettingsSectionHeader(
                     title = s.t("Аккаунт и GitHub", "Account & GitHub"),
                     subtitle = s.t(
@@ -281,7 +409,7 @@ fun SettingsSheet(
                     tint = SubQAccent
                 )
             }
-            item(key = "account_github", contentType = "github_card") {
+            settingsCardItem(key = "account_github", contentType = "github_card", position = SettingsCardPosition.MIDDLE) {
                 if (state.githubLogin.isNotBlank()) {
                     ConnectedGitHubCard(
                         githubLogin = state.githubLogin,
@@ -293,7 +421,7 @@ fun SettingsSheet(
                         lightweight = true
                     )
                 } else {
-                    SettingsCard {
+                    Column(Modifier.fillMaxWidth()) {
                         Text(
                             s.t(
                                 "Войдите через свой GitHub: токен сам подставится в Git и откроет ваши репозитории.",
@@ -313,7 +441,7 @@ fun SettingsSheet(
                     }
                 }
             }
-            item(key = "account_github_issues", contentType = "action") {
+            settingsCardItem(key = "account_github_issues", contentType = "action", position = SettingsCardPosition.MIDDLE) {
                 OutlinedButton(
                     onClick = onOpenGithubIssues,
                     shape = RoundedCornerShape(10.dp),
@@ -327,7 +455,7 @@ fun SettingsSheet(
                     )
                 }
             }
-            item(key = "account_git_toggle", contentType = "collapsible_toggle") {
+            settingsCardItem(key = "account_git_toggle", contentType = "collapsible_toggle", position = if (gitExpanded) SettingsCardPosition.MIDDLE else SettingsCardPosition.LAST) {
                 SettingsCollapsibleHeader(
                     title = s.t("Git проекта", "Project Git"),
                     subtitle = s.t(
@@ -339,7 +467,7 @@ fun SettingsSheet(
                 )
             }
             if (gitExpanded) {
-                item(key = "git_remote", contentType = "field") {
+                settingsCardItem(key = "git_remote", contentType = "field", position = SettingsCardPosition.MIDDLE) {
                     SettingsField(
                         value = accountInputs.gitRemote,
                         onValueChange = { accountInputs.gitRemote = it },
@@ -348,7 +476,7 @@ fun SettingsSheet(
                         mono = true
                     )
                 }
-                item(key = "git_token", contentType = "field_secret") {
+                settingsCardItem(key = "git_token", contentType = "field_secret", position = SettingsCardPosition.MIDDLE) {
                     SettingsField(
                         value = accountInputs.gitToken,
                         onValueChange = { accountInputs.gitToken = it },
@@ -358,21 +486,21 @@ fun SettingsSheet(
                         mono = true
                     )
                 }
-                item(key = "git_author", contentType = "field") {
+                settingsCardItem(key = "git_author", contentType = "field", position = SettingsCardPosition.MIDDLE) {
                     SettingsField(
                         value = accountInputs.gitAuthor,
                         onValueChange = { accountInputs.gitAuthor = it },
                         label = s.t("Автор коммитов", "Commit author")
                     )
                 }
-                item(key = "git_email", contentType = "field") {
+                settingsCardItem(key = "git_email", contentType = "field", position = SettingsCardPosition.MIDDLE) {
                     SettingsField(
                         value = accountInputs.gitEmail,
                         onValueChange = { accountInputs.gitEmail = it },
                         label = s.t("Email автора", "Author email")
                     )
                 }
-                item(key = "git_save", contentType = "primary_button") {
+                settingsCardItem(key = "git_save", contentType = "primary_button", position = SettingsCardPosition.MIDDLE) {
                     Button(
                         onClick = {
                             onSaveGit(
@@ -392,7 +520,7 @@ fun SettingsSheet(
                         Text(s.t("Сохранить Git", "Save Git"))
                     }
                 }
-                item(key = "git_hint", contentType = "hint") {
+                settingsCardItem(key = "git_hint", contentType = "hint", position = SettingsCardPosition.LAST) {
                     SettingsHint(
                         s.t(
                             "JGit работает полностью на телефоне: коммиты локально, push/pull в облако. Токен хранится в EncryptedSharedPreferences.",
@@ -403,7 +531,8 @@ fun SettingsSheet(
             }
 
             // ---------------- 2. Провайдер и модель AI ----------------
-            item(key = "section_ai_header", contentType = "section_header") {
+            item(key = "gap_ai", contentType = "gap") { Spacer(Modifier.height(12.dp)) }
+            settingsCardItem(key = "section_ai_header", contentType = "section_header", position = SettingsCardPosition.FIRST) {
                 SettingsSectionHeader(
                     title = s.t("Провайдер и модель AI", "AI provider & model"),
                     subtitle = s.t(
@@ -414,7 +543,7 @@ fun SettingsSheet(
                     tint = state.provider.brand().accent
                 )
             }
-            item(key = "ai_choose_provider_label", contentType = "label") {
+            settingsCardItem(key = "ai_choose_provider_label", contentType = "label", position = SettingsCardPosition.MIDDLE) {
                 Text(
                     s.t("Выберите провайдера", "Choose a provider"),
                     style = MaterialTheme.typography.labelSmall,
@@ -422,7 +551,7 @@ fun SettingsSheet(
                 )
             }
             ProviderProfile.entries.forEach { provider ->
-                item(key = "provider_${provider.id}", contentType = "provider_card") {
+                settingsCardItem(key = "provider_${provider.id}", contentType = "provider_card", position = SettingsCardPosition.MIDDLE) {
                     ProviderBrandCard(
                         provider = provider,
                         selected = state.provider == provider,
@@ -431,7 +560,7 @@ fun SettingsSheet(
                     )
                 }
             }
-            item(key = "ai_api_key", contentType = "field_secret") {
+            settingsCardItem(key = "ai_api_key", contentType = "field_secret", position = SettingsCardPosition.MIDDLE) {
                 SettingsField(
                     value = aiInputs.apiKey,
                     onValueChange = { aiInputs.apiKey = it },
@@ -445,7 +574,7 @@ fun SettingsSheet(
                     mono = true
                 )
             }
-            item(key = "ai_model", contentType = "model_picker_row") {
+            settingsCardItem(key = "ai_model", contentType = "model_picker_row", position = SettingsCardPosition.MIDDLE) {
                 ModelPickerRow(
                     provider = state.provider,
                     model = aiInputs.model,
@@ -453,7 +582,7 @@ fun SettingsSheet(
                     onClick = onOpenModelPicker
                 )
             }
-            item(key = "ai_base_url_toggle", contentType = "toggle_row") {
+            settingsCardItem(key = "ai_base_url_toggle", contentType = "toggle_row", position = SettingsCardPosition.MIDDLE) {
                 Surface(
                     color = SubQSurface.copy(alpha = 0.45f),
                     shape = RoundedCornerShape(10.dp),
@@ -491,7 +620,7 @@ fun SettingsSheet(
                 }
             }
             if (baseUrlExpanded) {
-                item(key = "ai_base_url_field", contentType = "field") {
+                settingsCardItem(key = "ai_base_url_field", contentType = "field", position = SettingsCardPosition.MIDDLE) {
                     SettingsField(
                         value = aiInputs.baseUrl,
                         onValueChange = { aiInputs.baseUrl = it },
@@ -501,13 +630,13 @@ fun SettingsSheet(
                     )
                 }
             }
-            item(key = "ai_base_url_hint", contentType = "hint") {
+            settingsCardItem(key = "ai_base_url_hint", contentType = "hint", position = SettingsCardPosition.MIDDLE) {
                 SettingsHint(
                     "Для SubQ, OpenRouter, RouterAI и Custom адрес можно изменить. Polza.ai использует https://api.polza.ai/api/v1."
                 )
             }
             if (state.provider == ProviderProfile.OPENROUTER) {
-                item(key = "ai_openrouter_key", contentType = "action") {
+                settingsCardItem(key = "ai_openrouter_key", contentType = "action", position = SettingsCardPosition.MIDDLE) {
                     OutlinedButton(
                         onClick = onOpenOpenRouter,
                         shape = RoundedCornerShape(10.dp),
@@ -520,7 +649,7 @@ fun SettingsSheet(
                     }
                 }
             }
-            item(key = "ai_save", contentType = "primary_button") {
+            settingsCardItem(key = "ai_save", contentType = "primary_button", position = SettingsCardPosition.MIDDLE) {
                 Button(
                     onClick = {
                         onSave(state.provider, aiInputs.apiKey, aiInputs.model, aiInputs.baseUrl)
@@ -535,14 +664,15 @@ fun SettingsSheet(
                     Text(s.t("Сохранить", "Save"))
                 }
             }
-            item(key = "ai_hint", contentType = "hint") {
+            settingsCardItem(key = "ai_hint", contentType = "hint", position = SettingsCardPosition.LAST) {
                 SettingsHint(
                     "Быстрое переключение: выберите профиль и нажмите «Сохранить». Ключи разных провайдеров хранятся отдельно."
                 )
             }
 
             // ---------------- 3. Режим и внешний вид ----------------
-            item(key = "section_appearance_header", contentType = "section_header") {
+            item(key = "gap_appearance", contentType = "gap") { Spacer(Modifier.height(12.dp)) }
+            settingsCardItem(key = "section_appearance_header", contentType = "section_header", position = SettingsCardPosition.FIRST) {
                 SettingsSectionHeader(
                     title = s.t("Режим и внешний вид", "Mode & appearance"),
                     subtitle = s.t("Тема интерфейса и язык", "Interface theme and language"),
@@ -550,7 +680,7 @@ fun SettingsSheet(
                     tint = OpenRouterLime
                 )
             }
-            item(key = "appearance_theme", contentType = "theme_switch") {
+            settingsCardItem(key = "appearance_theme", contentType = "theme_switch", position = SettingsCardPosition.MIDDLE) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
                         s.t("Тема интерфейса", "Interface theme"),
@@ -572,7 +702,7 @@ fun SettingsSheet(
                     }
                 }
             }
-            item(key = "appearance_theme_hint", contentType = "hint") {
+            settingsCardItem(key = "appearance_theme_hint", contentType = "hint", position = SettingsCardPosition.MIDDLE) {
                 SettingsHint(
                     if (state.appTheme == AppTheme.PRO_TERMINAL) {
                         "Pro Terminal: плотные панели, острые углы, моноширинные акценты и сетка."
@@ -581,7 +711,7 @@ fun SettingsSheet(
                     }
                 )
             }
-            item(key = "appearance_language", contentType = "language_switch") {
+            settingsCardItem(key = "appearance_language", contentType = "language_switch", position = SettingsCardPosition.MIDDLE) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
                         s.t("Язык / Language", "Language / Язык"),
@@ -602,7 +732,7 @@ fun SettingsSheet(
                     }
                 }
             }
-            item(key = "appearance_language_hint", contentType = "hint") {
+            settingsCardItem(key = "appearance_language_hint", contentType = "hint", position = SettingsCardPosition.LAST) {
                 SettingsHint(
                     s.t(
                         "При первом запуске язык определяется по системе: русский → Русский, остальные → English.",
@@ -612,7 +742,8 @@ fun SettingsSheet(
             }
 
             // ---------------- 4. Инструменты и система ----------------
-            item(key = "section_tools_header", contentType = "section_header") {
+            item(key = "gap_tools", contentType = "gap") { Spacer(Modifier.height(12.dp)) }
+            settingsCardItem(key = "section_tools_header", contentType = "section_header", position = SettingsCardPosition.FIRST) {
                 SettingsSectionHeader(
                     title = s.t("Инструменты и система", "Tools & system"),
                     subtitle = s.t(
@@ -623,13 +754,13 @@ fun SettingsSheet(
                     tint = Color(0xFF4ADE80)
                 )
             }
-            item(key = "tools_updates", contentType = "tools_updates") {
+            settingsCardItem(key = "tools_updates", contentType = "tools_updates", position = SettingsCardPosition.MIDDLE) {
                 UpdatesBlock(
                     checkingUpdates = checkingUpdates,
                     onCheckUpdates = onCheckUpdates
                 )
             }
-            item(key = "tools_context", contentType = "tools_context") {
+            settingsCardItem(key = "tools_context", contentType = "tools_context", position = SettingsCardPosition.MIDDLE) {
                 ContextBlock(
                     contextLimit = state.contextLimit,
                     contextPercent = state.contextPercent,
@@ -637,7 +768,7 @@ fun SettingsSheet(
                     onSetThinkingMode = onSetThinkingMode
                 )
             }
-            item(key = "tools_agent_access", contentType = "tools_agent_access") {
+            settingsCardItem(key = "tools_agent_access", contentType = "tools_agent_access", position = SettingsCardPosition.MIDDLE) {
                 AgentAccessBlock(
                     permissionMode = state.permissionMode,
                     externalAccess = state.externalAccess,
@@ -645,13 +776,13 @@ fun SettingsSheet(
                     onOpenStorageSettings = onOpenStorageSettings
                 )
             }
-            item(key = "tools_termux", contentType = "tools_termux") {
+            settingsCardItem(key = "tools_termux", contentType = "tools_termux", position = SettingsCardPosition.MIDDLE) {
                 TermuxBlock(
                     status = state.termuxStatus,
                     onRunTermux = onRunTermux
                 )
             }
-            item(key = "tools_voice_toggle", contentType = "collapsible_toggle") {
+            settingsCardItem(key = "tools_voice_toggle", contentType = "collapsible_toggle", position = SettingsCardPosition.MIDDLE) {
                 SettingsCollapsibleHeader(
                     title = s.t("Голосовой чат / ElevenLabs", "Voice chat / ElevenLabs"),
                     subtitle = s.t(
@@ -663,13 +794,13 @@ fun SettingsSheet(
                 )
             }
             if (elevenExpanded) {
-                item(key = "voice_desc", contentType = "hint") {
+                settingsCardItem(key = "voice_desc", contentType = "hint", position = SettingsCardPosition.MIDDLE) {
                     SettingsHint(
                         "Живые русские голоса ElevenLabs (eleven_flash_v2_5) с MP3-кэшем: повторные фразы " +
                             "звучат мгновенно и бесплатно. Без ключа или сети жучок говорит системным TTS."
                     )
                 }
-                item(key = "voice_key", contentType = "field_secret") {
+                settingsCardItem(key = "voice_key", contentType = "field_secret", position = SettingsCardPosition.MIDDLE) {
                     SettingsField(
                         value = toolsInputs.elevenKey,
                         onValueChange = { toolsInputs.elevenKey = it },
@@ -683,7 +814,7 @@ fun SettingsSheet(
                         mono = true
                     )
                 }
-                item(key = "voice_save", contentType = "primary_button") {
+                settingsCardItem(key = "voice_save", contentType = "primary_button", position = SettingsCardPosition.MIDDLE) {
                     Button(
                         onClick = {
                             onSaveElevenKey(toolsInputs.elevenKey)
@@ -700,7 +831,7 @@ fun SettingsSheet(
                     }
                 }
                 if (state.elevenError != null) {
-                    item(key = "voice_error", contentType = "error") {
+                    settingsCardItem(key = "voice_error", contentType = "error", position = SettingsCardPosition.MIDDLE) {
                         Text(
                             state.elevenError,
                             style = MaterialTheme.typography.bodySmall,
@@ -708,7 +839,7 @@ fun SettingsSheet(
                         )
                     }
                 }
-                item(key = "voice_builtin", contentType = "voice_list") {
+                settingsCardItem(key = "voice_builtin", contentType = "voice_list", position = SettingsCardPosition.MIDDLE) {
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(
@@ -729,7 +860,7 @@ fun SettingsSheet(
                     }
                 }
             }
-            item(key = "tools_mcp_toggle", contentType = "collapsible_toggle") {
+            settingsCardItem(key = "tools_mcp_toggle", contentType = "collapsible_toggle", position = if (mcpExpanded) SettingsCardPosition.MIDDLE else SettingsCardPosition.LAST) {
                 SettingsCollapsibleHeader(
                     title = s.t("MCP-серверы", "MCP servers"),
                     subtitle = s.t(
@@ -741,21 +872,21 @@ fun SettingsSheet(
                 )
             }
             if (mcpExpanded) {
-                item(key = "mcp_desc", contentType = "hint") {
+                settingsCardItem(key = "mcp_desc", contentType = "hint", position = SettingsCardPosition.MIDDLE) {
                     SettingsHint(
                         "Удалённые MCP-серверы (Streamable HTTP / SSE). Инструменты подключаются на старт " +
                             "хода и передаются модели только в режиме «Глубокое», чтобы не ломать Prefix Cache " +
                             "в быстром ответе. Жёсткий таймаут: 30 с."
                     )
                 }
-                item(key = "mcp_list", contentType = "mcp_list") {
+                settingsCardItem(key = "mcp_list", contentType = "mcp_list", position = SettingsCardPosition.MIDDLE) {
                     McpServersList(
                         servers = state.mcpServers,
                         onDeleteMcp = onDeleteMcp,
                         onToggleMcp = onToggleMcp
                     )
                 }
-                item(key = "mcp_name", contentType = "field") {
+                settingsCardItem(key = "mcp_name", contentType = "field", position = SettingsCardPosition.MIDDLE) {
                     SettingsField(
                         value = toolsInputs.mcpName,
                         onValueChange = { toolsInputs.mcpName = it },
@@ -764,7 +895,7 @@ fun SettingsSheet(
                         mono = true
                     )
                 }
-                item(key = "mcp_url", contentType = "field") {
+                settingsCardItem(key = "mcp_url", contentType = "field", position = SettingsCardPosition.MIDDLE) {
                     SettingsField(
                         value = toolsInputs.mcpUrl,
                         onValueChange = { toolsInputs.mcpUrl = it },
@@ -773,7 +904,7 @@ fun SettingsSheet(
                         mono = true
                     )
                 }
-                item(key = "mcp_token", contentType = "field_secret") {
+                settingsCardItem(key = "mcp_token", contentType = "field_secret", position = SettingsCardPosition.MIDDLE) {
                     SettingsField(
                         value = toolsInputs.mcpToken,
                         onValueChange = { toolsInputs.mcpToken = it },
@@ -783,7 +914,7 @@ fun SettingsSheet(
                         mono = true
                     )
                 }
-                item(key = "mcp_auth_header", contentType = "field") {
+                settingsCardItem(key = "mcp_auth_header", contentType = "field", position = SettingsCardPosition.MIDDLE) {
                     SettingsField(
                         value = toolsInputs.mcpAuthHeader,
                         onValueChange = { toolsInputs.mcpAuthHeader = it },
@@ -792,7 +923,7 @@ fun SettingsSheet(
                         mono = true
                     )
                 }
-                item(key = "mcp_transport", contentType = "chips") {
+                settingsCardItem(key = "mcp_transport", contentType = "chips", position = SettingsCardPosition.MIDDLE) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         FilterChip(
                             selected = toolsInputs.mcpTransport == "http",
@@ -806,7 +937,7 @@ fun SettingsSheet(
                         )
                     }
                 }
-                item(key = "mcp_add", contentType = "primary_button") {
+                settingsCardItem(key = "mcp_add", contentType = "primary_button", position = SettingsCardPosition.MIDDLE) {
                     Button(
                         onClick = {
                             onSaveMcp(
@@ -831,7 +962,7 @@ fun SettingsSheet(
                         Text("Добавить MCP-сервер")
                     }
                 }
-                item(key = "mcp_hint", contentType = "hint") {
+                settingsCardItem(key = "mcp_hint", contentType = "hint", position = SettingsCardPosition.LAST) {
                     SettingsHint(
                         "Токен шифруется Android Keystore (AES256-GCM) и никогда не пишется в логи или промпт. " +
                             "Изменяющие MCP-инструменты подтверждаются карточкой."
@@ -942,28 +1073,6 @@ private fun SettingsSectionHeader(
 }
 
 @Composable
-private fun SettingsCard(
-    modifier: Modifier = Modifier,
-    borderColor: Color = SubQBorder,
-    backgroundColor: Color = SubQSurface.copy(alpha = 0.45f),
-    content: @Composable ColumnScope.() -> Unit
-) {
-    Surface(
-        color = backgroundColor,
-        shape = RoundedCornerShape(12.dp),
-        border = BorderStroke(1.dp, borderColor),
-        modifier = modifier.fillMaxWidth()
-    ) {
-        Column(
-            Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
-            content = content
-        )
-    }
-}
-
-@Composable
 private fun SettingsHint(text: String) {
     Text(
         text,
@@ -1047,41 +1156,34 @@ private fun SettingsCollapsibleHeader(
     expanded: Boolean,
     onToggle: () -> Unit
 ) {
-    Surface(
-        color = SubQSurface.copy(alpha = 0.45f),
-        shape = RoundedCornerShape(10.dp),
-        border = BorderStroke(1.dp, SubQBorder),
-        modifier = Modifier
+    Row(
+        Modifier
             .fillMaxWidth()
-            .clickable(onClick = onToggle)
+            .clickable(onClick = onToggle),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        Row(
-            Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(Modifier.weight(1f)) {
-                Text(
-                    title,
-                    style = MaterialTheme.typography.titleSmall,
-                    color = SubQText,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    subtitle,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = SubQMuted,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-            Spacer(Modifier.width(8.dp))
+        Column(Modifier.weight(1f)) {
             Text(
-                if (expanded) "−" else "+",
-                style = MaterialTheme.typography.titleMedium,
-                color = SubQAccent
+                title,
+                style = MaterialTheme.typography.titleSmall,
+                color = SubQText,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = SubQMuted,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
             )
         }
+        Spacer(Modifier.width(8.dp))
+        Text(
+            if (expanded) "−" else "+",
+            style = MaterialTheme.typography.titleMedium,
+            color = SubQAccent
+        )
     }
 }
 
@@ -1091,7 +1193,7 @@ private fun UpdatesBlock(
     onCheckUpdates: () -> Unit
 ) {
     val s = LocalAppStrings.current
-    SettingsCard {
+    Column(Modifier.fillMaxWidth()) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text(
@@ -1130,7 +1232,7 @@ private fun ContextBlock(
     onSetThinkingMode: (ThinkingMode) -> Unit
 ) {
     val s = LocalAppStrings.current
-    SettingsCard {
+    Column(Modifier.fillMaxWidth()) {
         Text(
             s.t("Параметры контекста", "Context parameters"),
             style = MaterialTheme.typography.titleSmall,
@@ -1196,7 +1298,7 @@ private fun AgentAccessBlock(
     onSetPermissionMode: (String) -> Unit,
     onOpenStorageSettings: () -> Unit
 ) {
-    SettingsCard {
+    Column(Modifier.fillMaxWidth()) {
         Text(
             "Доступ агента",
             style = MaterialTheme.typography.titleSmall,
@@ -1250,7 +1352,7 @@ private fun TermuxBlock(
 ) {
     var showDialog by remember { mutableStateOf(false) }
     var command by remember { mutableStateOf("./gradlew test") }
-    SettingsCard {
+    Column(Modifier.fillMaxWidth()) {
         Text(
             "Запуск кода в Termux",
             style = MaterialTheme.typography.titleSmall,
