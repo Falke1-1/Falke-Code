@@ -117,9 +117,6 @@ fun ChatScreen(
     onOpenPullRequest: (String) -> Unit = {},
     /** Сохранение отредактированного сообщения пользователя: ViewModel обрежет хвост и запустит новый ответ. */
     onEditMessage: (Long, String) -> Unit = { _, _ -> },
-    /** Быстрый старт с пустого экрана без ключа. */
-    onGithubLogin: () -> Unit = {},
-    onOpenSettings: () -> Unit = {},
     /** Высота верхней стеклянной шапки: контент начинается под ней. */
     topInset: androidx.compose.ui.unit.Dp = 0.dp,
     /** Высота плавающего ввода и приборки: лента прокручивается под стеклом. */
@@ -238,13 +235,7 @@ fun ChatScreen(
                     verticalArrangement = Arrangement.spacedBy(0.dp)
                 ) {
                     if (state.messages.isEmpty() && !state.isStreaming) {
-                        item(key = "empty") {
-                            EmptyState(
-                                hasApiKey = state.hasApiKey,
-                                onGithubLogin = onGithubLogin,
-                                onOpenSettings = onOpenSettings
-                            )
-                        }
+                        item(key = "empty") { EmptyState() }
                     }
                     items(
                         items = rows,
@@ -563,73 +554,18 @@ private fun Banner(text: String, isError: Boolean, onDismiss: () -> Unit) {
 }
 
 @Composable
-private fun EmptyState(
-    hasApiKey: Boolean,
-    onGithubLogin: () -> Unit,
-    onOpenSettings: () -> Unit
-) {
-    val s = LocalAppStrings.current
+private fun EmptyState() {
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .padding(top = 24.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
+        // Спокойная статичная вёрстка v4.1: те же отступы и живая приветственная
+        // фраза, без дублирующих версии/подсказки и без прыгающих блоков.
         Spacer(Modifier.height(160.dp))
+        Spacer(Modifier.height(14.dp))
         Greeting()
-        if (!hasApiKey) {
-            Spacer(Modifier.height(22.dp))
-            Surface(
-                color = SubQSurface.copy(alpha = 0.72f),
-                shape = RoundedCornerShape(20.dp),
-                border = BorderStroke(1.dp, SubQBorder),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp)
-            ) {
-                Column(
-                    Modifier.padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(9.dp)
-                ) {
-                    Text(
-                        s.t("Быстрый старт", "Quick start"),
-                        style = MaterialTheme.typography.titleMedium,
-                        color = SubQText
-                    )
-                    Button(
-                        onClick = onGithubLogin,
-                        modifier = Modifier.fillMaxWidth(),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = SubQAccent,
-                            contentColor = SubQBlack
-                        ),
-                        shape = RoundedCornerShape(12.dp)
-                    ) {
-                        Text(
-                            s.t(
-                                "Войти через GitHub — бесплатные модели",
-                                "Sign in with GitHub — free models"
-                            ),
-                            textAlign = TextAlign.Center
-                        )
-                    }
-                    OutlinedButton(
-                        onClick = onOpenSettings,
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(12.dp)
-                    ) {
-                        Text(
-                            s.t(
-                                "Настроить провайдера: RouterAI, SubQ, OpenRouter",
-                                "Configure provider: RouterAI, SubQ, OpenRouter"
-                            ),
-                            color = SubQAccent,
-                            textAlign = TextAlign.Center
-                        )
-                    }
-                }
-            }
-        }
     }
 }
 

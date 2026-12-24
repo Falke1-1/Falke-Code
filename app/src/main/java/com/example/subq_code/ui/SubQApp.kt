@@ -281,14 +281,6 @@ fun SubQApp(viewModel: ChatViewModel = viewModel()) {
                     onPreview = { code, language -> preview = PreviewContent(code, language) },
                     onOpenPullRequest = { url -> openExternalUrl(context, url) },
                     onEditMessage = { id, text -> viewModel.editUserMessage(id, text) },
-                    onGithubLogin = {
-                        viewModel.openOnboarding()
-                        viewModel.startGithubLogin()
-                    },
-                    onOpenSettings = {
-                        viewModel.refreshAccessState()
-                        showSettings = true
-                    },
                     topInset = topBarHeight,
                     bottomInset = bottomOverlayHeight
                 )

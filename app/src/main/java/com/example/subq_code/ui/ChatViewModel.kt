@@ -419,7 +419,9 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Стартовая инициализация не должна ронять приложение: ошибку логируем, отмену пробрасываем. */
     private fun launchSafe(block: suspend () -> Unit) {
-        viewModelScope.launch {
+        // Как в v4.1: Main.immediate отдаёт первый кадр с готовым состоянием
+        // (Room/файловые вызовы внутри и так suspend и уходят с UI-потока).
+        viewModelScope.launch(Dispatchers.Main.immediate) {
             try {
                 block()
             } catch (e: CancellationException) {
@@ -524,7 +526,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     // ---------------- Чаты ----------------
 
     fun newChat() {
-        viewModelScope.launch(Dispatchers.IO) { createChat() }
+        viewModelScope.launch { createChat() }
     }
 
     private suspend fun createChat() {
@@ -564,7 +566,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         lastApiUsageTokens = null
         chatApprovals.clear()
         warmUpConnection(settings.baseUrl(settings.provider))
-        viewModelScope.launch(Dispatchers.IO) {
+        viewModelScope.launch {
             val chat = db.chatDao().getChat(id)
             _state.update {
                 it.copy(
@@ -633,42 +635,23 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         if (name.isBlank()) return
         // Старое имя дефолтного проекта всегда ведёт в единый Falke Code.
         val normalized = if (name in LEGACY_DEFAULT_PROJECTS) DEFAULT_PROJECT_NAME else name
-        viewModelScope.launch(Dispatchers.IO) {
-            val sanitized = projects.createProject(normalized)
-            settings.activeProject = sanitized
-            val projectList = projects.listProjects()
-            val files = projects.listTree(sanitized)
-            _state.update {
-                it.copy(
-                    projectName = sanitized,
-                    projects = projectList,
-                    projectFiles = files,
-                    previewPath = null,
-                    previewContent = ""
-                )
-            }
-            gitRefresh()
+        val sanitized = projects.createProject(normalized)
+        settings.activeProject = sanitized
+        _state.update {
+            it.copy(
+                projectName = sanitized,
+                projects = projects.listProjects(),
+                projectFiles = projects.listTree(sanitized),
+                previewPath = null,
+                previewContent = ""
+            )
         }
+        gitRefresh()
     }
 
     fun createProject(name: String) {
         if (name.isBlank()) return
-        viewModelScope.launch(Dispatchers.IO) {
-            val created = projects.createProject(name)
-            settings.activeProject = created
-            val projectList = projects.listProjects()
-            val files = projects.listTree(created)
-            _state.update {
-                it.copy(
-                    projectName = created,
-                    projects = projectList,
-                    projectFiles = files,
-                    previewPath = null,
-                    previewContent = ""
-                )
-            }
-            gitRefresh()
-        }
+        selectProject(projects.createProject(name))
     }
 
     fun importProject(uri: Uri) {
@@ -792,7 +775,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         if (limit <= 0) 0f else (tokens.toFloat() / limit).coerceIn(0f, 1f)
 
     private fun loadCachedModels(provider: ProviderProfile) {
-        viewModelScope.launch(Dispatchers.IO) {
+        viewModelScope.launch {
             val rawCached = db.modelCacheDao().getModels(provider.id)
             // Убираем из кэша старые быстрые модели SubQ, выведенные из линейки.
             val cached = if (provider == ProviderProfile.SUBQ) {
