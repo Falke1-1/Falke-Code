@@ -2,6 +2,7 @@ package com.example.subq_code.ui
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.ScrollableDefaults
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -20,6 +21,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -61,6 +63,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.subq_code.data.ExternalStorage
+import com.example.subq_code.data.FileNode
 import com.example.subq_code.ui.theme.CodeFontFamily
 import com.example.subq_code.ui.theme.SerifFontFamily
 import com.example.subq_code.ui.theme.SubQAccent
@@ -139,11 +142,19 @@ fun FilesSheetContent(
     onOpenStorageAccess: () -> Unit = {}
 ) {
     var showExternal by remember { mutableStateOf(false) }
-    Column(
-        Modifier
+    val listState = rememberLazyListState()
+    // Один LazyColumn на всё окно: каждая строка — отдельный item с key/contentType,
+    // без вложенного вертикального скролла и лишних контейнеров.
+    LazyColumn(
+        state = listState,
+        modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 280.dp, max = 620.dp)
+            .heightIn(min = 280.dp, max = 620.dp),
+        contentPadding = PaddingValues(bottom = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+        flingBehavior = ScrollableDefaults.flingBehavior()
     ) {
+        item(key = "project_header", contentType = "project_header") {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (state.previewPath != null) {
                     IconButton(onClick = onClosePreview) {
@@ -169,9 +180,7 @@ fun FilesSheetContent(
                 }
                 if (previewLanguage != null && state.previewContent.isNotBlank()) {
                     TextButton(
-                        onClick = {
-                            onPreview(PreviewContent(state.previewContent, previewLanguage))
-                        }
+                        onClick = { onPreview(PreviewContent(state.previewContent, previewLanguage)) }
                     ) {
                         Text("Смотреть ▶", style = MaterialTheme.typography.labelSmall, color = SubQAccent)
                     }
@@ -180,10 +189,12 @@ fun FilesSheetContent(
                     Icon(Icons.Default.Share, contentDescription = "Отправить в Telegram", tint = SubQAccent)
                 }
             }
-            Spacer(Modifier.height(8.dp))
-            if (state.previewPath == null) {
+        }
+        if (state.previewPath == null) {
+            item(key = "project_git", contentType = "git_panel") {
                 GitPanel(state, onGitCommit, onGitPush, onGitPull)
-                Spacer(Modifier.height(8.dp))
+            }
+            item(key = "project_external", contentType = "external_toggle") {
                 OutlinedButton(
                     onClick = {
                         onRefreshStorages()
@@ -211,55 +222,38 @@ fun FilesSheetContent(
                         )
                     }
                 }
-                Spacer(Modifier.height(8.dp))
-                if (state.projectFiles.isEmpty()) {
-                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            }
+            if (state.projectFiles.isEmpty()) {
+                item(key = "project_empty", contentType = "project_empty") {
+                    Box(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 36.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
                         Text(
                             "Проект пока пуст.\nПопросите Falke Code создать файлы.",
                             color = SubQMuted,
                             textAlign = TextAlign.Center
                         )
                     }
-                } else {
-                    LazyColumn(Modifier.fillMaxSize()) {
-                        items(state.projectFiles, key = { it.path }) { node ->
-                            Row(
-                                Modifier
-                                    .fillMaxWidth()
-                                    .clickable(enabled = !node.isDirectory) { onOpenFile(node.path) }
-                                    .padding(
-                                        start = (node.depth * 14).dp,
-                                        end = 4.dp,
-                                        top = 8.dp,
-                                        bottom = 8.dp
-                                    ),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Icon(
-                                    if (node.isDirectory) Icons.AutoMirrored.Filled.List else Icons.Default.Create,
-                                    contentDescription = null,
-                                    tint = if (node.isDirectory) SubQAccent else SubQMuted,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Spacer(Modifier.width(8.dp))
-                                Text(
-                                    text = node.name,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = if (node.isDirectory) SubQText else SubQMuted,
-                                    fontFamily = if (node.isDirectory) SerifFontFamily else CodeFontFamily,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-                    }
                 }
             } else {
+                items(
+                    items = state.projectFiles,
+                    key = { it.path },
+                    contentType = { node -> if (node.isDirectory) "project_dir" else "project_file" }
+                ) { node ->
+                    ProjectFileRow(node = node, onOpenFile = onOpenFile)
+                }
+            }
+        } else {
+            item(key = "project_preview", contentType = "project_preview") {
                 Surface(
                     color = SubQBlack,
                     shape = RoundedCornerShape(12.dp),
                     border = BorderStroke(1.dp, SubQBorder),
-                    modifier = Modifier.fillMaxSize()
+                    modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(
                         text = state.previewContent,
@@ -267,13 +261,13 @@ fun FilesSheetContent(
                         fontSize = 11.sp,
                         color = SubQText,
                         modifier = Modifier
-                            .fillMaxSize()
+                            .fillMaxWidth()
                             .padding(12.dp)
-                            .verticalScroll(rememberScrollState())
                             .horizontalScroll(rememberScrollState())
                     )
                 }
             }
+        }
     }
 
     if (showExternal) {
@@ -291,6 +285,38 @@ fun FilesSheetContent(
             onClear = onClearExternalFolder,
             onRefresh = onRefreshStorages,
             onOpenStorageAccess = onOpenStorageAccess
+        )
+    }
+}
+
+@Composable
+private fun ProjectFileRow(node: FileNode, onOpenFile: (String) -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clickable(enabled = !node.isDirectory) { onOpenFile(node.path) }
+            .padding(
+                start = (node.depth * 14).dp,
+                end = 4.dp,
+                top = 7.dp,
+                bottom = 7.dp
+            ),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(
+            if (node.isDirectory) Icons.AutoMirrored.Filled.List else Icons.Default.Create,
+            contentDescription = null,
+            tint = if (node.isDirectory) SubQAccent else SubQMuted,
+            modifier = Modifier.size(16.dp)
+        )
+        Spacer(Modifier.width(8.dp))
+        Text(
+            text = node.name,
+            style = MaterialTheme.typography.bodyMedium,
+            color = if (node.isDirectory) SubQText else SubQMuted,
+            fontFamily = if (node.isDirectory) SerifFontFamily else CodeFontFamily,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
         )
     }
 }
@@ -415,6 +441,11 @@ private fun GitPanel(
     onPull: () -> Unit
 ) {
     var message by remember { mutableStateOf("Update from Falke Code") }
+    val branchLabel = remember(state.gitBranch) {
+        if (state.gitBranch.isBlank()) "Git не инициализирован" else "Git · ${state.gitBranch}"
+    }
+    val changesCount = remember(state.gitChanges.size) { "${state.gitChanges.size} изменений" }
+    val changesPreview = remember(state.gitChanges) { state.gitChanges.take(5).joinToString("  ") }
     Surface(
         color = SubQSurface.copy(alpha = 0.65f),
         shape = RoundedCornerShape(14.dp),
@@ -427,21 +458,21 @@ private fun GitPanel(
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    if (state.gitBranch.isBlank()) "Git не инициализирован" else "Git · ${state.gitBranch}",
+                    branchLabel,
                     style = MaterialTheme.typography.labelLarge,
                     fontFamily = CodeFontFamily,
                     color = SubQAccent,
                     modifier = Modifier.weight(1f)
                 )
                 Text(
-                    "${state.gitChanges.size} изменений",
+                    changesCount,
                     style = MaterialTheme.typography.labelSmall,
                     color = SubQMuted
                 )
             }
             if (state.gitChanges.isNotEmpty()) {
                 Text(
-                    state.gitChanges.take(5).joinToString("  "),
+                    changesPreview,
                     style = MaterialTheme.typography.labelSmall,
                     fontFamily = CodeFontFamily,
                     color = SubQMuted,

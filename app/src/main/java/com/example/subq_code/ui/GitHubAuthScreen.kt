@@ -485,15 +485,17 @@ fun ConnectedGitHubCard(
     githubRepos: List<GitHubRepo>,
     onLogout: () -> Unit,
     onRefreshRepos: () -> Unit,
-    onCloneRepo: (GitHubRepo) -> Unit
+    onCloneRepo: (GitHubRepo) -> Unit,
+    /** true: лёгкая карточка без градиентов GlassCard (для LazyColumn настроек). */
+    lightweight: Boolean = false
 ) {
     val avatar = rememberGitHubAvatar(githubAvatar)
     Column(Modifier.fillMaxWidth()) {
-        GlassCard(borderColor = SubQAccent.copy(alpha = 0.45f)) {
+        val accountRow: @Composable () -> Unit = {
             Row(
                 Modifier
                     .fillMaxWidth()
-                    .padding(12.dp),
+                    .padding(10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Box(
@@ -538,6 +540,20 @@ fun ConnectedGitHubCard(
                         .clickable(onClick = onLogout)
                         .padding(horizontal = 10.dp, vertical = 6.dp)
                 )
+            }
+        }
+        if (lightweight) {
+            Surface(
+                color = SubQSurface.copy(alpha = 0.45f),
+                shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(1.dp, SubQBorder),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                accountRow()
+            }
+        } else {
+            GlassCard(borderColor = SubQAccent.copy(alpha = 0.45f)) {
+                accountRow()
             }
         }
         Spacer(Modifier.height(8.dp))
