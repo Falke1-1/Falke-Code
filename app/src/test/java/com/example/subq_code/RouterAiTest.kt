@@ -64,7 +64,7 @@ class RouterAiTest {
         assertTrue(ids.contains("anthropic/claude-sonnet-4.5"))
         val providers = ProviderProfile.entries.map { it.id }
         assertEquals(
-            listOf("openrouter", "subq", "polza", "routerai", "custom"),
+            listOf("openrouter", "subq", "polza", "routerai", "kosareva", "custom"),
             providers
         )
         assertFalse(ProviderProfile.ROUTERAI.defaultBaseUrl.isBlank())

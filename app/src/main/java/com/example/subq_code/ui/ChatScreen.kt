@@ -1,10 +1,12 @@
 package com.example.subq_code.ui
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
@@ -112,6 +114,8 @@ fun ChatScreen(
     onAskUser: (Map<Int, Set<String>>, Map<Int, String>) -> Unit = { _, _ -> },
     onSkipAskUser: () -> Unit = {},
     onLoopGuard: (LoopGuardAction) -> Unit = {},
+    /** Тап по изменённому файлу в панели субагентов: открыть файл в FilesSheet. */
+    onOpenSubagentFile: (String) -> Unit = {},
     onRegenerate: () -> Unit = {},
     onPreview: (code: String, language: String) -> Unit = { _, _ -> },
     onOpenPullRequest: (String) -> Unit = {},
@@ -153,14 +157,26 @@ fun ChatScreen(
         }
     }
 
-    LaunchedEffect(state.messages.size, state.streamingText.length, state.streamingReasoning.length) {
+    LaunchedEffect(
+        state.messages.size,
+        state.streamingText.length,
+        state.streamingReasoning.length,
+        state.isStreaming,
+        state.subagents?.active,
+        state.subagents?.agents,
+        bottomInset
+    ) {
+        // Ждём два кадра, чтобы LazyColumn разложил новый элемент (например,
+        // «Перегенерировать»), панель субагентов и обновлённый contentPadding.
+        withFrameNanos { }
+        withFrameNanos { }
         // Держим низ ленты только если пользователь и так у нижнего края:
         // scrollToItem вместо анимации не грузит кадры на каждом токене стрима.
         val info = listState.layoutInfo
         val total = info.totalItemsCount
         if (total > 0) {
             val lastVisible = info.visibleItemsInfo.lastOrNull()?.index ?: 0
-            if (lastVisible >= total - 3) listState.scrollToItem(total - 1)
+            if (lastVisible >= total - 4) listState.scrollToItem(total - 1)
         }
     }
 
@@ -184,6 +200,7 @@ fun ChatScreen(
         animationSpec = spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessMediumLow),
         label = "companionInset"
     )
+    val showRegenerate = canRegenerateMessages(state.messages, state.isStreaming)
 
     Column(modifier.fillMaxSize().padding(top = topInset)) {
         state.error?.let { Banner(it, isError = true, onDismiss = onDismissError) }
@@ -193,7 +210,7 @@ fun ChatScreen(
                 text = state.status,
                 style = MaterialTheme.typography.labelSmall,
                 color = SubQAccent,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 1.dp)
             )
         }
         BoxWithConstraints(
@@ -222,14 +239,17 @@ fun ChatScreen(
                     state = listState,
                     modifier = Modifier
                         .weight(1f)
-                        .fillMaxWidth(),
-                    // Запас 12 dp сверх стеклянной панели: последнее сообщение и
-                    // кнопка «Копировать» полностью останавливаются над капсулой.
+                        .fillMaxWidth()
+                        .padding(bottom = bottomInset)
+                        .verticalEdgeFade(),
+                    // Лента заканчивается над панелью ввода: нижний альфа-фейд
+                    // работает ровно над ней, а запас 32 dp не обрезает последнее
+                    // сообщение в состоянии покоя.
                     contentPadding = PaddingValues(
                         start = 16.dp,
                         end = 16.dp,
-                        top = 8.dp,
-                        bottom = 28.dp + bottomInset
+                        top = 6.dp,
+                        bottom = 32.dp
                     ),
                     // Отступы задаём сами: части одного длинного сообщения идут встык.
                     verticalArrangement = Arrangement.spacedBy(0.dp)
@@ -247,7 +267,11 @@ fun ChatScreen(
                             }
                         }
                     ) { row ->
-                        Column(Modifier.padding(bottom = if (row.isTail) 12.dp else 0.dp)) {
+                        Column(
+                            Modifier.padding(
+                                bottom = if (row.isTail && !showRegenerate) 6.dp else 0.dp
+                            )
+                        ) {
                             when (row) {
                                 is ChatRow.Single -> when (row.message.role) {
                                     MessageRole.USER -> UserBubble(
@@ -274,7 +298,7 @@ fun ChatScreen(
                             item(key = "stream_head") {
                                 Column(
                                     Modifier.padding(
-                                        bottom = if (streamChunks.isEmpty()) 12.dp else 0.dp
+                                        bottom = if (streamChunks.isEmpty()) 6.dp else 0.dp
                                     )
                                 ) {
                                     StreamingHead(state)
@@ -288,7 +312,7 @@ fun ChatScreen(
                         ) { index, chunk ->
                             Column(
                                 Modifier.padding(
-                                    bottom = if (index == streamChunks.lastIndex) 12.dp else 0.dp
+                                    bottom = if (index == streamChunks.lastIndex) 6.dp else 0.dp
                                 )
                             ) {
                                 StreamingTextChunk(
@@ -299,35 +323,50 @@ fun ChatScreen(
                                 )
                             }
                         }
-                        if (!streamHasHead && streamChunks.isEmpty()) {
+                        // Во время работы субагентов прогресс показывает только панель
+                        // SubagentsPanel: без дублирующих плашек «Falke думает…».
+                        val subagentsActive = state.subagents?.active == true
+                        if (!streamHasHead && streamChunks.isEmpty() && !subagentsActive) {
                             item(key = "stream_dots") {
-                                Column(Modifier.padding(bottom = 12.dp)) { StreamingDotsCard() }
+                                Column(Modifier.padding(bottom = 6.dp)) { StreamingDotsCard() }
                             }
                         }
                     }
-                    if (state.isStreaming || state.agentActions.isNotEmpty()) {
+                    if ((state.isStreaming || state.agentActions.isNotEmpty()) &&
+                        state.subagents?.active != true
+                    ) {
                         item(key = "agent_telemetry") {
-                            Column(Modifier.padding(bottom = 12.dp)) { AgentTelemetryCard(state) }
+                            Column(Modifier.padding(bottom = 6.dp)) { AgentTelemetryCard(state) }
                         }
                     }
                     state.approval?.let { approval ->
                         item(key = "approval_${approval.id}") {
-                            Column(Modifier.padding(bottom = 12.dp)) {
+                            Column(Modifier.padding(bottom = 6.dp)) {
                                 ApprovalCard(approval, onApproval)
                             }
                         }
                     }
                     state.askUser?.let { request ->
                         item(key = "ask_user_${request.callId}") {
-                            Column(Modifier.padding(bottom = 12.dp)) {
+                            Column(Modifier.padding(bottom = 6.dp)) {
                                 AskUserCard(request, onAskUser, onSkipAskUser)
                             }
                         }
                     }
                     state.loopGuardPause?.let { pause ->
                         item(key = "loop_guard_${pause.id}") {
-                            Column(Modifier.padding(bottom = 12.dp)) {
+                            Column(Modifier.padding(bottom = 6.dp)) {
                                 LoopGuardCard(pause, onLoopGuard)
+                            }
+                        }
+                    }
+                    state.subagents?.let { subagents ->
+                        item(key = "subagents_panel") {
+                            Column(Modifier.padding(bottom = 6.dp)) {
+                                SubagentsPanel(
+                                    state = subagents,
+                                    onOpenFile = onOpenSubagentFile
+                                )
                             }
                         }
                     }
@@ -342,10 +381,12 @@ fun ChatScreen(
                             }
                         }
                     }
-                    if (canRegenerateMessages(state.messages, state.isStreaming)) {
+                    if (showRegenerate) {
                         item(key = "regenerate") {
                             Row(
-                                Modifier.fillMaxWidth(),
+                                Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 6.dp),
                                 horizontalArrangement = Arrangement.End
                             ) {
                                 TextButton(onClick = onRegenerate) {
@@ -523,31 +564,52 @@ private fun JumpToBottomButton(
 private fun Banner(text: String, isError: Boolean, onDismiss: () -> Unit) {
     val s = LocalAppStrings.current
     val color = if (isError) SubQError else SubQAccent
-    Surface(
-        color = color.copy(alpha = 0.10f),
-        shape = RoundedCornerShape(12.dp),
-        border = BorderStroke(1.dp, color.copy(alpha = 0.5f)),
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 4.dp)
+    var visible by remember(text, isError) { mutableStateOf(true) }
+    // Авто-скрытие через 8 секунд; тап по × скрывает плашку раньше.
+    LaunchedEffect(text, isError) {
+        delay(8_000L)
+        visible = false
+    }
+    LaunchedEffect(visible) {
+        if (!visible) {
+            delay(240L)
+            onDismiss()
+        }
+    }
+    AnimatedVisibility(
+        visible = visible,
+        enter = fadeIn(tween(180)) + expandVertically(tween(180)),
+        exit = fadeOut(tween(240)) + shrinkVertically(tween(240))
     ) {
-        Row(
-            modifier = Modifier.padding(start = 12.dp, top = 6.dp, bottom = 6.dp),
-            verticalAlignment = Alignment.CenterVertically
+        Surface(
+            color = color.copy(alpha = 0.10f),
+            shape = RoundedCornerShape(12.dp),
+            border = BorderStroke(1.dp, color.copy(alpha = 0.5f)),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 4.dp)
         ) {
-            Text(
-                text = text,
-                color = color,
-                style = MaterialTheme.typography.bodySmall,
-                modifier = Modifier.weight(1f)
-            )
-            IconButton(onClick = onDismiss, modifier = Modifier.minimumInteractiveComponentSize()) {
-                Icon(
-                    Icons.Default.Close,
-                    contentDescription = s.t("Закрыть", "Close"),
-                    tint = color,
-                    modifier = Modifier.size(14.dp)
+            Row(
+                modifier = Modifier.padding(start = 12.dp, top = 6.dp, bottom = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = text,
+                    color = color,
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.weight(1f)
                 )
+                IconButton(
+                    onClick = { visible = false },
+                    modifier = Modifier.minimumInteractiveComponentSize()
+                ) {
+                    Icon(
+                        Icons.Default.Close,
+                        contentDescription = s.t("Закрыть", "Close"),
+                        tint = color,
+                        modifier = Modifier.size(14.dp)
+                    )
+                }
             }
         }
     }
@@ -599,7 +661,7 @@ private fun UserBubble(message: UiMessage, onEdit: (String) -> Unit) {
             border = BorderStroke(1.dp, SubQAccentDim),
             modifier = Modifier.fillMaxWidth(if (editing) 0.92f else 0.86f)
         ) {
-            Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+            Column(Modifier.padding(horizontal = 14.dp, vertical = 6.dp)) {
                 if (editing) {
                     OutlinedTextField(
                         value = draft,
@@ -642,14 +704,13 @@ private fun UserBubble(message: UiMessage, onEdit: (String) -> Unit) {
                             }
                             if (images > 0) {
                                 Text(
-                                    "📎 $images изображение(й)",
+                                    "IMG · $images изображение(й)",
                                     color = SubQAccent,
                                     style = MaterialTheme.typography.labelSmall
                                 )
                             }
                         }
                     }
-                    Spacer(Modifier.height(2.dp))
                     Row(
                         Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.End
@@ -664,7 +725,7 @@ private fun UserBubble(message: UiMessage, onEdit: (String) -> Unit) {
                                     draft = text
                                     editing = true
                                 }
-                                .padding(horizontal = 4.dp, vertical = 3.dp)
+                                .padding(horizontal = 4.dp, vertical = 1.dp)
                         )
                     }
                 }
@@ -697,7 +758,7 @@ private fun AssistantBubble(
         Column(
             Modifier.padding(
                 horizontal = 14.dp,
-                vertical = if (first) 14.dp else 6.dp
+                vertical = if (first) 8.dp else 3.dp
             )
         ) {
             if (first && message.reasoning.isNotBlank()) {
@@ -706,13 +767,14 @@ private fun AssistantBubble(
                     expanded = reasoningOpen,
                     onToggle = { reasoningOpen = !reasoningOpen }
                 )
-                Spacer(Modifier.height(10.dp))
+                Spacer(Modifier.height(4.dp))
             }
             SelectionContainer { MarkdownLite(text, onPreview = onPreview) }
             if (last && message.content.isNotBlank()) {
-                Spacer(Modifier.height(10.dp))
+                Spacer(Modifier.height(3.dp))
                 CopyChip(
                     text = message.content,
+                    compact = true,
                     modifier = Modifier.align(Alignment.End)
                 )
             }
@@ -730,11 +792,11 @@ private fun SummaryBubble(message: UiMessage) {
         border = BorderStroke(1.dp, SubQAccentDim),
         modifier = Modifier.fillMaxWidth()
     ) {
-        Column(Modifier.fillMaxWidth().padding(12.dp)) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp)) {
             Row(
                 Modifier
                     .fillMaxWidth()
-                    .minimumInteractiveComponentSize()
+                    .heightIn(min = 26.dp)
                     .clickable { expanded = !expanded },
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -774,17 +836,17 @@ private fun ReasoningBlock(text: String, expanded: Boolean, onToggle: () -> Unit
         border = BorderStroke(1.dp, SubQBorder),
         modifier = Modifier.fillMaxWidth()
     ) {
-        Column(Modifier.fillMaxWidth().padding(10.dp)) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 5.dp)) {
             Row(
                 Modifier
                     .fillMaxWidth()
-                    .minimumInteractiveComponentSize()
+                    .heightIn(min = 24.dp)
                     .clickable(onClick = onToggle),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
                     s.t("Рассуждения", "Reasoning"),
-                    style = MaterialTheme.typography.labelLarge,
+                    style = MaterialTheme.typography.labelMedium,
                     color = SubQAccent,
                     modifier = Modifier.weight(1f)
                 )
@@ -792,18 +854,19 @@ private fun ReasoningBlock(text: String, expanded: Boolean, onToggle: () -> Unit
                     if (expanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
                     contentDescription = null,
                     tint = SubQMuted,
-                    modifier = Modifier.size(18.dp)
+                    modifier = Modifier.size(16.dp)
                 )
             }
             if (expanded) {
-                Spacer(Modifier.height(6.dp))
+                Spacer(Modifier.height(3.dp))
                 Text(
                     text = text,
                     style = MaterialTheme.typography.bodySmall,
                     color = SubQMuted,
                     fontFamily = CodeFontFamily,
                     modifier = Modifier
-                        .heightIn(max = 260.dp)
+                        .heightIn(max = 240.dp)
+                        .verticalEdgeFade()
                         .verticalScroll(rememberScrollState())
                 )
             }
@@ -854,11 +917,11 @@ private fun ToolCardView(
         border = BorderStroke(1.dp, SubQAccentDim),
         modifier = Modifier.fillMaxWidth()
     ) {
-        Column(Modifier.fillMaxWidth().padding(10.dp)) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 5.dp)) {
             Row(
                 Modifier
                     .fillMaxWidth()
-                    .minimumInteractiveComponentSize()
+                    .heightIn(min = 24.dp)
                     .clickable { expanded = !expanded },
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -897,6 +960,7 @@ private fun ToolCardView(
                 Column(
                     Modifier
                         .heightIn(max = 260.dp)
+                        .verticalEdgeFade()
                         .verticalScroll(rememberScrollState())
                 ) {
                     if (arguments.isNotBlank()) {
@@ -926,26 +990,26 @@ private fun StreamingHead(state: ChatUiState) {
         border = BorderStroke(1.dp, SubQAccentDim),
         modifier = Modifier.fillMaxWidth()
     ) {
-        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(Modifier.padding(horizontal = 10.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             if (state.streamingReasoning.isNotBlank()) {
                 Surface(
                     color = SubQSurfaceHigh,
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(10.dp),
                     border = BorderStroke(1.dp, SubQBorder)
                 ) {
-                    Column(Modifier.fillMaxWidth().padding(10.dp)) {
+                    Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 5.dp)) {
                         Text(
                             s.t("Рассуждения", "Reasoning"),
-                            style = MaterialTheme.typography.labelLarge,
+                            style = MaterialTheme.typography.labelMedium,
                             color = SubQAccent
                         )
-                        Spacer(Modifier.height(4.dp))
+                        Spacer(Modifier.height(2.dp))
                         Text(
                             state.streamingReasoning,
                             fontFamily = CodeFontFamily,
-                            fontSize = 11.sp,
+                            fontSize = 10.sp,
                             color = SubQMuted,
-                            maxLines = 8,
+                            maxLines = 6,
                             overflow = TextOverflow.Ellipsis
                         )
                     }
@@ -984,7 +1048,7 @@ private fun StreamingTextChunk(
         Column(
             Modifier.padding(
                 horizontal = 14.dp,
-                vertical = if (first) 14.dp else 6.dp
+                vertical = if (first) 8.dp else 3.dp
             )
         ) {
             SelectionContainer { MarkdownLite(text, onPreview = onPreview) }
@@ -1139,6 +1203,7 @@ private fun AgentTelemetryCard(state: ChatUiState) {
                     Column(
                         Modifier
                             .heightIn(max = 260.dp)
+                            .verticalEdgeFade()
                             .verticalScroll(rememberScrollState())
                     ) {
                         actions.forEachIndexed { index, action ->

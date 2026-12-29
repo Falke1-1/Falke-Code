@@ -95,7 +95,9 @@ val LIGHT_TOOL_NAMES: Set<String> = linkedSetOf("web_search", "fetch_url")
 data class TurnPlan(
     val profile: RequestProfile,
     val toolScope: ToolScope,
-    val reasoningEffort: String
+    val reasoningEffort: String,
+    /** Сложность запроса от локального роутера: простая, средняя или крупная. */
+    val complexity: QueryComplexity = QueryComplexity.SIMPLE
 ) {
     val sendTools: Boolean get() = toolScope != ToolScope.NONE
 }
@@ -104,14 +106,38 @@ data class TurnPlan(
  * Планировщик запроса. Меняет только набор инструментов и reasoning_effort:
  * системный промпт и история сообщений собираются отдельно и не зависят
  * от режима, поэтому префикс остаётся прежним для Prefix Cache.
+ *
+ * В режиме Авто глубина выбирается локальным классификатором сложности:
+ * простой вопрос → reasoning_effort = none, средняя задача → medium,
+ * крупная задача → high (глубокое планирование без повторов).
  */
 object TurnPlanner {
     fun plan(mode: ThinkingMode, text: String, attachmentCount: Int = 0): TurnPlan {
-        val profile = ThinkingModeClassifier.resolve(mode, text, attachmentCount)
+        val complexity = AdaptiveReasoningRouter.classify(text, attachmentCount)
+        val profile = when (mode) {
+            ThinkingMode.FAST -> RequestProfile.FAST
+            ThinkingMode.DEEP -> RequestProfile.DEEP
+            ThinkingMode.AUTO -> if (complexity == QueryComplexity.SIMPLE) {
+                RequestProfile.FAST
+            } else {
+                RequestProfile.DEEP
+            }
+        }
+        val effort = when (mode) {
+            // Явные режимы сохраняют контракт Быстро/Глубокое: low / high.
+            ThinkingMode.FAST -> RequestProfile.FAST.reasoningEffort
+            ThinkingMode.DEEP -> RequestProfile.DEEP.reasoningEffort
+            ThinkingMode.AUTO -> when (complexity) {
+                QueryComplexity.SIMPLE -> QueryComplexity.SIMPLE.reasoningEffort
+                QueryComplexity.MEDIUM -> QueryComplexity.MEDIUM.reasoningEffort
+                QueryComplexity.HEAVY -> QueryComplexity.HEAVY.reasoningEffort
+            }
+        }
         return TurnPlan(
             profile = profile,
             toolScope = if (profile == RequestProfile.FAST) ToolScope.LIGHT else ToolScope.FULL,
-            reasoningEffort = profile.reasoningEffort
+            reasoningEffort = effort,
+            complexity = complexity
         )
     }
 }
@@ -127,19 +153,23 @@ object ThinkingModePrompt {
             "обычным текстом ответа: инструмент вызывается только штатным механизмом. Если в истории " +
             "диалога такие теги уже есть, их оставила другая модель — не повторяй их."
 
-    fun instruction(scope: ToolScope): String = when (scope) {
-        ToolScope.LIGHT ->
-            "Режим Быстрый: сейчас доступны только web_search (поиск в интернете) и fetch_url " +
-                "(чтение сайта); файловые, Git, shell и офисные инструменты отключены. " +
-                "На просьбу поискать в интернете вызывай web_search. $RAW_TAG_RULE"
+    fun instruction(scope: ToolScope, complexity: QueryComplexity? = null): String {
+        val base = when (scope) {
+            ToolScope.LIGHT ->
+                "Режим Быстрый: сейчас доступны только web_search (поиск в интернете) и fetch_url " +
+                    "(чтение сайта); файловые, Git, shell и офисные инструменты отключены. " +
+                    "На просьбу поискать в интернете вызывай web_search. $RAW_TAG_RULE"
 
-        ToolScope.FULL ->
-            "Режим Глубокое мышление: доступен полный набор инструментов (файлы, Git, терминал, " +
-                "интернет, офис). $RAW_TAG_RULE"
+            ToolScope.FULL ->
+                "Режим Глубокое мышление: доступен полный набор инструментов (файлы, Git, терминал, " +
+                    "интернет, офис). $RAW_TAG_RULE"
 
-        ToolScope.NONE ->
-            "Инструменты в этом запросе недоступны: отвечай готовым текстом по уже полученным " +
-                "результатам. $RAW_TAG_RULE"
+            ToolScope.NONE ->
+                "Инструменты в этом запросе недоступны: отвечай готовым текстом по уже полученным " +
+                    "результатам. $RAW_TAG_RULE"
+        }
+        val style = complexity?.let { "\n" + AdaptiveReasoningRouter.promptInstruction(it) } ?: ""
+        return base + style
     }
 }
 

@@ -1055,26 +1055,51 @@ class ToolExecutor(
 
     // ---------------- Разрешения ----------------
 
+    /**
+     * Деструктивные команды (rm -rf, git reset --hard, git push --force и т.п.)
+     * требуют подтверждения пользователя всегда, даже в режиме «Полный доступ».
+     */
+    fun isDestructive(name: String, argumentsJson: String): Boolean {
+        if (name != "run_shell" && name != "run_termux") return false
+        val command = runCatching {
+            JSONObject(argumentsJson.ifBlank { "{}" }).optString("command")
+        }.getOrDefault("")
+        return DestructiveCommandGuard.isDestructive(command)
+    }
+
     /** Действия, которые в режиме «Спрашивать» требуют подтверждения пользователя. */
-    fun requiresApproval(name: String, argumentsJson: String): Boolean = when (name) {
-        "run_shell", "run_termux", "delete_file", "git_restore", "git_push", "git_pull", "git_clone", "launch_app" -> true
-        "write_file", "edit_file" -> runCatching {
+    fun requiresApproval(name: String, argumentsJson: String): Boolean = when {
+        isDestructive(name, argumentsJson) -> true
+        name in setOf(
+            "run_shell", "run_termux", "delete_file", "git_restore", "git_push", "git_pull",
+            "git_clone", "launch_app"
+        ) -> true
+        name == "write_file" || name == "edit_file" -> runCatching {
             isOutsideProject(JSONObject(argumentsJson.ifBlank { "{}" }).optString("path"))
         }.getOrDefault(false)
         else -> false
     }
 
-    fun approvalReason(name: String, argumentsJson: String): String = when (name) {
-        "run_shell" -> "Выполнение команды в shell проекта"
-        "run_termux" -> "Выполнение команды в Termux на телефоне"
-        "delete_file" -> "Удаление файла"
-        "git_restore" -> "Откат изменений Git"
-        "git_push" -> "Отправка коммитов на удалённый сервер"
-        "git_pull" -> "Загрузка изменений из удалённого репозитория"
-        "git_clone" -> "Клонирование репозитория Git в папку"
-        "launch_app" -> "Запуск приложения на телефоне"
-        "write_file", "edit_file" -> "Запись за пределы песочницы проекта"
-        else -> "Действие повышенного доступа"
+    fun approvalReason(name: String, argumentsJson: String): String {
+        if (isDestructive(name, argumentsJson)) {
+            val command = runCatching {
+                JSONObject(argumentsJson.ifBlank { "{}" }).optString("command")
+            }.getOrDefault("")
+            val reasons = DestructiveCommandGuard.reasons(command)
+            return "Деструктивная команда требует подтверждения: " + reasons.joinToString("; ")
+        }
+        return when (name) {
+            "run_shell" -> "Выполнение команды в shell проекта"
+            "run_termux" -> "Выполнение команды в Termux на телефоне"
+            "delete_file" -> "Удаление файла"
+            "git_restore" -> "Откат изменений Git"
+            "git_push" -> "Отправка коммитов на удалённый сервер"
+            "git_pull" -> "Загрузка изменений из удалённого репозитория"
+            "git_clone" -> "Клонирование репозитория Git в папку"
+            "launch_app" -> "Запуск приложения на телефоне"
+            "write_file", "edit_file" -> "Запись за пределы песочницы проекта"
+            else -> "Действие повышенного доступа"
+        }
     }
 
     // ---------------- Схемы инструментов ----------------
@@ -1354,7 +1379,7 @@ class ToolExecutor(
             "Mozilla/5.0 (Linux; Android 14; 22071219CG) AppleWebKit/537.36 " +
                 "(KHTML, like Gecko) Chrome/130.0.0.0 Mobile Safari/537.36"
 
-        private val httpClient = OkHttpClient.Builder()
+        private val httpClient = com.example.subq_code.network.HttpConnectionPool.shared.newBuilder()
             .connectTimeout(12, TimeUnit.SECONDS)
             .readTimeout(15, TimeUnit.SECONDS)
             .build()

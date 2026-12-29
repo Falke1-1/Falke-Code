@@ -58,7 +58,7 @@ object EdgeTts {
     private const val OUTPUT_FORMAT = "audio-24khz-48kbitrate-mono-mp3"
     private const val TIMEOUT_MS = 2500L
 
-    private val client = OkHttpClient.Builder()
+    private val client = com.example.subq_code.network.HttpConnectionPool.shared.newBuilder()
         .connectTimeout(TIMEOUT_MS, TimeUnit.MILLISECONDS)
         .readTimeout(TIMEOUT_MS, TimeUnit.MILLISECONDS)
         .writeTimeout(TIMEOUT_MS, TimeUnit.MILLISECONDS)

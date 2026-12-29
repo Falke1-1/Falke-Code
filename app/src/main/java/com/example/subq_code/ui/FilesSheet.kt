@@ -139,7 +139,8 @@ fun FilesSheetContent(
     onPickExternalTree: () -> Unit = {},
     onClearExternalFolder: () -> Unit = {},
     onRefreshStorages: () -> Unit = {},
-    onOpenStorageAccess: () -> Unit = {}
+    onOpenStorageAccess: () -> Unit = {},
+    onRunTermux: (String) -> Unit = {}
 ) {
     var showExternal by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
@@ -149,7 +150,8 @@ fun FilesSheetContent(
         state = listState,
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 280.dp, max = 620.dp),
+            .heightIn(min = 280.dp, max = 620.dp)
+            .verticalEdgeFade(),
         contentPadding = PaddingValues(bottom = 8.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
         flingBehavior = ScrollableDefaults.flingBehavior()
@@ -249,22 +251,40 @@ fun FilesSheetContent(
             }
         } else {
             item(key = "project_preview", contentType = "project_preview") {
-                Surface(
-                    color = SubQBlack,
-                    shape = RoundedCornerShape(12.dp),
-                    border = BorderStroke(1.dp, SubQBorder),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(
-                        text = state.previewContent,
-                        fontFamily = CodeFontFamily,
-                        fontSize = 11.sp,
-                        color = SubQText,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(12.dp)
-                            .horizontalScroll(rememberScrollState())
-                    )
+                val previewPath = state.previewPath.orEmpty()
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    // Кнопка запуска над кодом: видна сразу, без прокрутки длинного файла.
+                    OutlinedButton(
+                        onClick = { onRunTermux(termuxCommandFor(previewPath)) },
+                        shape = RoundedCornerShape(10.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            "Запустить в Termux · ${termuxCommandFor(previewPath)}",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = SubQAccent,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Surface(
+                        color = SubQBlack,
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, SubQBorder),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = state.previewContent,
+                            fontFamily = CodeFontFamily,
+                            fontSize = 11.sp,
+                            color = SubQText,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(10.dp)
+                                .horizontalScroll(rememberScrollState())
+                        )
+                    }
                 }
             }
         }
@@ -287,6 +307,15 @@ fun FilesSheetContent(
             onOpenStorageAccess = onOpenStorageAccess
         )
     }
+}
+
+/** Команда запуска предпросматриваемого файла в Termux по расширению. */
+internal fun termuxCommandFor(path: String): String = when {
+    path.endsWith(".py", ignoreCase = true) -> "python $path"
+    path.endsWith(".js", ignoreCase = true) -> "node $path"
+    path.endsWith(".sh", ignoreCase = true) -> "sh $path"
+    path.endsWith(".kt", ignoreCase = true) || path.endsWith(".java", ignoreCase = true) -> "./gradlew test"
+    else -> "cat $path"
 }
 
 @Composable
@@ -339,7 +368,7 @@ private fun ExternalStorageDialog(
         textContentColor = SubQMuted,
         title = { Text("Внешняя папка / OTG-флешка") },
         text = {
-            Column(Modifier.verticalScroll(rememberScrollState())) {
+            Column(Modifier.verticalEdgeFade().verticalScroll(rememberScrollState())) {
                 Text(
                     "Воткните флешку в телефон через USB-C переходник и выберите её ниже: " +
                         "Falke Code сможет читать задания и записывать готовый код прямо на накопитель.",

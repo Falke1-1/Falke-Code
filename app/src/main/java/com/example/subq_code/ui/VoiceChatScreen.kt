@@ -1571,6 +1571,7 @@ private fun VoiceChatContent(
                         Modifier
                             .fillMaxWidth()
                             .heightIn(min = 72.dp, max = 210.dp)
+                            .verticalEdgeFade()
                             .verticalScroll(subtitleScroll)
                     ) {
                         Text(
@@ -1950,6 +1951,7 @@ private fun VoicePickerSheet(
                 Modifier
                     .fillMaxWidth()
                     .heightIn(max = 380.dp)
+                    .verticalEdgeFade()
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {

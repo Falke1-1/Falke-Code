@@ -286,7 +286,7 @@ fun DrawerContent(
             Spacer(Modifier.height(18.dp))
             SectionLabel(s.t("ЧАТЫ", "CHATS"), Modifier.padding(horizontal = 20.dp))
             Spacer(Modifier.height(6.dp))
-            LazyColumn(Modifier.weight(1f)) {
+            LazyColumn(Modifier.weight(1f).verticalEdgeFade()) {
                 items(state.chats, key = { it.id }) { chat ->
                     val active = chat.id == state.activeChatId
                     Row(

@@ -38,7 +38,7 @@ object UpdateChecker {
     private const val TAG = "FalkeUpdate"
     const val RELEASES_API = "https://api.github.com/repos/Falke1-1/SubQ-Code/releases/latest"
 
-    private val client = OkHttpClient.Builder()
+    private val client = com.example.subq_code.network.HttpConnectionPool.shared.newBuilder()
         .connectTimeout(8, TimeUnit.SECONDS)
         .readTimeout(8, TimeUnit.SECONDS)
         .callTimeout(12, TimeUnit.SECONDS)

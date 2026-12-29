@@ -30,6 +30,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -78,8 +79,10 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.subq_code.data.KosarevaCloud
 import com.example.subq_code.data.ProviderProfile
 import com.example.subq_code.data.UpdateChecker
 import com.example.subq_code.data.UpdateResult
@@ -164,6 +167,7 @@ fun SubQApp(viewModel: ChatViewModel = viewModel()) {
     var showVoiceChat by rememberSaveable { mutableStateOf(false) }
     var showAttachMenu by remember { mutableStateOf(false) }
     var showModelPicker by remember { mutableStateOf(false) }
+    var pickSubagentModel by remember { mutableStateOf(false) }
     var input by remember { mutableStateOf("") }
     var preview by remember { mutableStateOf<PreviewContent?>(null) }
     var updateDialog by remember { mutableStateOf<UpdateDialogState?>(null) }
@@ -277,12 +281,20 @@ fun SubQApp(viewModel: ChatViewModel = viewModel()) {
                     onAskUser = { selected, custom -> viewModel.respondAskUser(selected, custom) },
                     onSkipAskUser = { viewModel.skipAskUser() },
                     onLoopGuard = { viewModel.respondLoopGuard(it) },
+                    onOpenSubagentFile = { path ->
+                        viewModel.openFile(path)
+                        showFiles = true
+                    },
                     onRegenerate = { viewModel.regenerate() },
                     onPreview = { code, language -> preview = PreviewContent(code, language) },
                     onOpenPullRequest = { url -> openExternalUrl(context, url) },
                     onEditMessage = { id, text -> viewModel.editUserMessage(id, text) },
                     topInset = topBarHeight,
-                    bottomInset = bottomOverlayHeight
+                    // Полная занятая нижняя зона: поле ввода + док (без капсулы контекста)
+                    // + высота открытой клавиатуры (imePadding), чтобы последнее
+                    // сообщение не уходило под панель ввода, но и не висело с лишним зазором.
+                    bottomInset = bottomOverlayHeight +
+                        with(density) { WindowInsets.ime.getBottom(density).toDp() }
                 )
             }
 
@@ -328,27 +340,19 @@ fun SubQApp(viewModel: ChatViewModel = viewModel()) {
                         modelId = state.modelId,
                         isStreaming = state.isStreaming,
                         status = state.status,
-                        contextTokens = state.contextTokens,
-                        contextPercent = state.contextPercent,
-                        contextLimit = state.contextLimit,
-                        cachedTokens = state.lastCachedTokens,
-                        contextLayers = state.contextLayers,
-                        costUsd = state.chatCostUsd,
-                        liveCostUsd = state.liveCostUsd,
-                        savedUsd = state.chatSavedUsd,
-                        usdRubRate = state.pricing.usdRubRate,
                         bugMood = state.bugMood(),
-                        isCompressing = state.isCompressing,
-                        onCompress = { viewModel.compressContext() },
                         onAttach = { showAttachMenu = true },
                         onRemoveAttachment = { viewModel.removeAttachment(it) },
                         onSelectThinkingMode = { viewModel.setThinkingMode(it) },
                         onOpenModelPicker = {
+                            pickSubagentModel = false
                             showModelPicker = true
                             viewModel.onModelPickerOpened()
                         },
-                        onOpenUsage = { showUsage = true },
                         focusRequestAt = state.focusInputAt,
+                        subagentsEnabled = state.subagentsEnabled,
+                        onToggleSubagents = { viewModel.toggleSubagents() },
+                        showStatusRow = state.subagents?.active != true,
                         applyInsets = false,
                         onSend = {
                             viewModel.send(input)
@@ -402,6 +406,7 @@ fun SubQApp(viewModel: ChatViewModel = viewModel()) {
             onSelectProvider = { viewModel.selectProvider(it) },
             onOpenModelPicker = {
                 showSettings = false
+                pickSubagentModel = false
                 showModelPicker = true
                 viewModel.onModelPickerOpened()
             },
@@ -440,6 +445,7 @@ fun SubQApp(viewModel: ChatViewModel = viewModel()) {
             onSetTheme = { viewModel.setAppTheme(it) },
             onSetThinkingMode = { viewModel.setThinkingMode(it) },
             onOpenOpenRouter = { openExternalUrl(context, OPENROUTER_URL) },
+            onOpenKosarevaKey = { openExternalUrl(context, KosarevaCloud.API_KEY_URL) },
             // Вход из настроек открывает тот же экран авторизации с крупным кодом.
             onGithubLogin = {
                 showSettings = false
@@ -454,7 +460,15 @@ fun SubQApp(viewModel: ChatViewModel = viewModel()) {
                 showGithubIssues = true
                 viewModel.loadGithubIssues()
             },
-            onRunTermux = { command -> viewModel.runInTermux(command) }
+            onRunTermux = { command -> viewModel.runInTermux(command) },
+            onToggleSubagents = { enabled -> viewModel.setSubagentsEnabled(enabled) },
+            onOpenSubagentModelPicker = {
+                showSettings = false
+                pickSubagentModel = true
+                showModelPicker = true
+                viewModel.onModelPickerOpened()
+            },
+            onResetSubagentModel = { viewModel.resetSubagentModel() }
         )
     }
     if (showGithubIssues) {
@@ -548,7 +562,8 @@ fun SubQApp(viewModel: ChatViewModel = viewModel()) {
                 viewModel.refreshAccessState()
                 viewModel.refreshStorages()
             },
-            onOpenStorageAccess = { openAllFilesSettings(context) }
+            onOpenStorageAccess = { openAllFilesSettings(context) },
+            onRunTermux = { command -> viewModel.runInTermux(command) }
         )
     }
     if (showAttachMenu) {
@@ -565,21 +580,38 @@ fun SubQApp(viewModel: ChatViewModel = viewModel()) {
         )
     }
     if (showModelPicker) {
+        val subagentConfig = if (pickSubagentModel) viewModel.resolveSubagentModelConfig() else null
         ModelPickerSheet(
             state = state,
-            onDismiss = { showModelPicker = false },
+            onDismiss = {
+                showModelPicker = false
+                pickSubagentModel = false
+            },
             onSelect = { provider, id ->
-                viewModel.selectModel(id, provider)
+                if (pickSubagentModel) {
+                    viewModel.selectSubagentModel(provider, id)
+                } else {
+                    viewModel.selectModel(id, provider)
+                }
+                pickSubagentModel = false
                 showModelPicker = false
             },
             onRefresh = { provider -> viewModel.refreshModels(provider) },
             onApplyManual = { provider, id ->
-                viewModel.selectModel(id, provider)
+                if (pickSubagentModel) {
+                    viewModel.selectSubagentModel(provider, id)
+                } else {
+                    viewModel.selectModel(id, provider)
+                }
+                pickSubagentModel = false
                 showModelPicker = false
             },
             onProviderSelected = { provider ->
                 viewModel.refreshModels(provider, showErrors = false)
-            }
+            },
+            forSubagents = pickSubagentModel,
+            initialProvider = subagentConfig?.provider ?: state.provider,
+            activeModelId = subagentConfig?.model ?: state.modelId
         )
     }
     preview?.let { content ->
@@ -653,7 +685,10 @@ private fun TopBar(
                             Spacer(Modifier.width(6.dp))
                             VersionBadge(compact = true)
                         }
-                        Row(verticalAlignment = Alignment.CenterVertically) {
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
                             Box(
                                 Modifier
                                     .size(6.dp)
@@ -666,7 +701,7 @@ private fun TopBar(
                                 color = SubQMuted,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f, fill = false)
+                                modifier = Modifier.weight(1f)
                             )
                         }
                     }

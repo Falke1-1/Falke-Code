@@ -69,8 +69,8 @@ import com.example.subq_code.ui.theme.SubQSurface
 import com.example.subq_code.ui.theme.SubQSurfaceHigh
 import com.example.subq_code.ui.theme.SubQText
 
-const val APP_VERSION = "4.2"
-const val APP_VERSION_LABEL = "v4.2"
+const val APP_VERSION = "4.3"
+const val APP_VERSION_LABEL = "v4.3"
 
 /**
  * Стеклянная панель в стиле iOS Liquid Glass: полупрозрачная подложка,
@@ -200,10 +200,10 @@ fun CopyChip(
     }
     Surface(
         color = if (copied) SubQAccent.copy(alpha = 0.16f) else SubQSurfaceHigh.copy(alpha = 0.7f),
-        shape = RoundedCornerShape(8.dp),
+        shape = RoundedCornerShape(if (compact) 6.dp else 8.dp),
         border = BorderStroke(1.dp, if (copied) SubQAccent.copy(alpha = 0.5f) else SubQBorder),
         modifier = modifier
-            .minimumInteractiveComponentSize()
+            .then(if (compact) Modifier else Modifier.minimumInteractiveComponentSize())
             .clickable {
                 scope.launch {
                     clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("Falke Code", text)))
@@ -212,12 +212,16 @@ fun CopyChip(
             }
     ) {
         Text(
-            text = if (copied) "Скопировано ✓" else label,
+            text = if (copied) "Скопировано" else label,
             style = MaterialTheme.typography.labelSmall.copy(
-                fontSize = if (compact) 10.sp else 11.sp
+                fontSize = if (compact) 9.sp else 11.sp,
+                lineHeight = if (compact) 10.sp else 14.sp
             ),
             color = if (copied) SubQAccent else SubQMuted,
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+            modifier = Modifier.padding(
+                horizontal = if (compact) 6.dp else 8.dp,
+                vertical = if (compact) 1.dp else 4.dp
+            )
         )
     }
 }
@@ -274,7 +278,7 @@ fun MarkdownLite(
     if (text.isBlank()) return
     // Тяжёлый разбор markdown кэшируется по тексту: не пересчитывается на каждый кадр скролла.
     val parts = remember(text) { text.split("```") }
-    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(5.dp)) {
         parts.forEachIndexed { index, part ->
             if (part.isBlank()) return@forEachIndexed
             if (index % 2 == 1) {
@@ -423,8 +427,12 @@ private fun MarkdownTable(rows: List<List<String>>) {
         (chars * 7.4f + 20f).dp.coerceIn(64.dp, 220.dp)
     }
     val scroll = rememberScrollState()
+    // Плавное боковое растворение только когда таблица реально шире экрана и прокручивается:
+    // узкие таблицы сохраняют чёткие края, широкие не обрываются жёсткой линией.
+    val fadeTableEdges = scroll.maxValue > 0
     Column(
         Modifier
+            .then(if (fadeTableEdges) Modifier.horizontalEdgeFade() else Modifier)
             .horizontalScroll(scroll)
             .clip(RoundedCornerShape(10.dp))
             .background(SubQBlack.copy(alpha = 0.4f))

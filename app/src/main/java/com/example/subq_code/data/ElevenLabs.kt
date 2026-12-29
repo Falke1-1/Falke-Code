@@ -27,7 +27,7 @@ object ElevenLabsClient {
             "(KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
     private const val BLOCKED_MESSAGE = "ElevenLabs заблокирован сетью/Cloudflare — проверьте VPN"
 
-    private val client = OkHttpClient.Builder()
+    private val client = com.example.subq_code.network.HttpConnectionPool.shared.newBuilder()
         .connectTimeout(10, TimeUnit.SECONDS)
         .readTimeout(25, TimeUnit.SECONDS)
         .writeTimeout(10, TimeUnit.SECONDS)

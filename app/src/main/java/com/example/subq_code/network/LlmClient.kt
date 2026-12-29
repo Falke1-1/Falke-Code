@@ -2,6 +2,8 @@ package com.example.subq_code.network
 
 import android.util.JsonReader
 import android.util.JsonToken
+import com.example.subq_code.data.KosarevaCloud
+import com.example.subq_code.data.ProviderProfile
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.Call
@@ -61,15 +63,11 @@ data class RemoteModel(
  */
 class LlmClient {
 
-    private val client = OkHttpClient.Builder()
-        .connectTimeout(30, TimeUnit.SECONDS)
-        .readTimeout(180, TimeUnit.SECONDS)
-        .writeTimeout(60, TimeUnit.SECONDS)
-        .retryOnConnectionFailure(true)
-        .build()
+    /** Единый пул соединений OkHttpClient на всё приложение (батарея и память). */
+    private val client: OkHttpClient = HttpConnectionPool.shared
 
-    @Volatile
-    private var activeCall: Call? = null
+    /** Активные вызовы: субагенты могут запускать до трёх запросов одновременно. */
+    private val activeCalls: MutableSet<Call> = java.util.concurrent.ConcurrentHashMap.newKeySet()
 
     /** Короткий клиент для синтеза речи: быстрый отказ, чтобы сразу уйти на Edge/системный TTS. */
     private val speechClient = client.newBuilder()
@@ -110,7 +108,8 @@ class LlmClient {
         .build()
 
     fun cancel() {
-        activeCall?.cancel()
+        activeCalls.toList().forEach { call -> runCatching { call.cancel() } }
+        activeCalls.clear()
     }
 
     /**
@@ -308,6 +307,22 @@ class LlmClient {
             }
         }
 
+    /**
+     * Загрузка каталога с учётом правил провайдера: Kosareva Cloud без ключа
+     * не дёргает GET /v1/models (эндпоинт отвечает 401), а сразу возвращает пустой
+     * список, чтобы UI показал встроенный стартовый каталог без ошибки.
+     */
+    suspend fun listModels(
+        provider: ProviderProfile,
+        baseUrl: String,
+        apiKey: String
+    ): Result<List<RemoteModel>> {
+        if (provider == ProviderProfile.KOSAREVA && !KosarevaCloud.shouldRequestModels(apiKey)) {
+            return Result.success(emptyList())
+        }
+        return listModels(baseUrl, apiKey)
+    }
+
     suspend fun streamChat(
         baseUrl: String,
         apiKey: String,
@@ -321,10 +336,13 @@ class LlmClient {
         promptCacheKey: String? = null,
         /** Расставлять ephemeral cache_control на system, последний tool и хвост истории. */
         promptCacheBreakpoints: Boolean = false,
+        /** Ограничение max_tokens для коротких шагов субагентов (например, Fixing у Reviewer). */
+        maxTokens: Int? = null,
         onChunk: (StreamChunk) -> Unit
     ): Result<Unit> = withContext(Dispatchers.IO) {
         val batcher = SseChunkBatcher(sink = onChunk)
         fun emitChunk(chunk: StreamChunk) = batcher.accept(chunk)
+        var call: Call? = null
         try {
             val url = endpoint(baseUrl)
             // OpenCode-style ephemeral breakpoints (system → last tool → last 2 messages).
@@ -350,6 +368,7 @@ class LlmClient {
                 reasoningEffort?.takeIf { it.isNotBlank() }?.let {
                     put("reasoning_effort", it.lowercase())
                 }
+                maxTokens?.takeIf { it > 0 }?.let { put("max_tokens", it) }
             }
             val request = Request.Builder()
                 .url(url)
@@ -360,9 +379,10 @@ class LlmClient {
                 .openRouterHeaders(url)
                 .post(body.toString().toRequestBody(JSON_MEDIA_TYPE))
                 .build()
-            val call = (if (fastMode) voiceClient else client).newCall(request)
-            activeCall = call
-            call.execute().use { response ->
+            val newCall = (if (fastMode) voiceClient else client).newCall(request)
+            call = newCall
+            activeCalls.add(newCall)
+            newCall.execute().use { response ->
                 if (!response.isSuccessful) {
                     val errBody = runCatching { response.body?.string().orEmpty() }.getOrDefault("")
                     throw LlmHttpException(
@@ -392,7 +412,7 @@ class LlmClient {
                 }
                 val source = response.body?.source() ?: throw IOException("Пустой ответ сервера")
                 while (!source.exhausted()) {
-                    if (call.isCanceled()) break
+                    if (newCall.isCanceled()) break
                     val line = source.readUtf8Line() ?: break
                     if (!line.startsWith("data:")) continue
                     val data = line.removePrefix("data:").trim()
@@ -422,7 +442,7 @@ class LlmClient {
             Result.failure(e)
         } finally {
             batcher.flush()
-            activeCall = null
+            call?.let { activeCalls.remove(it) }
         }
     }
 
@@ -552,16 +572,21 @@ class LlmClient {
     /**
      * RouterAI в настройках указывается как https://routerai.ru, а его официальный
      * API (routerai.ru/docs) живёт под /api/v1: добавляем префикс автоматически.
+     * Kosareva Cloud указывается как https://kosareva.cloud, а API живёт под /v1
+     * (GET https://kosareva.cloud/v1/models).
      */
     internal fun normalizeBaseUrl(baseUrl: String): String {
         val trimmed = baseUrl.trim().trimEnd('/')
-        return if (
+        return when {
             trimmed.equals("https://routerai.ru", ignoreCase = true) ||
-            trimmed.equals("http://routerai.ru", ignoreCase = true)
-        ) {
-            "$trimmed/api/v1"
-        } else {
-            trimmed
+                trimmed.equals("http://routerai.ru", ignoreCase = true) ->
+                "$trimmed/api/v1"
+
+            trimmed.equals("https://kosareva.cloud", ignoreCase = true) ||
+                trimmed.equals("http://kosareva.cloud", ignoreCase = true) ->
+                "$trimmed/v1"
+
+            else -> trimmed
         }
     }
 

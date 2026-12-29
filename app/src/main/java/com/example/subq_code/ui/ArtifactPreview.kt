@@ -152,6 +152,7 @@ fun ArtifactPreviewSheet(content: PreviewContent, onClose: () -> Unit) {
                                 modifier = Modifier
                                     .fillMaxSize()
                                     .padding(12.dp)
+                                    .verticalEdgeFade()
                                     .verticalScroll(rememberScrollState())
                                     .horizontalScroll(rememberScrollState())
                             )

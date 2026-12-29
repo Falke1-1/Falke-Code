@@ -30,6 +30,7 @@ import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Face
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.BottomSheetDefaults
@@ -118,7 +119,9 @@ data class SettingsUiState(
     val voiceId: String,
     val mcpServers: List<McpServerEntity>,
     val language: AppLanguage,
-    val termuxStatus: String? = null
+    val termuxStatus: String? = null,
+    val subagentsEnabled: Boolean = true,
+    val subagentModelLabel: String = ""
 )
 
 fun ChatUiState.toSettingsUiState(): SettingsUiState = SettingsUiState(
@@ -144,7 +147,9 @@ fun ChatUiState.toSettingsUiState(): SettingsUiState = SettingsUiState(
     voiceId = voiceId,
     mcpServers = mcpServers,
     language = language,
-    termuxStatus = termuxStatus
+    termuxStatus = termuxStatus,
+    subagentsEnabled = subagentsEnabled,
+    subagentModelLabel = subagentModelLabel
 )
 
 /** Введённые, но ещё не сохранённые значения шторки; переживают пересоздание item в LazyColumn. */
@@ -322,12 +327,16 @@ fun SettingsSheet(
     onSetTheme: (AppTheme) -> Unit = {},
     onSetThinkingMode: (ThinkingMode) -> Unit = {},
     onOpenOpenRouter: () -> Unit = {},
+    onOpenKosarevaKey: () -> Unit = {},
     onGithubLogin: () -> Unit = {},
     onGithubLogout: () -> Unit = {},
     onRefreshGithubRepos: () -> Unit = {},
     onCloneGithubRepo: (GitHubRepo) -> Unit = {},
     onOpenGithubIssues: () -> Unit = {},
-    onRunTermux: (String) -> Unit = {}
+    onRunTermux: (String) -> Unit = {},
+    onToggleSubagents: (Boolean) -> Unit = {},
+    onOpenSubagentModelPicker: () -> Unit = {},
+    onResetSubagentModel: () -> Unit = {}
 ) {
     val s = LocalAppStrings.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -382,7 +391,8 @@ fun SettingsSheet(
             state = listState,
             modifier = Modifier
                 .fillMaxWidth()
-                .navigationBarsPadding(),
+                .navigationBarsPadding()
+                .verticalEdgeFade(),
             contentPadding = PaddingValues(
                 start = 18.dp,
                 end = 18.dp,
@@ -632,7 +642,8 @@ fun SettingsSheet(
             }
             settingsCardItem(key = "ai_base_url_hint", contentType = "hint", position = SettingsCardPosition.MIDDLE) {
                 SettingsHint(
-                    "Для SubQ, OpenRouter, RouterAI и Custom адрес можно изменить. Polza.ai использует https://api.polza.ai/api/v1."
+                    "Для SubQ, OpenRouter, RouterAI, Kosareva Cloud и Custom адрес можно изменить. " +
+                        "Polza.ai использует https://api.polza.ai/api/v1, Kosareva Cloud — https://kosareva.cloud."
                 )
             }
             if (state.provider == ProviderProfile.OPENROUTER) {
@@ -645,6 +656,20 @@ fun SettingsSheet(
                         Text(
                             "Получить бесплатный ключ OpenRouter за 15 сек",
                             color = OpenRouterLime
+                        )
+                    }
+                }
+            }
+            if (state.provider == ProviderProfile.KOSAREVA) {
+                settingsCardItem(key = "ai_kosareva_key", contentType = "action", position = SettingsCardPosition.MIDDLE) {
+                    OutlinedButton(
+                        onClick = onOpenKosarevaKey,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            s.t("Получить API-ключ", "Get API key"),
+                            color = KosarevaTeal
                         )
                     }
                 }
@@ -739,6 +764,86 @@ fun SettingsSheet(
                         "On first launch the language follows the system: Russian → Русский, everything else → English."
                     )
                 )
+            }
+
+            // ---------------- Субагенты ----------------
+            item(key = "gap_subagents", contentType = "gap") { Spacer(Modifier.height(12.dp)) }
+            settingsCardItem(key = "section_subagents_header", contentType = "section_header", position = SettingsCardPosition.FIRST) {
+                SettingsSectionHeader(
+                    title = s.t("Субагенты", "Subagents"),
+                    subtitle = s.t(
+                        "Параллельные Explore, Coder и Reviewer по вызову spawn_subagent",
+                        "Parallel Explore, Coder and Reviewer via spawn_subagent"
+                    ),
+                    icon = Icons.Default.Person,
+                    tint = SubQAccent
+                )
+            }
+            settingsCardItem(key = "subagents_toggle", contentType = "subagents_toggle", position = SettingsCardPosition.MIDDLE) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        s.t("Доступность инструмента", "Tool availability"),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = SubQMuted
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(
+                            selected = state.subagentsEnabled,
+                            onClick = { onToggleSubagents(true) },
+                            label = { Text(s.t("Включены", "On")) }
+                        )
+                        FilterChip(
+                            selected = !state.subagentsEnabled,
+                            onClick = { onToggleSubagents(false) },
+                            label = { Text(s.t("Выключены", "Off")) }
+                        )
+                    }
+                    SettingsHint(
+                        s.t(
+                            "Главный агент вызывает субагентов только в полном доступе и вне голосового чата. Деструктивные команды в субагентах отклоняются.",
+                            "The main agent calls subagents only with full access and outside voice chat. Destructive commands are rejected in subagents."
+                        )
+                    )
+                }
+            }
+            settingsCardItem(key = "subagents_model", contentType = "subagents_model", position = SettingsCardPosition.LAST) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        s.t("Модель субагентов", "Subagent model"),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = SubQMuted
+                    )
+                    Text(
+                        if (state.subagentModelLabel.isBlank()) {
+                            s.t(
+                                "Как у главного агента · ${state.modelId.ifBlank { s.t("не выбрана", "none selected") }}",
+                                "Same as main agent · ${state.modelId.ifBlank { s.t("none selected", "none selected") }}"
+                            )
+                        } else {
+                            state.subagentModelLabel
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = SubQText
+                    )
+                    OutlinedButton(
+                        onClick = onOpenSubagentModelPicker,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(s.t("Выбрать модель субагентов", "Choose subagent model"), color = SubQAccent)
+                    }
+                    if (state.subagentModelLabel.isNotBlank()) {
+                        TextButton(
+                            onClick = onResetSubagentModel,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                s.t("Использовать модель главного агента", "Use main agent model"),
+                                color = SubQMuted
+                            )
+                        }
+                    }
+                }
             }
 
             // ---------------- 4. Инструменты и система ----------------

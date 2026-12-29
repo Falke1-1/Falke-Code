@@ -71,6 +71,13 @@ enum class ProviderProfile(
             "anthropic/claude-sonnet-4.5"
         )
     ),
+    KOSAREVA(
+        id = KosarevaCloud.PROVIDER_ID,
+        label = KosarevaCloud.LABEL,
+        defaultBaseUrl = KosarevaCloud.BASE_URL,
+        defaultModel = KosarevaCloud.STARTER_MODEL_IDS.first(),
+        quickModels = KosarevaCloud.STARTER_MODEL_IDS
+    ),
     CUSTOM(
         id = "custom",
         label = "Custom",
@@ -227,6 +234,37 @@ class SettingsStore(context: Context) {
         set(value) {
             plain.edit().putString("voice_id", value.trim()).apply()
         }
+
+    // ---------------- Субагенты ----------------
+
+    /** Субагенты включены: главный агент получает инструмент spawn_subagent. */
+    var subagentsEnabled: Boolean
+        get() = plain.getBoolean("subagents_enabled", true)
+        set(value) {
+            plain.edit().putBoolean("subagents_enabled", value).apply()
+        }
+
+    /** Провайдер модели субагентов: пусто — используется активный провайдер. */
+    var subagentProviderId: String
+        get() = plain.getString("subagent_provider_id", "").orEmpty().trim()
+        set(value) {
+            plain.edit().putString("subagent_provider_id", value.trim()).apply()
+        }
+
+    /** Модель субагентов: пусто — используется модель активного провайдера. */
+    var subagentModelId: String
+        get() = plain.getString("subagent_model_id", "").orEmpty().trim()
+        set(value) {
+            plain.edit().putString("subagent_model_id", value.trim()).apply()
+        }
+
+    /** Сброс отдельной модели субагентов: снова используется модель главного агента. */
+    fun clearSubagentModel() {
+        plain.edit()
+            .remove("subagent_provider_id")
+            .remove("subagent_model_id")
+            .apply()
+    }
 
     // ---------------- ElevenLabs ----------------
 

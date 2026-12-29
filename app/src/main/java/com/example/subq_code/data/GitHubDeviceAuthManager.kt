@@ -330,7 +330,7 @@ class GitHubDeviceAuthManager(
         private const val MIN_INTERVAL_SEC = 5
         private const val MAX_INTERVAL_SEC = 60
 
-        private fun defaultClient(): OkHttpClient = OkHttpClient.Builder()
+        private fun defaultClient(): OkHttpClient = com.example.subq_code.network.HttpConnectionPool.shared.newBuilder()
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(20, TimeUnit.SECONDS)
             .writeTimeout(15, TimeUnit.SECONDS)

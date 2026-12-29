@@ -21,8 +21,19 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.subq_code.data.AppDatabase
 import com.example.subq_code.data.AppTheme
+import com.example.subq_code.data.BatteryGuard
+import com.example.subq_code.data.BatteryPolicy
+import com.example.subq_code.data.BatterySnapshot
 import com.example.subq_code.data.CachedModelEntity
 import com.example.subq_code.data.ChatEntity
+import com.example.subq_code.data.QueryComplexity
+import com.example.subq_code.data.SubagentCallResult
+import com.example.subq_code.data.SubagentPanelState
+import com.example.subq_code.data.SubagentPrompts
+import com.example.subq_code.data.SubagentRole
+import com.example.subq_code.data.SubagentRuntime
+import com.example.subq_code.data.SubagentTool
+import com.example.subq_code.data.russianLinesWord
 import com.example.subq_code.data.DirectImagePayloadBuilder
 import com.example.subq_code.data.ExternalStorage
 import com.example.subq_code.data.FileNode
@@ -37,10 +48,13 @@ import com.example.subq_code.data.GitState
 import com.example.subq_code.data.ImageFallbackPolicy
 import com.example.subq_code.data.ImagePayloadCache
 import com.example.subq_code.data.ImagePreparer
+import com.example.subq_code.data.LocalSyntaxValidator
+import com.example.subq_code.data.SyntaxCheckResult
 import com.example.subq_code.data.MessageEntity
 import com.example.subq_code.data.McpServerEntity
 import com.example.subq_code.data.OcrReader
 import com.example.subq_code.data.ElevenLabsClient
+import com.example.subq_code.data.KosarevaCloud
 import com.example.subq_code.data.ModelCatalog
 import com.example.subq_code.data.ModelPricing
 import com.example.subq_code.data.ProjectRepository
@@ -78,6 +92,7 @@ import com.example.subq_code.network.CircuitOpenException
 import com.example.subq_code.network.LlmClient
 import com.example.subq_code.network.LlmHttpException
 import com.example.subq_code.network.RequestGate
+import com.example.subq_code.network.SubagentLlmGateway
 import com.example.subq_code.network.StreamChunk
 import com.example.subq_code.tools.DEFENSE_SHEET_RULE
 import com.example.subq_code.tools.LegacyOfficeReader
@@ -88,6 +103,7 @@ import com.example.subq_code.tools.ToolExecutor
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
@@ -177,6 +193,14 @@ data class LoopGuardPause(
     val reason: LoopGuardReason
 )
 
+/** Разрешённая конфигурация модели субагентов: провайдер, модель и доступ к API. */
+data class SubagentModelConfig(
+    val provider: ProviderProfile,
+    val model: String,
+    val baseUrl: String,
+    val apiKey: String
+)
+
 data class ChatUiState(
     val chats: List<ChatEntity> = emptyList(),
     val activeChatId: Long? = null,
@@ -201,6 +225,12 @@ data class ChatUiState(
     val askUser: AskUserRequest? = null,
     /** Loop Guard приостановил агента и ждёт решения. */
     val loopGuardPause: LoopGuardPause? = null,
+    /** Живая панель субагентов (инструмент spawn_subagent). */
+    val subagents: SubagentPanelState? = null,
+    /** Субагенты включены: главный агент получает инструмент spawn_subagent. */
+    val subagentsEnabled: Boolean = true,
+    /** Подпись выбранной модели субагентов ("" — модель главного агента). */
+    val subagentModelLabel: String = "",
     /** Метка запроса фокуса в поле ввода (кнопка «Дать подсказку»). */
     val focusInputAt: Long = 0L,
     val isCompressing: Boolean = false,
@@ -456,6 +486,11 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                 baseUrl = settings.baseUrl(provider),
                 hasApiKey = settings.hasApiKey(provider),
                 permissionMode = settings.permissionMode,
+                subagentsEnabled = settings.subagentsEnabled,
+                subagentModelLabel = describeSubagentModel(
+                    settings.subagentProviderId,
+                    settings.subagentModelId
+                ),
                 externalAccess = hasAllFilesAccess(),
                 gitRemoteUrl = settings.gitRemoteUrl,
                 gitAuthorName = settings.gitAuthorName,
@@ -514,6 +549,84 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    // ---------------- Субагенты ----------------
+
+    /** Переключатель субагентов в настройках и чипе ввода. */
+    fun setSubagentsEnabled(enabled: Boolean) {
+        settings.subagentsEnabled = enabled
+        _state.update {
+            it.copy(
+                subagentsEnabled = enabled,
+                notice = if (enabled) "Субагенты включены" else "Субагенты отключены"
+            )
+        }
+    }
+
+    fun toggleSubagents() {
+        setSubagentsEnabled(!_state.value.subagentsEnabled)
+    }
+
+    /** Отдельная модель субагентов: провайдер и id модели (сохраняются в prefs). */
+    fun selectSubagentModel(provider: ProviderProfile, modelId: String) {
+        val id = modelId.trim()
+        if (id.isEmpty()) return
+        settings.subagentProviderId = provider.id
+        settings.subagentModelId = id
+        _state.update {
+            it.copy(
+                subagentModelLabel = describeSubagentModel(provider.id, id),
+                notice = "Модель субагентов: $id · ${provider.label}"
+            )
+        }
+    }
+
+    /** Сброс отдельной модели субагентов: снова используется модель главного агента. */
+    fun resetSubagentModel() {
+        settings.clearSubagentModel()
+        _state.update {
+            it.copy(
+                subagentModelLabel = "",
+                notice = "Субагенты используют модель главного агента"
+            )
+        }
+    }
+
+    /** Подпись модели субагентов для настроек и чипа; пусто — модель главного агента. */
+    fun describeSubagentModel(
+        providerId: String = settings.subagentProviderId,
+        modelId: String = settings.subagentModelId
+    ): String {
+        val id = modelId.trim()
+        if (id.isEmpty()) return ""
+        val ownerId = providerId.trim()
+        if (ownerId.isEmpty()) return id
+        return "${ProviderProfile.fromId(ownerId).label} · $id"
+    }
+
+    /** Итоговая конфигурация модели субагентов на текущий момент. */
+    fun resolveSubagentModelConfig(): SubagentModelConfig {
+        val snapshot = _state.value
+        val customProviderId = settings.subagentProviderId
+        val customModel = settings.subagentModelId
+        val provider = if (customProviderId.isNotBlank()) {
+            ProviderProfile.fromId(customProviderId)
+        } else {
+            snapshot.provider
+        }
+        val model = when {
+            customModel.isNotBlank() -> customModel
+            provider == snapshot.provider ->
+                snapshot.modelId.ifBlank { settings.selectedModel(provider) }.trim()
+            else -> settings.selectedModel(provider).trim()
+        }
+        return SubagentModelConfig(
+            provider = provider,
+            model = model,
+            baseUrl = settings.baseUrl(provider).trim(),
+            apiKey = settings.apiKey(provider).trim()
+        )
+    }
+
     /** Однократный прогрев TLS для активного хоста: вход в чат или смена провайдера. */
     private fun warmUpConnection(baseUrl: String) {
         val host = runCatching { URI(baseUrl).host }.getOrNull().orEmpty()
@@ -551,6 +664,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                 agentElapsedMs = 0L,
                 agentActions = emptyList(),
                 approval = null,
+                subagents = null,
                 error = null,
                 lastPromptTokens = 0,
                 lastCachedTokens = 0,
@@ -578,6 +692,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                     agentElapsedMs = 0L,
                     agentActions = emptyList(),
                     approval = null,
+                    subagents = null,
                     error = null,
                     lastPromptTokens = 0,
                     lastCachedTokens = 0,
@@ -761,6 +876,10 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                 )
             }
             warmUpConnection(savedBaseUrl)
+            // Kosareva Cloud: сразу после сохранения ключа подтягиваем актуальный /v1/models.
+            if (provider == ProviderProfile.KOSAREVA) {
+                refreshModels(provider, showErrors = false)
+            }
         }
     }
 
@@ -906,6 +1025,11 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         if (provider.id in snapshot.refreshingProviderIds) return
         val apiKey = settings.apiKey(provider).trim()
         val baseUrl = settings.baseUrl(provider).trim()
+        // Kosareva Cloud: без ключа не отправляем запрос на /v1/models (эндпоинт вернёт 401)
+        // и не показываем ошибку — в UI остаётся встроенный стартовый список моделей.
+        if (provider == ProviderProfile.KOSAREVA && !KosarevaCloud.shouldRequestModels(apiKey)) {
+            return
+        }
         // Каталог OpenRouter публичный: список моделей доступен и без ключа.
         val keyRequired = provider != ProviderProfile.OPENROUTER
         if ((keyRequired && apiKey.isEmpty()) || baseUrl.isBlank()) {
@@ -923,7 +1047,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             )
         }
         viewModelScope.launch(Dispatchers.IO) {
-            val result = llm.listModels(baseUrl, apiKey)
+            val result = llm.listModels(provider, baseUrl, apiKey)
             result.onSuccess { models ->
                 val now = System.currentTimeMillis()
                 val ids = models.map { it.id }
@@ -1165,8 +1289,11 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         _state.update {
             it.copy(
                 permissionMode = normalized,
-                notice = if (normalized == "full") "Полный доступ: агент выполняет действия без вопросов"
-                else "Режим «Спрашивать»: опасные действия подтверждаются"
+                notice = if (normalized == "full") {
+                    "Полный доступ: обычные действия без вопросов, деструктивные команды — с подтверждением"
+                } else {
+                    "Режим «Спрашивать»: опасные действия подтверждаются"
+                }
             )
         }
     }
@@ -1293,9 +1420,14 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
 
     private suspend fun awaitApproval(name: String, arguments: String, executor: ToolExecutor): Boolean {
         val mode = _state.value.permissionMode
+        val destructive = executor.isDestructive(name, arguments)
         // «Открой Телеграм» в голосовом чате: приложение стартует сразу, без окна подтверждения.
         if (name == "launch_app" && _state.value.voiceMode) return true
-        if (mode == "full" || chatApprovals.contains(name) || !executor.requiresApproval(name, arguments)) {
+        // Деструктивные bash-команды (rm -rf, git reset --hard, git push --force)
+        // всегда показывают подтверждение, даже в режиме «Полный доступ».
+        if (!destructive && (mode == "full" || chatApprovals.contains(name) ||
+                !executor.requiresApproval(name, arguments))
+        ) {
             return true
         }
         val deferred = CompletableDeferred<ApprovalDecision>()
@@ -1316,7 +1448,8 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         return when (decision) {
             ApprovalDecision.ONCE -> true
             ApprovalDecision.CHAT -> {
-                chatApprovals += name
+                // Деструктивную команду нельзя разрешить «на весь чат»: только разово.
+                if (!destructive) chatApprovals += name
                 true
             }
             ApprovalDecision.DENY -> false
@@ -2179,7 +2312,9 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---------------- Отправка ----------------
 
-    fun send(text: String) {
+    fun send(text: String) = sendInternal(text)
+
+    private fun sendInternal(text: String) {
         val trimmed = text.trim()
         val snapshot = _state.value
         if (snapshot.isStreaming) return
@@ -2208,7 +2343,6 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             _state.update { it.copy(error = "Выберите модель для ${provider.label}") }
             return
         }
-
         // Фото убираем из панели ввода и блокируем повторную отправку сразу,
         // до сетевого запроса: разбор изображения может занять секунды.
         beginTurn()
@@ -2273,7 +2407,9 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                 agentStartedAt = System.currentTimeMillis(),
                 agentElapsedMs = 0L,
                 agentActions = emptyList(),
-                approval = null
+                approval = null,
+                // Старая панель субагентов не должна зависать над новым ответом.
+                subagents = null
             )
         }
     }
@@ -2330,6 +2466,8 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                 if (tail.isNotEmpty()) db.messageDao().deleteMessagesByIds(tail.map { it.id })
             }
             var completed = false
+            var subagentRuntime: SubagentRuntime? = null
+            var subagentUnavailableReason: String? = null
             try {
                 val mounts = ExternalStorage.mounts(getApplication())
                 val executor = ToolExecutor(
@@ -2369,6 +2507,84 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                         }
                     }
                 }
+                // Субагенты — только в полном доступе и вне голосового чата (никогда в LIGHT).
+                val subagentsAvailableForTurn = turnPlan.toolScope == ToolScope.FULL &&
+                    _state.value.subagentsEnabled && !_state.value.voiceMode
+                if (subagentsAvailableForTurn) {
+                    toolsForTurn.put(SubagentTool.definition())
+                }
+                if (subagentsAvailableForTurn) {
+                    val config = resolveSubagentModelConfig()
+                    val configError = when {
+                        config.model.isBlank() -> "Субагенты: не выбрана модель"
+                        config.baseUrl.isBlank() ->
+                            "Субагенты: укажите Base URL для ${config.provider.label}"
+                        config.apiKey.isBlank() ->
+                            "Субагенты: укажите API-ключ для ${config.provider.label}"
+                        else -> null
+                    }
+                    if (configError != null) {
+                        subagentUnavailableReason = configError
+                    } else {
+                        val battery: BatterySnapshot =
+                            withContext(Dispatchers.IO) { BatteryGuard.snapshot(getApplication()) }
+                        subagentRuntime = SubagentRuntime(
+                            gateway = SubagentLlmGateway(
+                                llm = llm,
+                                baseUrl = config.baseUrl,
+                                apiKey = config.apiKey,
+                                fastMode = false
+                            ),
+                            modelId = config.model,
+                            toolRunner = { name, arguments ->
+                                // Деструктивные команды в субагентах не выполняются:
+                                // подтверждение пользователя доступно только главному агенту.
+                                if (executor.isDestructive(name, arguments)) {
+                                    "Отклонено в субагентах: " +
+                                        executor.approvalReason(name, arguments)
+                                } else {
+                                    withContext(Dispatchers.IO) { executor.execute(name, arguments) }
+                                }
+                            },
+                            battery = battery,
+                            projectName = projectName,
+                            toolDefinitions = fullTools,
+                            onUpdate = { panel ->
+                                _state.update { it.copy(subagents = panel) }
+                            },
+                            lineCountProvider = { path ->
+                                val content = projects.readProjectFile(projectName, path) ?: ""
+                                if (content.isEmpty()) {
+                                    0
+                                } else {
+                                    content.count { it == '\n' } +
+                                        if (content.endsWith("\n")) 0 else 1
+                                }
+                            },
+                            localValidator = { path ->
+                                val content = projects.readProjectFile(projectName, path)
+                                if (content == null) {
+                                    SyntaxCheckResult(
+                                        false,
+                                        path,
+                                        message = "Файл не найден: $path"
+                                    )
+                                } else {
+                                    LocalSyntaxValidator.validate(path, content)
+                                }
+                            },
+                            fileReader = { path ->
+                                projects.readProjectFile(projectName, path)
+                            }
+                        )
+                    }
+                } else {
+                    subagentUnavailableReason = if (!_state.value.subagentsEnabled) {
+                        "Субагенты отключены в настройках/чипе"
+                    } else {
+                        "Субагенты недоступны в этом режиме"
+                    }
+                }
                 // MCP-инструменты фиксируются на старт хода и идут только в Deep/FULL:
                 // в Fast их описания сломали бы Prefix Cache и быстрый ответ.
                 val mcpSession = if (turnPlan.toolScope == ToolScope.FULL) {
@@ -2396,8 +2612,8 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                 var ocrFallbackDone = false
                 while (rounds < MAX_TOOL_ITERATIONS) {
                     val history = db.messageDao().getMessages(chatId)
-                    val payload = buildMessagesJson(history, projectName, turnPlan.toolScope)
-                    updateContextLayers(history, turnPlan.toolScope, toolsForTurn, mcpToolsJson)
+                    val payload = buildMessagesJson(history, projectName, turnPlan.toolScope, turnPlan.complexity)
+                    updateContextLayers(history, turnPlan.toolScope, toolsForTurn, mcpToolsJson, turnPlan.complexity)
                     val toolAcc = sortedMapOf<Int, MutableToolCall>()
                     val textBuf = SanitizedBuffer()
                     val reasonBuf = SanitizedBuffer()
@@ -2581,6 +2797,24 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                         break
                     }
 
+                    // Несколько вызовов spawn_subagent в одном ответе модели запускаются
+                    // параллельно (общий Semaphore(3) внутри SubagentRuntime); результаты
+                    // затем вставляются в историю в исходном порядке вызовов.
+                    val subagentResults = java.util.Collections.synchronizedMap(mutableMapOf<String, String>())
+                    val subagentCalls = calls.filter { it.name == SubagentTool.NAME }
+                    if (subagentCalls.isNotEmpty()) {
+                        coroutineScope {
+                            subagentCalls.forEach { call ->
+                                launch {
+                                    subagentResults[call.id] = runSubagentTool(
+                                        arguments = call.arguments,
+                                        runtime = subagentRuntime,
+                                        unavailableReason = subagentUnavailableReason
+                                    )
+                                }
+                            }
+                        }
+                    }
                     for (call in calls) {
                         val voiceTurn = _state.value.voiceMode
                         _state.update { st ->
@@ -2603,6 +2837,12 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                             alreadyCompleted ->
                                 "Повторный вызов уже выполнен в этом ходе. Используй полученный ранее результат."
                             call.name == ASK_USER_TOOL -> handleAskUser(call)
+                            call.name == SubagentTool.NAME ->
+                                subagentResults[call.id] ?: runSubagentTool(
+                                    arguments = call.arguments,
+                                    runtime = subagentRuntime,
+                                    unavailableReason = subagentUnavailableReason
+                                )
                             else -> {
                                 val mcpTool = mcpSession.byName[call.name]
                                 val approved = if (mcpTool != null) {
@@ -2727,7 +2967,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                     // без инструментов, чтобы пользователь гарантированно получил текст.
                     _state.update { it.copy(status = "Формирую итоговый ответ…") }
                     val history = db.messageDao().getMessages(chatId)
-                    val payload = buildMessagesJson(history, projectName, ToolScope.NONE)
+                    val payload = buildMessagesJson(history, projectName, ToolScope.NONE, turnPlan.complexity)
                     val finalText = SanitizedBuffer()
                     val finalReason = SanitizedBuffer()
                     val finalStartedAt = System.currentTimeMillis()
@@ -2818,6 +3058,9 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             } catch (e: Exception) {
                 _state.update { it.copy(error = "Ошибка: ${e.message ?: e.javaClass.simpleName}") }
             } finally {
+                // Панель субагентов завершается ровно один раз за ход: отмена
+                // помечает зависшие RUNNING как «Остановлено» и снимает active.
+                subagentRuntime?.finishTurn(cancelled = !completed)
                 // Перебили жучка посреди ответа или сеть оборвалась: недописанный текст
                 // всё равно сохраняется в чат, чтобы его можно было перегенерировать.
                 if (!completed && partialAnswer.isNotBlank()) {
@@ -2872,6 +3115,65 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /**
+     * Вызов spawn_subagent из главного агента: разбор аргументов, запуск
+     * субагентов через [SubagentRuntime] и сжатый текст результата для модели.
+     */
+    private suspend fun runSubagentTool(
+        arguments: String,
+        runtime: SubagentRuntime?,
+        unavailableReason: String?
+    ): String {
+        if (!_state.value.subagentsEnabled) {
+            return "Субагенты отключены в настройках/чипе"
+        }
+        if (runtime == null) {
+            return unavailableReason ?: "Субагенты недоступны в этом режиме"
+        }
+        val calls = try {
+            SubagentTool.parse(arguments)
+        } catch (e: IllegalArgumentException) {
+            return e.message ?: "spawn_subagent: некорректные аргументы"
+        }
+        return try {
+            val results = runtime.run(calls)
+            formatSubagentResults(results)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            "Ошибка субагентов: ${e.message ?: e.javaClass.simpleName}"
+        }
+    }
+
+    /** Сжатая сводка по результатам субагентов для главного агента. */
+    private fun formatSubagentResults(results: List<SubagentCallResult>): String {
+        if (results.isEmpty()) return "Субагенты: нет результатов"
+        return results.joinToString("\n\n") { result ->
+            val elapsed = String.format(Locale.US, "%.1fс", result.elapsedMs / 1000.0)
+            val status = if (result.ok) "OK" else "ОШИБКА"
+            val header = "[${result.role.label}] $status · $elapsed"
+            val body = if (result.ok) {
+                result.summary.trim()
+            } else {
+                result.error.orEmpty().ifBlank { result.summary }.trim()
+            }
+            val files = if (result.files.isNotEmpty()) {
+                "Файлы: " + result.files.joinToString(", ") { file ->
+                    if (file.lines > 0) {
+                        "${file.path} (${file.lines} ${russianLinesWord(file.lines)})"
+                    } else {
+                        file.path
+                    }
+                }
+            } else {
+                ""
+            }
+            listOf(header, body.take(3500), files)
+                .filter { it.isNotBlank() }
+                .joinToString("\n")
+        }
+    }
+
     fun stop() {
         llm.cancel()
         streamJob?.cancel()
@@ -2896,7 +3198,8 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                 askUser = null,
                 loopGuardPause = null,
                 streamingText = "",
-                voiceRoundId = voiceRound
+                voiceRoundId = voiceRound,
+                subagents = it.subagents?.copy(active = false)
             )
         }
     }
@@ -3220,7 +3523,8 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     private fun buildMessagesJson(
         history: List<MessageEntity>,
         projectName: String,
-        toolScope: ToolScope? = null
+        toolScope: ToolScope? = null,
+        complexity: QueryComplexity? = null
     ): JSONArray {
         val array = JSONArray()
         val system = SYSTEM_PROMPT.replace("{project}", projectName).replace("{git_settings}", gitPromptBlock())
@@ -3228,7 +3532,22 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             put("role", "system")
             // Режимная приписка стоит в самом конце: статичный префикс не меняется
             // и по-прежнему попадает в Prefix Cache.
-            put("content", if (toolScope == null) system else system + "\n\n" + ThinkingModePrompt.instruction(toolScope))
+            put(
+                "content",
+                if (toolScope == null) {
+                    system
+                } else {
+                    val base = system + "\n\n" + ThinkingModePrompt.instruction(toolScope, complexity)
+                    if (toolScope == ToolScope.FULL &&
+                        _state.value.subagentsEnabled &&
+                        !_state.value.voiceMode
+                    ) {
+                        base + "\n\n" + SubagentPrompts.MAIN_AGENT_INSTRUCTION
+                    } else {
+                        base
+                    }
+                }
+            )
         })
         history.filter { it.role == "summary" }.forEach { summary ->
             array.put(JSONObject().apply {
@@ -3320,7 +3639,8 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         history: List<MessageEntity>,
         toolScope: ToolScope?,
         toolsJson: JSONArray?,
-        mcpToolsJson: JSONArray? = null
+        mcpToolsJson: JSONArray? = null,
+        complexity: QueryComplexity? = null
     ) {
         var chars = 0
         var images = 0
@@ -3343,7 +3663,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             builtinToolsChars = toolsJson?.toString()?.length ?: 0,
             autoMemoryChars = 0,
             systemPromptChars = systemChars,
-            skillsModesChars = toolScope?.let { ThinkingModePrompt.instruction(it).length } ?: 0,
+            skillsModesChars = toolScope?.let { ThinkingModePrompt.instruction(it, complexity).length } ?: 0,
             startupContextChars = summaryChars +
                 if (_state.value.voiceMode) VOICE_MODE_INSTRUCTION.length else 0,
             mcpToolsChars = mcpToolsJson?.toString()?.length ?: 0,
@@ -3514,6 +3834,8 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                 "самодостаточный блок ```html (или ```svg) с тёмным фоном и аккуратной сеткой, чёткими " +
                 "подписями осей, углов и формул, адаптивной вёрсткой и интерактивными элементами, если уместно: " +
                 "пользователь откроет его кнопкой «Смотреть ▶» прямо в приложении. " +
-                "Отвечай кратко и по делу, код оформляй в ```-блоках."
+                "Отвечай кратко и по делу, код оформляй в ```-блоках. " +
+                "Пиши тезисно и структурированно: запрещены длинные самоповторы, пересказ своих же " +
+                "мыслей и вода."
     }
 }

@@ -148,7 +148,11 @@ fun ModelPickerSheet(
     onSelect: (ProviderProfile, String) -> Unit,
     onRefresh: (ProviderProfile) -> Unit,
     onApplyManual: (ProviderProfile, String) -> Unit,
-    onProviderSelected: (ProviderProfile) -> Unit = {}
+    onProviderSelected: (ProviderProfile) -> Unit = {},
+    /** Выбор отдельной модели субагентов: другой заголовок и подсветка текущей. */
+    forSubagents: Boolean = false,
+    initialProvider: ProviderProfile = state.provider,
+    activeModelId: String = state.modelId
 ) {
     val s = LocalAppStrings.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -156,14 +160,14 @@ fun ModelPickerSheet(
     var category by remember { mutableStateOf<ModelCategory?>(null) }
     var manual by remember { mutableStateOf("") }
     // При старте диалога активна вкладка текущего провайдера пользователя.
-    var selectedProvider by remember { mutableStateOf(state.provider) }
+    var selectedProvider by remember { mutableStateOf(initialProvider) }
 
     // Собираем список только для выбранной вкладки (а не для всех 5 провайдеров сразу)
     // и переиспользуем готовый результат из памяти при повторном открытии/переключении.
     val selectedModels = remember(
         selectedProvider,
-        state.provider,
-        state.modelId,
+        initialProvider,
+        activeModelId,
         state.cachedModelContexts,
         state.openRouterFreeModels,
         state.remoteModelsByProvider,
@@ -174,11 +178,11 @@ fun ModelPickerSheet(
         val remoteIds = state.remoteModelsByProvider[provider.id].orEmpty()
         val pinnedIds = buildList {
             if (provider == ProviderProfile.OPENROUTER) add("openrouter/free")
-            if (provider == state.provider && state.modelId.isNotBlank()) {
-                add(state.modelId)
+            if (provider == initialProvider && activeModelId.isNotBlank()) {
+                add(activeModelId)
             }
         }
-        val contextByModel = if (provider == state.provider) {
+        val contextByModel = if (provider == initialProvider) {
             state.cachedModelContexts
         } else {
             val prefix = "${provider.id}|"
@@ -207,8 +211,8 @@ fun ModelPickerSheet(
                     selectedProvider.label.contains(query, ignoreCase = true))
         }
     }
-    val subtitle = if (selectedProvider == state.provider) {
-        "${selectedProvider.label} · ${state.modelId.ifBlank { s.t("не выбрана", "none selected") }}"
+    val subtitle = if (selectedProvider == initialProvider) {
+        "${selectedProvider.label} · ${activeModelId.ifBlank { s.t("не выбрана", "none selected") }}"
     } else {
         s.t("${selectedProvider.label} · выбор модели", "${selectedProvider.label} · choose model")
     }
@@ -240,7 +244,11 @@ fun ModelPickerSheet(
                 Spacer(Modifier.width(10.dp))
                 Column(Modifier.weight(1f)) {
                     Text(
-                        s.t("Выбор модели", "Choose model"),
+                        if (forSubagents) {
+                            s.t("Модель субагентов", "Subagent model")
+                        } else {
+                            s.t("Выбор модели", "Choose model")
+                        },
                         style = MaterialTheme.typography.titleLarge
                     )
                     Text(
@@ -264,7 +272,10 @@ fun ModelPickerSheet(
             // Переключатель именно провайдеров, а не отдельных моделей.
             // Компактные размеры позволяют видеть все 4 вкладки на телефоне без скролла
             // даже при увеличенном системном шрифте.
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+            LazyRow(
+                modifier = Modifier.verticalEdgeFade(),
+                horizontalArrangement = Arrangement.spacedBy(3.dp)
+            ) {
                 items(ProviderProfile.entries, key = { it.id }) { provider ->
                     ProviderTab(
                         provider = provider,
@@ -295,7 +306,9 @@ fun ModelPickerSheet(
             )
             Spacer(Modifier.height(8.dp))
             Row(
-                Modifier.horizontalScroll(rememberScrollState()),
+                Modifier
+                    .verticalEdgeFade()
+                    .horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 FilterChip(
@@ -358,7 +371,8 @@ fun ModelPickerSheet(
             LazyColumn(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 290.dp),
+                    .heightIn(max = 290.dp)
+                    .verticalEdgeFade(),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 if (selectedProvider == ProviderProfile.OPENROUTER && filtered.isNotEmpty()) {
@@ -375,8 +389,8 @@ fun ModelPickerSheet(
                         ModelRow(
                             provider = selectedProvider,
                             option = option,
-                            selected = selectedProvider == state.provider &&
-                                option.id == state.modelId,
+                            selected = selectedProvider == initialProvider &&
+                                option.id == activeModelId,
                             onClick = { onSelect(selectedProvider, option.id) }
                         )
                     }
@@ -393,8 +407,8 @@ fun ModelPickerSheet(
                             ModelRow(
                                 provider = selectedProvider,
                                 option = option,
-                                selected = selectedProvider == state.provider &&
-                                    option.id == state.modelId,
+                                selected = selectedProvider == initialProvider &&
+                                    option.id == activeModelId,
                                 onClick = { onSelect(selectedProvider, option.id) }
                             )
                         }
@@ -403,8 +417,8 @@ fun ModelPickerSheet(
                         ModelRow(
                             provider = selectedProvider,
                             option = option,
-                            selected = selectedProvider == state.provider &&
-                                option.id == state.modelId,
+                            selected = selectedProvider == initialProvider &&
+                                option.id == activeModelId,
                             onClick = { onSelect(selectedProvider, option.id) }
                         )
                     }
@@ -416,8 +430,8 @@ fun ModelPickerSheet(
                         ModelRow(
                             provider = selectedProvider,
                             option = option,
-                            selected = selectedProvider == state.provider &&
-                                option.id == state.modelId,
+                            selected = selectedProvider == initialProvider &&
+                                option.id == activeModelId,
                             onClick = { onSelect(selectedProvider, option.id) }
                         )
                     }

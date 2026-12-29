@@ -73,7 +73,7 @@ import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
 
-private val avatarClient = OkHttpClient()
+private val avatarClient = com.example.subq_code.network.HttpConnectionPool.shared
 
 /** Ссылка на OpenRouter: там бесплатный ключ выдаётся за 15 секунд. */
 const val OPENROUTER_URL = "https://openrouter.ai"
@@ -159,6 +159,7 @@ fun GitHubAuthScreen(
             Modifier
                 .fillMaxSize()
                 .statusBarsPadding()
+                .verticalEdgeFade()
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp, vertical = 16.dp),
             horizontalAlignment = Alignment.CenterHorizontally
@@ -584,6 +585,7 @@ fun ConnectedGitHubCard(
                 Modifier
                     .fillMaxWidth()
                     .heightIn(max = 260.dp)
+                    .verticalEdgeFade()
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {

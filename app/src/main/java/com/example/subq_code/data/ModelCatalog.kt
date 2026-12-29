@@ -211,6 +211,7 @@ object ModelCatalog {
         ProviderProfile.OPENROUTER -> openRouter
         ProviderProfile.POLZA, ProviderProfile.CUSTOM -> general
         ProviderProfile.ROUTERAI -> routerAi
+        ProviderProfile.KOSAREVA -> KosarevaCloud.STARTER_MODELS
     }
 
     /**

@@ -65,7 +65,7 @@ data class McpSession(
  */
 class McpClient(private val settings: SettingsStore) {
 
-    private val client = OkHttpClient.Builder()
+    private val client = com.example.subq_code.network.HttpConnectionPool.shared.newBuilder()
         .connectTimeout(McpNaming.TIMEOUT_MS, TimeUnit.MILLISECONDS)
         .readTimeout(McpNaming.TIMEOUT_MS, TimeUnit.MILLISECONDS)
         .writeTimeout(McpNaming.TIMEOUT_MS, TimeUnit.MILLISECONDS)

@@ -239,7 +239,8 @@ fun UsagePanel(
         state = listState,
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(max = 560.dp),
+            .heightIn(max = 560.dp)
+            .verticalEdgeFade(),
         contentPadding = PaddingValues(bottom = 8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
         flingBehavior = ScrollableDefaults.flingBehavior()

@@ -89,6 +89,7 @@ fun UpdateDialog(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .heightIn(max = 320.dp)
+                                .verticalEdgeFade()
                                 .verticalScroll(rememberScrollState())
                         )
                         Spacer(Modifier.height(18.dp))

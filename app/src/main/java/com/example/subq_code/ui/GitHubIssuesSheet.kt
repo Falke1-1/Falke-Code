@@ -169,7 +169,8 @@ fun GitHubIssuesSheet(
             LazyColumn(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 430.dp),
+                    .heightIn(max = 430.dp)
+                    .verticalEdgeFade(),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 if (issues.isEmpty() && !state.githubIssuesBusy) {

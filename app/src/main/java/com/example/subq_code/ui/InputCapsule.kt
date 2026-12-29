@@ -81,10 +81,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
-import com.example.subq_code.data.PricingCatalog
 import com.example.subq_code.data.ThinkingMode
 import com.example.subq_code.ui.theme.SerifFontFamily
 import com.example.subq_code.ui.theme.SubQAccent
+import com.example.subq_code.ui.theme.SubQAccentSoft
 import com.example.subq_code.ui.theme.SubQBlack
 import com.example.subq_code.ui.theme.SubQBorder
 import com.example.subq_code.ui.theme.SubQError
@@ -94,39 +94,6 @@ import com.example.subq_code.ui.theme.SubQNeonSoft
 import com.example.subq_code.ui.theme.SubQSurface
 import com.example.subq_code.ui.theme.SubQSurfaceHigh
 import com.example.subq_code.ui.theme.SubQText
-import com.example.subq_code.ui.theme.SubQWarning
-
-@Composable
-private fun ContextRing(percent: Float, diameter: Dp = 20.dp) {
-    val color = when {
-        percent >= 0.8f -> SubQError
-        percent >= 0.6f -> SubQWarning
-        else -> SubQAccent
-    }
-    Canvas(Modifier.size(diameter)) {
-        val stroke = 2.5.dp.toPx()
-        val inset = stroke / 2f
-        val arcSize = Size(this.size.width - stroke, this.size.height - stroke)
-        drawArc(
-            color = SubQBorder,
-            startAngle = -90f,
-            sweepAngle = 360f,
-            useCenter = false,
-            topLeft = Offset(inset, inset),
-            size = arcSize,
-            style = Stroke(width = stroke, cap = StrokeCap.Round)
-        )
-        drawArc(
-            color = color,
-            startAngle = -90f,
-            sweepAngle = 360f * percent.coerceIn(0f, 1f),
-            useCenter = false,
-            topLeft = Offset(inset, inset),
-            size = arcSize,
-            style = Stroke(width = stroke, cap = StrokeCap.Round)
-        )
-    }
-}
 
 private val TuiBlue = Color(0xFF3B82F6)
 private val TuiIdle = Color(0xFF2A3142)
@@ -278,7 +245,7 @@ private fun ThinkingModeSwitch(mode: ThinkingMode, onSelect: (ThinkingMode) -> U
             modifier = Modifier.clickable { expanded = true }
         ) {
             Row(
-                Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+                Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
@@ -288,7 +255,7 @@ private fun ThinkingModeSwitch(mode: ThinkingMode, onSelect: (ThinkingMode) -> U
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                Spacer(Modifier.width(4.dp))
+                Spacer(Modifier.width(3.dp))
                 Text(
                     text = "▾",
                     style = MaterialTheme.typography.labelSmall,
@@ -416,26 +383,18 @@ fun InputCapsule(
     modelId: String,
     isStreaming: Boolean,
     status: String?,
-    contextTokens: Int,
-    contextPercent: Float,
-    contextLimit: Int,
-    /** Попадания в prompt cache в последнем запросе (0 — индикатор скрыт). */
-    cachedTokens: Int = 0,
-    contextLayers: List<ContextLayer> = emptyList(),
-    /** Стоимость активного чата по завершённым запросам и живая оценка стрима, USD. */
-    costUsd: Double = 0.0,
-    liveCostUsd: Double = 0.0,
-    savedUsd: Double = 0.0,
-    usdRubRate: Double = 90.0,
     bugMood: BugMood,
-    isCompressing: Boolean,
-    onCompress: () -> Unit,
     onAttach: () -> Unit,
     onRemoveAttachment: (Int) -> Unit,
     onSelectThinkingMode: (ThinkingMode) -> Unit,
     onOpenModelPicker: () -> Unit,
-    onOpenUsage: () -> Unit = {},
     focusRequestAt: Long = 0L,
+    /** Субагенты включены: чип активен и главный агент может вызывать spawn_subagent. */
+    subagentsEnabled: Boolean = true,
+    /** Тап по чипу «Субагенты»: переключает доступность инструмента. */
+    onToggleSubagents: () -> Unit = {},
+    /** Скрыть строку «Генерация…» под жучком, когда прогресс уже показывает панель субагентов. */
+    showStatusRow: Boolean = true,
     /** false: системные отступы (ime/navigation) уже держит родительский контейнер. */
     applyInsets: Boolean = true,
     onSend: () -> Unit,
@@ -447,54 +406,25 @@ fun InputCapsule(
     LaunchedEffect(focusRequestAt) {
         if (focusRequestAt > 0) runCatching { inputFocusRequester.requestFocus() }
     }
-    var showContextUsage by remember { mutableStateOf(false) }
-    var contextPopupMounted by remember { mutableStateOf(false) }
-    val popoverProgress by animateFloatAsState(
-        targetValue = if (showContextUsage) 1f else 0f,
-        animationSpec = spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMediumLow),
-        label = "contextPopover"
-    )
-    LaunchedEffect(showContextUsage, popoverProgress) {
-        if (showContextUsage) {
-            contextPopupMounted = true
-        } else if (popoverProgress < 0.02f) {
-            contextPopupMounted = false
-        }
-    }
-    val tokensLabel = formatTokenShort(contextTokens)
-    val hasLimit = contextLimit > 0
-    val limitLabel = if (hasLimit) formatTokenShort(contextLimit) else s.t("авто", "auto")
-    val spentUsd = (costUsd + liveCostUsd).coerceAtLeast(0.0)
-    // Живая оценка помечается ≈: точная сумма приходит из usage после ответа.
-    val costLabel = if (spentUsd > 0.0) {
-        " · " + (if (liveCostUsd > 0.0) "≈" else "") + PricingCatalog.formatUsd(spentUsd)
-    } else {
-        ""
-    }
-    // Cache 98% · Saved $0.18 — скрывается при 0% попаданий.
-    val cacheLabel = com.example.subq_code.data.PromptCachePolicy
-        .cacheIndicatorLabel(contextTokens, cachedTokens, savedUsd)
-        ?.let { " · $it" }
-        .orEmpty()
     Surface(color = Color.Transparent) {
         Column(
             Modifier
                 .fillMaxWidth()
                 .then(if (applyInsets) Modifier.navigationBarsPadding().imePadding() else Modifier)
-                .padding(horizontal = 12.dp, vertical = 6.dp)
+                .padding(horizontal = 10.dp, vertical = 2.dp)
         ) {
-            if (status != null || isStreaming) {
+            if (showStatusRow && (status != null || isStreaming)) {
                 Row(
-                    Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                    Modifier.padding(horizontal = 8.dp, vertical = 1.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     if (isStreaming) {
                         SubQBug(
                             mood = bugMood,
                             compact = true,
-                            modifier = Modifier.size(width = 34.dp, height = 24.dp)
+                            modifier = Modifier.size(width = 26.dp, height = 18.dp)
                         )
-                        Spacer(Modifier.width(6.dp))
+                        Spacer(Modifier.width(5.dp))
                     }
                     Text(
                         text = status ?: s.t("Генерация…", "Generating…"),
@@ -503,96 +433,11 @@ fun InputCapsule(
                     )
                 }
             }
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Box {
-                    // Плотная тёмно-синяя стеклянная пилюля под строкой контекста:
-                    // цифры и стоимость читаются поверх любых карточек при скролле.
-                    Row(
-                        Modifier
-                            .clip(RoundedCornerShape(50))
-                            .background(Color(0xE60A111E))
-                            .border(
-                                0.5.dp,
-                                FalkeIceBorder.copy(alpha = 0.35f),
-                                RoundedCornerShape(50)
-                            )
-                            .padding(horizontal = 10.dp, vertical = 3.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Box(
-                            Modifier
-                                .clip(RoundedCornerShape(8.dp))
-                                .clickable { showContextUsage = true }
-                                .padding(2.dp)
-                        ) {
-                            ContextRing(percent = contextPercent)
-                        }
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            text = if (hasLimit) {
-                                s.t(
-                                    "Контекст ${formatContextPercent(contextPercent)} · $tokensLabel / $limitLabel",
-                                    "Context ${formatContextPercent(contextPercent)} · $tokensLabel / $limitLabel"
-                                ) + costLabel + cacheLabel
-                            } else {
-                                s.t("Контекст · $tokensLabel / $limitLabel", "Context · $tokensLabel / $limitLabel") +
-                                    costLabel + cacheLabel
-                            },
-                            style = MaterialTheme.typography.labelSmall,
-                            color = when {
-                                contextPercent >= 0.8f -> SubQError
-                                contextPercent >= 0.6f -> SubQWarning
-                                else -> SubQMuted
-                            },
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(8.dp))
-                                .clickable { onOpenUsage() }
-                                .padding(vertical = 4.dp, horizontal = 2.dp)
-                        )
-                    }
-                    if (contextPopupMounted) {
-                        Popup(
-                            popupPositionProvider = remember { AboveAnchorPopupPositionProvider() },
-                            onDismissRequest = { showContextUsage = false },
-                            properties = PopupProperties(focusable = true)
-                        ) {
-                            Box(
-                                Modifier.graphicsLayer {
-                                    alpha = popoverProgress
-                                    val scale = 0.92f + 0.08f * popoverProgress
-                                    scaleX = scale
-                                    scaleY = scale
-                                    transformOrigin = TransformOrigin(0.5f, 1f)
-                                }
-                            ) {
-                                ContextUsagePopover(
-                                    usedTokens = contextTokens,
-                                    percent = contextPercent,
-                                    windowTokens = contextLimit,
-                                    isCompressing = isCompressing,
-                                    onCompress = onCompress,
-                                    onDismiss = { showContextUsage = false },
-                                    layers = contextLayers,
-                                    costUsd = spentUsd,
-                                    savedUsd = savedUsd,
-                                    usdRubRate = usdRubRate
-                                )
-                            }
-                        }
-                    }
-                }
-                Spacer(Modifier.weight(1f))
-            }
             if (attachments.isNotEmpty()) {
                 LazyRow(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(bottom = 6.dp),
+                        .padding(bottom = 3.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     itemsIndexed(
@@ -638,14 +483,14 @@ fun InputCapsule(
                     Column(
                         Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 6.dp, vertical = 4.dp)
+                            .padding(horizontal = 6.dp, vertical = 2.dp)
                     ) {
                         Row(
                             Modifier
                                 .fillMaxWidth()
-                                .padding(start = 44.dp, end = 6.dp, top = 2.dp),
+                                .padding(start = 44.dp, end = 6.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             ThinkingModeSwitch(
                                 mode = thinkingMode,
@@ -660,11 +505,11 @@ fun InputCapsule(
                                     else SubQBorder
                                 ),
                                 modifier = Modifier
-                                    .widthIn(max = 170.dp)
+                                    .widthIn(max = 132.dp)
                                     .clickable(onClick = onOpenModelPicker)
                             ) {
                                 Row(
-                                    Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+                                    Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Text(
@@ -674,13 +519,36 @@ fun InputCapsule(
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
-                                    Spacer(Modifier.width(4.dp))
+                                    Spacer(Modifier.width(3.dp))
                                     Text(
                                         text = "▾",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = if (isFocused || isStreaming) TuiBlue else SubQMuted
                                     )
                                 }
+                            }
+                            // Чип субагентов: включает и выключает инструмент spawn_subagent.
+                            Surface(
+                                color = if (subagentsEnabled) SubQAccentSoft else SubQSurfaceHigh,
+                                shape = RoundedCornerShape(6.dp),
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (subagentsEnabled) SubQAccent else SubQBorder
+                                ),
+                                modifier = Modifier.clickable(onClickLabel = s.t("Субагенты", "Subagents")) {
+                                    onToggleSubagents()
+                                }
+                            ) {
+                                Text(
+                                    text = s.t("Субагенты", "Subagents"),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontSize = 10.sp,
+                                    color = if (subagentsEnabled) SubQAccent else SubQMuted,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                                )
                             }
                             if (isStreaming) {
                                 Spacer(Modifier.weight(1f))
@@ -719,10 +587,13 @@ fun InputCapsule(
                                 onValueChange = onTextChange,
                                 modifier = Modifier
                                     .weight(1f)
-                                    .padding(horizontal = 6.dp, vertical = 10.dp)
+                                    .padding(horizontal = 6.dp, vertical = 6.dp)
                                     .focusRequester(inputFocusRequester)
                                     .onFocusChanged { isFocused = it.isFocused },
-                                textStyle = TextStyle(color = SubQText, fontSize = 15.sp),
+                                textStyle = TextStyle(
+                                    color = SubQText,
+                                    fontSize = 15.sp
+                                ),
                                 cursorBrush = SolidColor(SubQAccent),
                                 maxLines = 5,
                                 keyboardOptions = KeyboardOptions(

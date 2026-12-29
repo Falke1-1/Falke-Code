@@ -27,7 +27,9 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
@@ -35,6 +37,7 @@ import com.example.subq_code.ui.theme.SubQAccent
 import com.example.subq_code.ui.theme.SubQBlueLogo
 import com.example.subq_code.ui.theme.SubQGreen
 import com.example.subq_code.ui.theme.SubQOrange
+import com.example.subq_code.ui.theme.SubQWarning
 import com.example.subq_code.ui.theme.SubQYellow
 import kotlin.math.PI
 import kotlin.math.abs
@@ -208,6 +211,150 @@ fun SubQBug(
 private fun blinkWindow(cycle: Float): Float = when {
     cycle in 0.88f..0.94f -> 1f - abs((cycle - 0.91f) / 0.03f)
     else -> 0f
+}
+
+// ---------------- Мини-жучки для панели субагентов (26×26 dp) ----------------
+
+/** Три роли-жучка в компактной панели субагентов. */
+enum class SubagentBugVariant(val label: String) {
+    EXPLORE("Explore"),
+    CODER("Coder"),
+    REVIEWER("Reviewer")
+}
+
+/**
+ * Мини-вариация фирменного пиксельного Falke Bug для панели субагентов:
+ * - [SubagentBugVariant.EXPLORE] — жучок с лупой (покачивает лупой, пока ищет);
+ * - [SubagentBugVariant.CODER] — жучок за ноутбуком (мерцает экран, пока пишет код);
+ * - [SubagentBugVariant.REVIEWER] — жучок с гаечным ключом (подсвечивает Fixing,
+ *   пока субагент исправляет синтаксическую ошибку).
+ *
+ * `rememberInfiniteTransition` создаётся ТОЛЬКО при `animating = true`
+ * (активная панель, статус RUNNING и заряд выше 20%), поэтому при
+ * DONE/ERROR/WAITING или низком заряде анимация полностью отключена
+ * и кадр рисуется статично.
+ */
+@Composable
+fun SubagentBugIcon(
+    variant: SubagentBugVariant,
+    animating: Boolean,
+    fixing: Boolean = false,
+    modifier: Modifier = Modifier
+) {
+    val phase = if (animating) {
+        val transition = rememberInfiniteTransition(label = "subagentBug_${variant.name}")
+        val durationMs = when (variant) {
+            SubagentBugVariant.EXPLORE -> 900
+            SubagentBugVariant.CODER -> 260
+            SubagentBugVariant.REVIEWER -> 1100
+        }
+        val value by transition.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(tween(durationMs, easing = LinearEasing)),
+            label = "subagentPhase"
+        )
+        value
+    } else {
+        0f
+    }
+    Canvas(modifier) {
+        val u = min(size.width, size.height) / 26f
+        val ox = (size.width - 26f * u) / 2f
+        val oy = (size.height - 26f * u) / 2f
+        translate(ox, oy) {
+            drawOval(
+                color = Color.Black.copy(alpha = 0.42f),
+                topLeft = Offset(6.5f * u, 17.0f * u),
+                size = Size(12f * u, 1.4f * u)
+            )
+            translate(left = 0f, top = 1.6f * u) {
+                drawBug(
+                    u = u,
+                    mood = if (variant == SubagentBugVariant.CODER) BugMood.CODING else BugMood.IDLE,
+                    compact = true,
+                    palette = SubQBugPalette.Indigo,
+                    look = BugLook.DEFAULT,
+                    blink = 0f,
+                    silly = false,
+                    typing = phase,
+                    pixelRise = phase,
+                    glow = 1f
+                )
+            }
+            when (variant) {
+                SubagentBugVariant.EXPLORE -> drawSubagentMagnifier(u, phase, animating)
+                SubagentBugVariant.CODER -> Unit
+                SubagentBugVariant.REVIEWER -> drawSubagentWrench(u, phase, fixing, animating)
+            }
+        }
+    }
+}
+
+private fun DrawScope.drawSubagentMagnifier(u: Float, phase: Float, animating: Boolean) {
+    val angle = if (animating) sin(phase * 2f * PI.toFloat()) * 18f else 0f
+    rotate(degrees = angle, pivot = Offset(19.0f * u, 7.2f * u)) {
+        // Ручка лупы
+        drawLine(
+            color = SubQAccent,
+            start = Offset(21.0f * u, 8.8f * u),
+            end = Offset(23.8f * u, 11.7f * u),
+            strokeWidth = 1.5f * u,
+            cap = StrokeCap.Round
+        )
+        // Стекло и блик
+        drawCircle(
+            color = Color(0xFFBFE3FF),
+            radius = 3.1f * u,
+            center = Offset(19.1f * u, 6.6f * u),
+            style = Stroke(width = 1.15f * u)
+        )
+        drawCircle(
+            color = Color(0xFF0B1220).copy(alpha = 0.45f),
+            radius = 2.25f * u,
+            center = Offset(19.1f * u, 6.6f * u)
+        )
+        drawCircle(
+            color = Color.White.copy(alpha = 0.85f),
+            radius = 0.55f * u,
+            center = Offset(18.2f * u, 5.8f * u)
+        )
+    }
+}
+
+private fun DrawScope.drawSubagentWrench(u: Float, phase: Float, fixing: Boolean, animating: Boolean) {
+    val angle = if (animating) sin(phase * 2f * PI.toFloat()) * 12f else 0f
+    val color = if (fixing) SubQWarning else Color(0xFFC7D2E5)
+    rotate(degrees = angle, pivot = Offset(21.0f * u, 12.0f * u)) {
+        if (fixing) {
+            drawCircle(
+                color = SubQWarning.copy(alpha = 0.28f),
+                radius = 3.6f * u,
+                center = Offset(20.4f * u, 11.0f * u)
+            )
+        }
+        // Ручка ключа
+        drawLine(
+            color = color,
+            start = Offset(20.8f * u, 12.6f * u),
+            end = Offset(23.2f * u, 21.4f * u),
+            strokeWidth = 1.8f * u,
+            cap = StrokeCap.Round
+        )
+        // Головка ключа с вырезом
+        drawCircle(
+            color = color,
+            radius = 2.5f * u,
+            center = Offset(20.4f * u, 11.0f * u),
+            style = Stroke(width = 1.7f * u)
+        )
+        drawLine(
+            color = Color(0xFF0A0E18),
+            start = Offset(18.9f * u, 9.0f * u),
+            end = Offset(22.3f * u, 11.7f * u),
+            strokeWidth = 1.5f * u
+        )
+    }
 }
 
 private fun DrawScope.drawSubQBug(
