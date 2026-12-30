@@ -83,6 +83,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.subq_code.data.KosarevaCloud
+import com.example.subq_code.data.ProjectRepository
 import com.example.subq_code.data.ProviderProfile
 import com.example.subq_code.data.UpdateChecker
 import com.example.subq_code.data.UpdateResult
@@ -170,6 +171,9 @@ fun SubQApp(viewModel: ChatViewModel = viewModel()) {
     var pickSubagentModel by remember { mutableStateOf(false) }
     var input by remember { mutableStateOf("") }
     var preview by remember { mutableStateOf<PreviewContent?>(null) }
+    val projectDirPath = remember(state.projectName, context) {
+        runCatching { ProjectRepository(context).projectDir(state.projectName).absolutePath }.getOrNull()
+    }
     var updateDialog by remember { mutableStateOf<UpdateDialogState?>(null) }
     var checkingUpdates by remember { mutableStateOf(false) }
     // Один источник размытия на корень: шапка, приборка и стеклянные меню.
@@ -286,7 +290,9 @@ fun SubQApp(viewModel: ChatViewModel = viewModel()) {
                         showFiles = true
                     },
                     onRegenerate = { viewModel.regenerate() },
-                    onPreview = { code, language -> preview = PreviewContent(code, language) },
+                    onPreview = { code, language ->
+                        preview = PreviewContent(code, language, projectDir = projectDirPath)
+                    },
                     onOpenPullRequest = { url -> openExternalUrl(context, url) },
                     onEditMessage = { id, text -> viewModel.editUserMessage(id, text) },
                     topInset = topBarHeight,
@@ -551,7 +557,7 @@ fun SubQApp(viewModel: ChatViewModel = viewModel()) {
             onOpenFile = { viewModel.openFile(it) },
             onClosePreview = { viewModel.closePreview() },
             onTelegram = { viewModel.exportProject(context) },
-            onPreview = { preview = it },
+            onPreview = { content -> preview = content.copy(projectDir = projectDirPath) },
             onGitCommit = { viewModel.gitCommit(it) },
             onGitPush = { viewModel.gitPush() },
             onGitPull = { viewModel.gitPull() },
@@ -615,7 +621,16 @@ fun SubQApp(viewModel: ChatViewModel = viewModel()) {
         )
     }
     preview?.let { content ->
-        ArtifactPreviewSheet(content = content, onClose = { preview = null })
+        ArtifactPreviewSheet(
+            content = content,
+            onClose = { preview = null },
+            onFixError = { errorText ->
+                preview = null
+                viewModel.send(
+                    "Исправь ошибку в предпросмотре проекта (открой нужные файлы и почини):\n$errorText"
+                )
+            }
+        )
     }
     updateDialog?.let { dialog ->
         UpdateDialog(

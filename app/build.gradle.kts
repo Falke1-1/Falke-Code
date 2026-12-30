@@ -6,7 +6,7 @@ plugins {
     alias(libs.plugins.ksp)
 }
 
-// Боевой ключ подписи лежит вне репозитория (D:\SubQ_Keys), а пароли —
+// Боевой ключ подписи лежит вне репозитория, а пароли —
 // в локальном keystore.properties, который добавлен в .gitignore.
 val keystorePropertiesFile = rootProject.file("keystore.properties")
 val keystoreProperties = Properties().apply {
@@ -25,8 +25,8 @@ android {
         applicationId = "com.example.subq_code"
         minSdk = 24
         targetSdk = 35
-        versionCode = 62
-        versionName = "4.3"
+        versionCode = 63
+        versionName = "4.4"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

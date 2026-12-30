@@ -319,7 +319,8 @@ fun ChatScreen(
                                     text = chunk,
                                     first = index == 0 && !streamHasHead,
                                     last = index == streamChunks.lastIndex,
-                                    onPreview = onPreview
+                                    onPreview = onPreview,
+                                    previewSource = state.streamingText
                                 )
                             }
                         }
@@ -769,7 +770,9 @@ private fun AssistantBubble(
                 )
                 Spacer(Modifier.height(4.dp))
             }
-            SelectionContainer { MarkdownLite(text, onPreview = onPreview) }
+            SelectionContainer {
+                MarkdownLite(text, onPreview = onPreview, previewSource = message.content)
+            }
             if (last && message.content.isNotBlank()) {
                 Spacer(Modifier.height(3.dp))
                 CopyChip(
@@ -1032,7 +1035,8 @@ private fun StreamingTextChunk(
     text: String,
     first: Boolean,
     last: Boolean,
-    onPreview: (code: String, language: String) -> Unit
+    onPreview: (code: String, language: String) -> Unit,
+    previewSource: String = text
 ) {
     Surface(
         color = SubQSurface.copy(alpha = 0.78f),
@@ -1051,7 +1055,9 @@ private fun StreamingTextChunk(
                 vertical = if (first) 8.dp else 3.dp
             )
         ) {
-            SelectionContainer { MarkdownLite(text, onPreview = onPreview) }
+            SelectionContainer {
+                MarkdownLite(text, onPreview = onPreview, previewSource = previewSource)
+            }
         }
     }
 }

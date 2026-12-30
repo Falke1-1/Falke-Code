@@ -72,6 +72,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.subq_code.data.AppTheme
 import com.example.subq_code.data.GitHubRepo
 import com.example.subq_code.data.McpServerEntity
@@ -196,31 +197,39 @@ private fun LazyListScope.settingsCardItem(
     content: @Composable () -> Unit
 ) {
     item(key = key, contentType = contentType) {
-        SettingsCardSegment(position = position) {
+        SettingsCardSegment(position = position, contentType = contentType) {
             content()
         }
     }
 }
 
 /**
- * Лёгкий сегмент карточки: только заливка и тонкая рамка 1.dp (без blur/теней).
- * Path-объекты кэшируются через drawWithCache и пересоздаются только при смене размера.
+ * Сегмент большой карточки-секции в стиле Primer: внешний контейнер радиуса 26 dp
+ * с заливкой и тонкой рамкой 1 dp, а внутри — отдельные лёгкие карточки-строки
+ * радиуса 18 dp с воздухом между ними. Path-объекты кэшируются через drawWithCache.
  */
 @Composable
 private fun SettingsCardSegment(
     position: SettingsCardPosition,
+    contentType: String,
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit
 ) {
-    val background = SubQSurface.copy(alpha = 0.45f)
+    val background = SubQSurface.copy(alpha = 0.55f)
     val border = SubQBorder
+    val isHeader = position == SettingsCardPosition.FIRST || position == SettingsCardPosition.ONLY
+    val isLast = position == SettingsCardPosition.LAST || position == SettingsCardPosition.ONLY
+    // Некоторые элементы уже сами являются карточками/пилюлями — не оборачиваем их дважды.
+    val boxed = !isHeader && contentType !in setOf(
+        "provider_card", "label", "model_picker_row", "toggle_row"
+    )
     Box(
         modifier
             .fillMaxWidth()
             .drawWithCache {
                 val w = size.width
                 val h = size.height
-                val radius = 12.dp.toPx().coerceAtMost(minOf(w, h) / 2f)
+                val radius = 26.dp.toPx().coerceAtMost(minOf(w, h) / 2f)
                 val strokeWidth = 1.dp.toPx()
                 val topRadius = if (position == SettingsCardPosition.FIRST ||
                     position == SettingsCardPosition.ONLY
@@ -245,9 +254,31 @@ private fun SettingsCardSegment(
                     drawPath(strokePath, border, style = Stroke(width = strokeWidth))
                 }
             }
-            .padding(horizontal = 14.dp, vertical = 12.dp)
+            .padding(
+                start = 14.dp,
+                end = 14.dp,
+                top = if (isHeader) 18.dp else 5.dp,
+                bottom = if (isLast) 16.dp else 5.dp
+            )
     ) {
-        content()
+        if (boxed) {
+            Surface(
+                color = SubQSurfaceHigh.copy(alpha = 0.42f),
+                shape = RoundedCornerShape(18.dp),
+                border = BorderStroke(1.dp, SubQBorder.copy(alpha = 0.6f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 12.dp)
+                ) {
+                    content()
+                }
+            }
+        } else {
+            content()
+        }
     }
 }
 
@@ -374,7 +405,7 @@ fun SettingsSheet(
         // Вложенный LazyColumn сам обрабатывает вертикальный скролл и fling:
         // жест не спорит с drag-to-dismiss шторки на Poco M5.
         sheetGesturesEnabled = false,
-        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp),
         containerColor = if (terminal) Color(0xF2080E1B) else Color(0xF00A111F),
         contentColor = SubQText,
         scrimColor = SubQScrim,
@@ -394,10 +425,10 @@ fun SettingsSheet(
                 .navigationBarsPadding()
                 .verticalEdgeFade(),
             contentPadding = PaddingValues(
-                start = 18.dp,
-                end = 18.dp,
-                top = 2.dp,
-                bottom = 24.dp
+                start = 16.dp,
+                end = 16.dp,
+                top = 0.dp,
+                bottom = 28.dp
             ),
             verticalArrangement = Arrangement.Top,
             flingBehavior = ScrollableDefaults.flingBehavior()
@@ -411,10 +442,6 @@ fun SettingsSheet(
             settingsCardItem(key = "section_account_header", contentType = "section_header", position = SettingsCardPosition.FIRST) {
                 SettingsSectionHeader(
                     title = s.t("Аккаунт и GitHub", "Account & GitHub"),
-                    subtitle = s.t(
-                        "Статус подключения, аватар, @username и клонирование репо",
-                        "Connection status, avatar, @username and repo cloning"
-                    ),
                     icon = Icons.Default.AccountCircle,
                     tint = SubQAccent
                 )
@@ -452,18 +479,15 @@ fun SettingsSheet(
                 }
             }
             settingsCardItem(key = "account_github_issues", contentType = "action", position = SettingsCardPosition.MIDDLE) {
-                OutlinedButton(
-                    onClick = onOpenGithubIssues,
-                    shape = RoundedCornerShape(10.dp),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(
-                        "GitHub Issues · исправить и создать PR",
-                        color = SubQAccent,
-                        style = MaterialTheme.typography.labelLarge
-                    )
-                }
+                Text(
+                    "GitHub Issues · исправить и создать PR",
+                    color = SubQAccent,
+                    style = MaterialTheme.typography.labelLarge,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(onClick = onOpenGithubIssues)
+                        .padding(vertical = 3.dp)
+                )
             }
             settingsCardItem(key = "account_git_toggle", contentType = "collapsible_toggle", position = if (gitExpanded) SettingsCardPosition.MIDDLE else SettingsCardPosition.LAST) {
                 SettingsCollapsibleHeader(
@@ -541,24 +565,27 @@ fun SettingsSheet(
             }
 
             // ---------------- 2. Провайдер и модель AI ----------------
-            item(key = "gap_ai", contentType = "gap") { Spacer(Modifier.height(12.dp)) }
+            item(key = "gap_ai", contentType = "gap") { Spacer(Modifier.height(22.dp)) }
             settingsCardItem(key = "section_ai_header", contentType = "section_header", position = SettingsCardPosition.FIRST) {
                 SettingsSectionHeader(
-                    title = s.t("Провайдер и модель AI", "AI provider & model"),
-                    subtitle = s.t(
-                        "Провайдер, API-ключ, модель и Base URL",
-                        "Provider, API key, model and Base URL"
-                    ),
+                    title = s.t("Провайдер и модели AI", "AI providers & models"),
                     icon = Icons.Default.Star,
                     tint = state.provider.brand().accent
                 )
             }
             settingsCardItem(key = "ai_choose_provider_label", contentType = "label", position = SettingsCardPosition.MIDDLE) {
-                Text(
-                    s.t("Выберите провайдера", "Choose a provider"),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = SubQMuted
-                )
+                Surface(
+                    color = SubQSurfaceHigh.copy(alpha = 0.5f),
+                    shape = RoundedCornerShape(50),
+                    border = BorderStroke(1.dp, SubQBorder.copy(alpha = 0.7f))
+                ) {
+                    Text(
+                        s.t("Выберите провайдера", "Choose a provider"),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = SubQMuted,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                    )
+                }
             }
             ProviderProfile.entries.forEach { provider ->
                 settingsCardItem(key = "provider_${provider.id}", contentType = "provider_card", position = SettingsCardPosition.MIDDLE) {
@@ -594,15 +621,15 @@ fun SettingsSheet(
             }
             settingsCardItem(key = "ai_base_url_toggle", contentType = "toggle_row", position = SettingsCardPosition.MIDDLE) {
                 Surface(
-                    color = SubQSurface.copy(alpha = 0.45f),
-                    shape = RoundedCornerShape(10.dp),
-                    border = BorderStroke(1.dp, SubQBorder),
+                    color = SubQSurfaceHigh.copy(alpha = 0.42f),
+                    shape = RoundedCornerShape(18.dp),
+                    border = BorderStroke(1.dp, SubQBorder.copy(alpha = 0.75f)),
                     modifier = Modifier
                         .fillMaxWidth()
                         .clickable { baseUrlExpanded = !baseUrlExpanded }
                 ) {
                     Row(
-                        Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(Modifier.weight(1f)) {
@@ -696,11 +723,10 @@ fun SettingsSheet(
             }
 
             // ---------------- 3. Режим и внешний вид ----------------
-            item(key = "gap_appearance", contentType = "gap") { Spacer(Modifier.height(12.dp)) }
+            item(key = "gap_appearance", contentType = "gap") { Spacer(Modifier.height(22.dp)) }
             settingsCardItem(key = "section_appearance_header", contentType = "section_header", position = SettingsCardPosition.FIRST) {
                 SettingsSectionHeader(
                     title = s.t("Режим и внешний вид", "Mode & appearance"),
-                    subtitle = s.t("Тема интерфейса и язык", "Interface theme and language"),
                     icon = Icons.Default.Face,
                     tint = OpenRouterLime
                 )
@@ -767,14 +793,10 @@ fun SettingsSheet(
             }
 
             // ---------------- Субагенты ----------------
-            item(key = "gap_subagents", contentType = "gap") { Spacer(Modifier.height(12.dp)) }
+            item(key = "gap_subagents", contentType = "gap") { Spacer(Modifier.height(22.dp)) }
             settingsCardItem(key = "section_subagents_header", contentType = "section_header", position = SettingsCardPosition.FIRST) {
                 SettingsSectionHeader(
                     title = s.t("Субагенты", "Subagents"),
-                    subtitle = s.t(
-                        "Параллельные Explore, Coder и Reviewer по вызову spawn_subagent",
-                        "Parallel Explore, Coder and Reviewer via spawn_subagent"
-                    ),
                     icon = Icons.Default.Person,
                     tint = SubQAccent
                 )
@@ -847,14 +869,10 @@ fun SettingsSheet(
             }
 
             // ---------------- 4. Инструменты и система ----------------
-            item(key = "gap_tools", contentType = "gap") { Spacer(Modifier.height(12.dp)) }
+            item(key = "gap_tools", contentType = "gap") { Spacer(Modifier.height(22.dp)) }
             settingsCardItem(key = "section_tools_header", contentType = "section_header", position = SettingsCardPosition.FIRST) {
                 SettingsSectionHeader(
                     title = s.t("Инструменты и система", "Tools & system"),
-                    subtitle = s.t(
-                        "Обновления, контекст, голос, файлы и MCP",
-                        "Updates, context, voice, files and MCP"
-                    ),
                     icon = Icons.Default.Build,
                     tint = Color(0xFF4ADE80)
                 )
@@ -1087,51 +1105,41 @@ fun SettingsSheet(
 
 @Composable
 private fun SettingsHeader(onDismiss: () -> Unit) {
-    val s = LocalAppStrings.current
     Row(
         Modifier
             .fillMaxWidth()
-            .padding(bottom = 2.dp),
+            .padding(top = 4.dp, bottom = 14.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        FalkeLogo(size = 20.dp)
-        Spacer(Modifier.width(8.dp))
-        Column(Modifier.weight(1f)) {
-            Text(
-                "Настройки",
-                fontFamily = SerifFontFamily,
-                fontWeight = FontWeight.Medium,
-                style = MaterialTheme.typography.titleLarge,
-                color = SubQText,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Text(
-                s.t(
-                    "Провайдеры, GitHub, тема и инструменты",
-                    "Providers, GitHub, theme and tools"
-                ),
-                style = MaterialTheme.typography.bodySmall,
-                color = SubQMuted,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
-        VersionBadge(compact = true)
-        Spacer(Modifier.width(4.dp))
-        Box(
-            Modifier
-                .size(36.dp)
-                .clip(CircleShape)
-                .clickable(onClick = onDismiss),
-            contentAlignment = Alignment.Center
+        FalkeLogo(size = 22.dp)
+        Spacer(Modifier.width(10.dp))
+        Text(
+            "Настройки",
+            fontFamily = SerifFontFamily,
+            fontWeight = FontWeight.Medium,
+            fontSize = 24.sp,
+            lineHeight = 30.sp,
+            color = SubQText,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
+        )
+        Surface(
+            shape = CircleShape,
+            color = SubQSurface.copy(alpha = 0.55f),
+            border = BorderStroke(1.dp, SubQBorder),
+            modifier = Modifier
+                .size(34.dp)
+                .clickable(onClick = onDismiss)
         ) {
-            Icon(
-                Icons.Default.Close,
-                contentDescription = "Закрыть",
-                tint = SubQMuted,
-                modifier = Modifier.size(18.dp)
-            )
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    Icons.Default.Close,
+                    contentDescription = "Закрыть",
+                    tint = SubQText,
+                    modifier = Modifier.size(16.dp)
+                )
+            }
         }
     }
 }
@@ -1139,40 +1147,32 @@ private fun SettingsHeader(onDismiss: () -> Unit) {
 @Composable
 private fun SettingsSectionHeader(
     title: String,
-    subtitle: String,
     icon: ImageVector,
     tint: Color
 ) {
-    Column(
+    Row(
         Modifier
             .fillMaxWidth()
-            .padding(top = 10.dp)
+            .padding(bottom = 2.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(
-                icon,
-                contentDescription = null,
-                tint = tint,
-                modifier = Modifier.size(18.dp)
-            )
-            Spacer(Modifier.width(8.dp))
-            Text(
-                title,
-                fontFamily = SerifFontFamily,
-                fontWeight = FontWeight.Medium,
-                style = MaterialTheme.typography.titleLarge,
-                color = SubQText,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
-        Spacer(Modifier.height(2.dp))
+        Icon(
+            icon,
+            contentDescription = null,
+            tint = tint,
+            modifier = Modifier.size(20.dp)
+        )
+        Spacer(Modifier.width(10.dp))
         Text(
-            subtitle,
-            style = MaterialTheme.typography.bodySmall,
-            color = SubQMuted,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis
+            title,
+            fontFamily = SerifFontFamily,
+            fontWeight = FontWeight.Medium,
+            fontSize = 21.sp,
+            lineHeight = 27.sp,
+            color = SubQText,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
         )
     }
 }
@@ -1211,9 +1211,9 @@ private fun SettingsField(
         )
         Spacer(Modifier.height(4.dp))
         Surface(
-            color = SubQBlack.copy(alpha = 0.55f),
-            shape = RoundedCornerShape(10.dp),
-            border = BorderStroke(1.dp, SubQBorder),
+            color = SubQBlack.copy(alpha = 0.35f),
+            shape = RoundedCornerShape(14.dp),
+            border = BorderStroke(1.dp, SubQBorder.copy(alpha = 0.8f)),
             modifier = Modifier.fillMaxWidth()
         ) {
             BasicTextField(
@@ -1580,15 +1580,15 @@ private fun ProviderBrandCard(
 ) {
     val brand = remember(provider) { provider.brand() }
     val shape = remember(terminal, selected) {
-        RoundedCornerShape(if (terminal) 10.dp else 12.dp)
+        RoundedCornerShape(if (terminal) 14.dp else 18.dp)
     }
     Surface(
-        color = if (selected) brand.accent.copy(alpha = 0.12f)
-        else SubQSurfaceHigh.copy(alpha = 0.35f),
+        color = if (selected) brand.accent.copy(alpha = 0.10f)
+        else SubQSurfaceHigh.copy(alpha = 0.42f),
         shape = shape,
         border = BorderStroke(
             width = if (selected) 1.4.dp else 1.dp,
-            color = if (selected) brand.accent else SubQBorder
+            color = if (selected) brand.accent else SubQBorder.copy(alpha = 0.75f)
         ),
         modifier = Modifier
             .fillMaxWidth()
@@ -1597,14 +1597,14 @@ private fun ProviderBrandCard(
         Row(
             Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 10.dp, vertical = if (selected) 11.dp else 8.dp),
+                .padding(horizontal = 14.dp, vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             ProviderBrandIcon(
                 provider = provider,
-                size = 40.dp
+                size = 42.dp
             )
-            Spacer(Modifier.width(10.dp))
+            Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 Row(
                     Modifier.fillMaxWidth(),
@@ -1612,39 +1612,42 @@ private fun ProviderBrandCard(
                 ) {
                     Text(
                         text = provider.label,
-                        style = MaterialTheme.typography.titleMedium,
+                        style = MaterialTheme.typography.titleLarge,
+                        fontSize = 20.sp,
+                        lineHeight = 25.sp,
                         color = if (selected) brand.accent else SubQText,
-                        fontWeight = FontWeight.SemiBold,
+                        fontWeight = FontWeight.Medium,
                         maxLines = 1,
                         softWrap = false,
-                        overflow = TextOverflow.Clip,
+                        overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false)
                     )
                     brand.secondaryName?.let { suffix ->
-                        Spacer(Modifier.width(6.dp))
+                        Spacer(Modifier.width(8.dp))
                         Text(
                             text = suffix,
-                            style = MaterialTheme.typography.labelSmall,
+                            style = MaterialTheme.typography.bodySmall,
                             color = SubQMuted,
                             maxLines = 1,
-                            softWrap = false
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                     if (selected) {
+                        Spacer(Modifier.weight(1f))
                         Spacer(Modifier.width(8.dp))
                         ActiveProviderBadge(brand.accent)
                     }
                 }
-                Spacer(Modifier.height(2.dp))
+                Spacer(Modifier.height(4.dp))
                 Text(
                     text = brand.tagline,
-                    style = MaterialTheme.typography.bodySmall,
+                    style = MaterialTheme.typography.bodyMedium,
                     color = if (selected) SubQText.copy(alpha = 0.86f) else SubQMuted,
-                    maxLines = 2,
+                    maxLines = 3,
                     overflow = TextOverflow.Ellipsis
                 )
                 if (selected) {
-                    Spacer(Modifier.height(4.dp))
+                    Spacer(Modifier.height(6.dp))
                     Text(
                         text = brand.endpoint,
                         style = MaterialTheme.typography.labelSmall,
@@ -1686,15 +1689,15 @@ private fun ModelPickerRow(
 ) {
     val brand = remember(provider) { provider.brand() }
     Surface(
-        color = SubQSurface.copy(alpha = 0.45f),
-        shape = RoundedCornerShape(10.dp),
-        border = BorderStroke(1.dp, SubQBorder),
+        color = SubQSurfaceHigh.copy(alpha = 0.42f),
+        shape = RoundedCornerShape(18.dp),
+        border = BorderStroke(1.dp, SubQBorder.copy(alpha = 0.75f)),
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onClick)
     ) {
         Row(
-            Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Column(Modifier.weight(1f)) {
@@ -1703,15 +1706,17 @@ private fun ModelPickerRow(
                     style = MaterialTheme.typography.labelSmall,
                     color = SubQMuted
                 )
+                Spacer(Modifier.height(2.dp))
                 Text(
                     model.ifBlank { "Выберите модель" },
-                    style = MaterialTheme.typography.bodyMedium,
+                    style = MaterialTheme.typography.titleMedium,
                     fontFamily = CodeFontFamily,
                     color = SubQText,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
             }
+            Spacer(Modifier.width(8.dp))
             Text(
                 "Выбрать",
                 style = MaterialTheme.typography.labelLarge,
@@ -1730,16 +1735,16 @@ private fun ThemeOptionCard(
 ) {
     val accent = if (theme == AppTheme.PRO_TERMINAL) Color(0xFF4ADE80) else SubQAccent
     val shape = remember(theme) {
-        RoundedCornerShape(if (theme == AppTheme.PRO_TERMINAL) 8.dp else 14.dp)
+        RoundedCornerShape(18.dp)
     }
     Surface(
         color = if (selected) accent.copy(alpha = 0.12f)
-        else SubQSurfaceHigh.copy(alpha = 0.35f),
+        else SubQSurfaceHigh.copy(alpha = 0.42f),
         shape = shape,
-        border = BorderStroke(1.dp, if (selected) accent else SubQBorder),
+        border = BorderStroke(if (selected) 1.3.dp else 1.dp, if (selected) accent else SubQBorder.copy(alpha = 0.75f)),
         modifier = modifier.clickable(onClick = onClick)
     ) {
-        Column(Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
+        Column(Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
             if (theme == AppTheme.LIQUID_GLASS) {
                 Box(
                     Modifier

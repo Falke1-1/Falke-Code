@@ -26,6 +26,7 @@ import com.example.subq_code.data.BatteryPolicy
 import com.example.subq_code.data.BatterySnapshot
 import com.example.subq_code.data.CachedModelEntity
 import com.example.subq_code.data.ChatEntity
+import com.example.subq_code.data.CurrentDateContext
 import com.example.subq_code.data.QueryComplexity
 import com.example.subq_code.data.SubagentCallResult
 import com.example.subq_code.data.SubagentPanelState
@@ -3528,17 +3529,18 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     ): JSONArray {
         val array = JSONArray()
         val system = SYSTEM_PROMPT.replace("{project}", projectName).replace("{git_settings}", gitPromptBlock())
+        val dateBlock = CurrentDateContext.promptBlock()
         array.put(JSONObject().apply {
             put("role", "system")
-            // Режимная приписка стоит в самом конце: статичный префикс не меняется
-            // и по-прежнему попадает в Prefix Cache.
+            // Режимная приписка и актуальная дата стоят в самом конце: статичный префикс
+            // не меняется и по-прежнему попадает в Prefix Cache.
             put(
                 "content",
                 if (toolScope == null) {
-                    system
+                    system + "\n\n" + dateBlock
                 } else {
                     val base = system + "\n\n" + ThinkingModePrompt.instruction(toolScope, complexity)
-                    if (toolScope == ToolScope.FULL &&
+                    val withSubagents = if (toolScope == ToolScope.FULL &&
                         _state.value.subagentsEnabled &&
                         !_state.value.voiceMode
                     ) {
@@ -3546,6 +3548,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                     } else {
                         base
                     }
+                    withSubagents + "\n\n" + dateBlock
                 }
             )
         })
@@ -3656,7 +3659,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         val systemChars = SYSTEM_PROMPT
             .replace("{project}", _state.value.projectName)
             .replace("{git_settings}", gitBlock)
-            .length
+            .length + CurrentDateContext.promptBlock().length
         val input = ContextLayerInput(
             messagesChars = chars,
             messageImages = images,
@@ -3824,6 +3827,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                 DEFENSE_SHEET_RULE +
                 " Эти правила стиля, Java 8, шаблон заданий и блок «На защиту» применяй только внутри учебной работы и никогда в обычных ответах. " +
                 MULTI_STEP_RULE + " " +
+                SubagentPrompts.WEB_APP_STRUCTURE_RULE + " " +
                 "{git_settings} " +
                 "Всегда указывай пути относительно корня проекта (или абсолютный путь для внешней папки). " +
                 "Если пользователь прислал изображение с учебной задачей или примером и просит решение " +

@@ -2,6 +2,7 @@ package com.example.subq_code.network
 
 import android.util.JsonReader
 import android.util.JsonToken
+import com.example.subq_code.data.CurrentDateContext
 import com.example.subq_code.data.KosarevaCloud
 import com.example.subq_code.data.ProviderProfile
 import kotlinx.coroutines.Dispatchers
@@ -265,6 +266,7 @@ class LlmClient {
                 if (apiKey.isNotBlank()) builder.header("Authorization", "Bearer ${apiKey.trim()}")
                 val request = builder.get().build()
                 modelsClient.newCall(request).execute().use { response ->
+                    CurrentDateContext.observeHttpDate(response.header("Date"))
                     if (!response.isSuccessful) {
                         // Ошибку читаем ограниченно: прокси и CDN иногда отдают огромный HTML.
                         val errBody = runCatching { response.peekBody(2048).string() }.getOrDefault("")
@@ -383,6 +385,8 @@ class LlmClient {
             call = newCall
             activeCalls.add(newCall)
             newCall.execute().use { response ->
+                // Первый сетевой ответ уточняет дату по HTTP-заголовку Date, если часы устройства сбиты.
+                CurrentDateContext.observeHttpDate(response.header("Date"))
                 if (!response.isSuccessful) {
                     val errBody = runCatching { response.body?.string().orEmpty() }.getOrDefault("")
                     throw LlmHttpException(

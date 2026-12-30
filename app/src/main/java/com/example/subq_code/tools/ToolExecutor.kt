@@ -9,6 +9,7 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.provider.MediaStore
 import android.provider.Settings
+import com.example.subq_code.data.CurrentDateContext
 import com.example.subq_code.data.ExternalStorage
 import com.example.subq_code.data.GitManager
 import com.example.subq_code.data.StorageMount
@@ -777,6 +778,8 @@ class ToolExecutor(
             .header("Accept-Language", "ru-RU,ru;q=0.9,en;q=0.8")
             .build()
         httpClient.newCall(request).execute().use { response ->
+            // Первый сетевой ответ уточняет дату по HTTP-заголовку Date, если часы устройства сбиты.
+            CurrentDateContext.observeHttpDate(response.header("Date"))
             if (!response.isSuccessful) return@use null
             val reader = response.body?.charStream() ?: return@use null
             // Читаем с ограничением: длинная страница не должна целиком оседать в памяти.
@@ -793,19 +796,37 @@ class ToolExecutor(
 
     private fun webSearch(query: String): String {
         if (query.isBlank()) return "Пустой поисковый запрос"
-        val url = "https://html.duckduckgo.com/html/?q=" + URLEncoder.encode(query, "UTF-8")
-        val html = httpGet(url) ?: return "Поиск недоступен: проверьте подключение к интернету"
+        // Перед любым поиском сверяем актуальную дату/год и автоматически подставляем год
+        // в запросы о свежих версиях SDK, моделей, новостей и документации.
+        val dateBefore = CurrentDateContext.current()
+        val queryFirst = CurrentDateContext.applyToQuery(query, dateBefore)
+        var html = httpGet(searchUrl(queryFirst))
+            ?: return "Поиск недоступен: проверьте подключение к интернету"
+        // Первый ответ уже мог уточнить дату по заголовку Date — если год изменился,
+        // повторяем запрос с актуальным годом, чтобы не опираться на прошлые годы.
+        val dateAfter = CurrentDateContext.current()
+        val effectiveQuery = CurrentDateContext.applyToQuery(query, dateAfter)
+        if (effectiveQuery != queryFirst) {
+            val retried = httpGet(searchUrl(effectiveQuery))
+            if (retried != null) html = retried
+        }
         // Один проход DuckDuckGo без обхода сайтов; в голосовом режиме top-3, чтобы ответ был быстрым.
         val hits = parseDuckDuckGo(html).take(if (voiceMode) 3 else 5)
-        if (hits.isEmpty()) return "По запросу «$query» ничего не найдено"
+        if (hits.isEmpty()) return "По запросу «$effectiveQuery» ничего не найдено"
         return buildString {
-            append("Результаты поиска «$query»:\n")
+            append(
+                "Результаты поиска «$effectiveQuery» " +
+                    "(актуальная дата: ${dateAfter.iso}, год ${dateAfter.year}, источник: ${dateAfter.source}):\n"
+            )
             hits.forEachIndexed { index, hit ->
                 append("\n${index + 1}. ${hit.title}\n   ${hit.link}\n")
                 if (hit.snippet.isNotBlank()) append("   ${hit.snippet}\n")
             }
         }.trim()
     }
+
+    private fun searchUrl(query: String): String =
+        "https://html.duckduckgo.com/html/?q=" + URLEncoder.encode(query, "UTF-8")
 
     private data class SearchHit(val title: String, val link: String, val snippet: String)
 
@@ -1222,7 +1243,7 @@ class ToolExecutor(
         put(tool("git_init", "Инициализировать Git-репозиторий проекта", JSONObject(), emptyList()))
         put(
             tool(
-                "web_search", "Найти информацию в интернете (DuckDuckGo): топ-5 заголовков, ссылок и сниппетов",
+                "web_search", "Найти информацию в интернете (DuckDuckGo): перед поиском сверяет актуальную дату/год и подставляет текущий год в запросы о свежих версиях SDK, моделей, новостей и документации; топ-5 заголовков, ссылок и сниппетов",
                 JSONObject().apply { put("query", stringProperty("Поисковый запрос")) },
                 listOf("query")
             )

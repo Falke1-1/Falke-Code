@@ -496,12 +496,12 @@ fun ConnectedGitHubCard(
             Row(
                 Modifier
                     .fillMaxWidth()
-                    .padding(10.dp),
+                    .padding(vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Box(
                     Modifier
-                        .size(44.dp)
+                        .size(52.dp)
                         .clip(CircleShape)
                         .background(SubQSurfaceHigh),
                     contentAlignment = Alignment.Center
@@ -518,7 +518,11 @@ fun ConnectedGitHubCard(
                     }
                 }
                 Spacer(Modifier.width(12.dp))
-                Column(Modifier.weight(1f)) {
+                Column(
+                    Modifier
+                        .weight(1f)
+                        .padding(end = 12.dp)
+                ) {
                     Text(
                         "@$githubLogin",
                         fontFamily = SerifFontFamily,
@@ -532,15 +536,22 @@ fun ConnectedGitHubCard(
                         color = SubQMuted
                     )
                 }
-                Text(
-                    "Выйти",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = SubQError,
+                Surface(
+                    color = SubQError.copy(alpha = 0.16f),
+                    shape = RoundedCornerShape(50),
+                    border = BorderStroke(1.dp, SubQError.copy(alpha = 0.6f)),
                     modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
+                        .align(Alignment.CenterVertically)
+                        .clip(RoundedCornerShape(50))
                         .clickable(onClick = onLogout)
-                        .padding(horizontal = 10.dp, vertical = 6.dp)
-                )
+                ) {
+                    Text(
+                        "Выйти",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = SubQError,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                    )
+                }
             }
         }
         if (lightweight) {
@@ -563,15 +574,21 @@ fun ConnectedGitHubCard(
                 color = SubQText,
                 modifier = Modifier.weight(1f)
             )
-            Text(
-                "Обновить",
-                style = MaterialTheme.typography.labelSmall,
-                color = SubQAccent,
+            Surface(
+                color = SubQAccent.copy(alpha = 0.18f),
+                shape = RoundedCornerShape(50),
+                border = BorderStroke(1.dp, SubQAccent.copy(alpha = 0.6f)),
                 modifier = Modifier
-                    .clip(RoundedCornerShape(8.dp))
+                    .clip(RoundedCornerShape(50))
                     .clickable(onClick = onRefreshRepos)
-                    .padding(horizontal = 8.dp, vertical = 4.dp)
-            )
+            ) {
+                Text(
+                    "Обновить",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = SubQAccent,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                )
+            }
         }
         Spacer(Modifier.height(6.dp))
         if (githubRepos.isEmpty()) {

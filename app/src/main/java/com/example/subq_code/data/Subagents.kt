@@ -398,6 +398,26 @@ object SubagentPrompts {
         "Стиль Pro Terminal, без эмодзи. Мысли тезисно и структурированно, без цикличных повторов и воды. " +
             "Передавай только сжатые технические сводки и диффы, без полной истории чата."
 
+    /**
+     * Правило структуры веб-проектов для чистого предпросмотра «Смотреть ▶»:
+     * фронтенд + при необходимости бэкенд, который читает порт из PORT.
+     */
+    const val WEB_APP_STRUCTURE_RULE =
+        "ПРИ СОЗДАНИИ МИНИ-ИГР И ВЕБ-ПРИЛОЖЕНИЙ пиши код чисто и структурированно: " +
+            "index.html (разметка и подключение файлов), при необходимости style.css (стили) и " +
+            "app.js (логика); для бэкенда — server.py, app.py или server.js в корне проекта, " +
+            "который берёт порт из переменной окружения PORT (например, os.environ.get('PORT') " +
+            "или process.env.PORT). Не сваливай всё в один файл и не разрывай большой файл на " +
+            "несколько блоков. Живой предпросмотр поднимает локальный HTTP-сервер 127.0.0.1 на " +
+            "папке проекта, отдаёт index.html и все ресурсы (style.css, app.js, json, картинки, " +
+            "аудио) и проксирует /api/* на локальный бэкенд (если server.py / app.py / server.js " +
+            "запущен) либо отвечает mock-роутером {ok:true,mock:true}. Если фронтенд ходит в /api/*, " +
+            "предусмотри корректную обработку mock-ответа."
+
+    /** Актуальная дата и год + жёсткое правило добавляются в конец каждого системного промпта. */
+    fun withCurrentDateContext(prompt: String): String =
+        prompt + "\n\n" + CurrentDateContext.promptBlock()
+
     const val MAIN_AGENT_INSTRUCTION =
         "Субагенты (инструмент spawn_subagent) выполняют изолированные подзадачи в отдельном контексте " +
             "и возвращают только сжатую сводку. Роли: explore — разведка кода, документации и API " +
@@ -422,26 +442,26 @@ object SubagentPrompts {
         "Ты — субагент EXPLORE (Разведчик) Falke Code. $STYLE_RULE\n" +
             "Изучай код проекта и внешнюю документацию через read_file, list_files, search_text, " +
             "web_search и fetch_url. Не изменяй файлы. Верни сжатую техническую сводку: факты, " +
-            "нужные файлы и строки, ссылки, риски."
+            "нужные файлы и строки, ссылки, риски.\n" + WEB_APP_STRUCTURE_RULE
 
     const val CODER_PROMPT =
         "Ты — субагент CODER (Исполнитель) Falke Code. $STYLE_RULE\n" +
             "Выполняй задачу в песочнице проекта инструментами read_file, write_file, edit_file, " +
             "list_files, search_text и run_shell. Работай строго в рамках задачи и не удаляй файлы " +
             "без необходимости. В конце дай краткую сводку: какие файлы изменены, что проверено, " +
-            "открытые вопросы."
+            "открытые вопросы.\n" + WEB_APP_STRUCTURE_RULE
 
     const val REVIEWER_PROMPT =
         "Ты — субагент REVIEWER (Ревьюер) Falke Code. $STYLE_RULE\n" +
             "Проверяй синтаксис и корректность изменённых файлов. При ошибке исправь её точечно " +
             "одним вызовом write_file или edit_file, не переписывая файл целиком. Верни краткий отчёт: " +
-            "что проверено и что исправлено."
+            "что проверено и что исправлено.\n" + WEB_APP_STRUCTURE_RULE
 
     const val REVIEWER_FIX_PROMPT =
         "Ты — субагент REVIEWER (Ревьюер) Falke Code. $STYLE_RULE\n" +
             "Локальная проверка нашла синтаксическую ошибку. Исправь только её одним вызовом " +
             "write_file или edit_file с корректными аргументами. Не переписывай проект целиком " +
-            "и верни только вызов инструмента."
+            "и верни только вызов инструмента.\n" + WEB_APP_STRUCTURE_RULE
 }
 
 /** Наборы инструментов, доступные каждой роли субагента. */
@@ -705,7 +725,10 @@ class SubagentRuntime(
 
         val fragment = buildCodeFragment(fixPath, firstError.line)
         val fixMessages = JSONArray().apply {
-            put(JSONObject().put("role", "system").put("content", SubagentPrompts.REVIEWER_FIX_PROMPT))
+            put(
+                JSONObject().put("role", "system")
+                    .put("content", SubagentPrompts.withCurrentDateContext(SubagentPrompts.REVIEWER_FIX_PROMPT))
+            )
             put(
                 JSONObject().put("role", "user").put(
                     "content",
@@ -786,7 +809,10 @@ class SubagentRuntime(
         callFiles: MutableMap<String, Int>
     ): String {
         val messages = JSONArray().apply {
-            put(JSONObject().put("role", "system").put("content", systemPrompt))
+            put(
+                JSONObject().put("role", "system")
+                    .put("content", SubagentPrompts.withCurrentDateContext(systemPrompt))
+            )
             put(JSONObject().put("role", "user").put("content", userPrompt))
         }
         val tools = filteredTools(toolNames)?.takeIf { it.length() > 0 }

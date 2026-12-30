@@ -23,3 +23,5 @@ local.properties
 *.keystore
 keystore.properties
 agensi-skills/
+__pycache__/
+*.pyc

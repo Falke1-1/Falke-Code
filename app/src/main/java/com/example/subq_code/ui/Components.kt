@@ -52,6 +52,7 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.subq_code.data.PreviewAssembler
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import android.content.ClipData
@@ -69,8 +70,8 @@ import com.example.subq_code.ui.theme.SubQSurface
 import com.example.subq_code.ui.theme.SubQSurfaceHigh
 import com.example.subq_code.ui.theme.SubQText
 
-const val APP_VERSION = "4.3"
-const val APP_VERSION_LABEL = "v4.3"
+const val APP_VERSION = "4.4"
+const val APP_VERSION_LABEL = "v4.4"
 
 /**
  * Стеклянная панель в стиле iOS Liquid Glass: полупрозрачная подложка,
@@ -268,16 +269,22 @@ fun PreviewChip(onClick: () -> Unit, modifier: Modifier = Modifier) {
 /**
  * Лёгкий рендер текста ответа: обычный текст + блоки кода ```...``` в моноширинном шрифте.
  * [onPreview] включает кнопку «Смотреть ▶» для html/svg-блоков.
+ * [previewSource] — полный текст сообщения, если [text] является его виртуальным фрагментом
+ * после splitMarkdownChunks: предпросмотр собирается из всего ответа целиком, а не из обрывка.
  */
 @Composable
 fun MarkdownLite(
     text: String,
     modifier: Modifier = Modifier,
-    onPreview: ((code: String, language: String) -> Unit)? = null
+    onPreview: ((code: String, language: String) -> Unit)? = null,
+    previewSource: String = text
 ) {
     if (text.isBlank()) return
     // Тяжёлый разбор markdown кэшируется по тексту: не пересчитывается на каждый кадр скролла.
     val parts = remember(text) { text.split("```") }
+    // Склеенный документ из всех блоков ответа (HTML + CSS + JS, продолжения файла).
+    // Кнопка «Смотреть ▶» на любом визуальном блоке открывает единый целый документ.
+    val assembled = remember(previewSource) { PreviewAssembler.assemble(previewSource) }
     Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(5.dp)) {
         parts.forEachIndexed { index, part ->
             if (part.isBlank()) return@forEachIndexed
@@ -291,6 +298,8 @@ fun MarkdownLite(
                 val previewLanguage = remember(cleanCode, language) {
                     previewLanguageFor(cleanCode, language)
                 }
+                val canPreview = previewLanguage != null ||
+                    (assembled != null && PreviewAssembler.classify(language, cleanCode) != "other")
                 Surface(
                     color = SubQBlack,
                     shape = RoundedCornerShape(10.dp),
@@ -310,8 +319,16 @@ fun MarkdownLite(
                                 color = SubQMuted,
                                 modifier = Modifier.weight(1f)
                             )
-                            if (previewLanguage != null && onPreview != null) {
-                                PreviewChip(onClick = { onPreview(cleanCode, previewLanguage) })
+                            if (canPreview && onPreview != null) {
+                                PreviewChip(
+                                    onClick = {
+                                        if (assembled != null) {
+                                            onPreview(assembled.code, assembled.language)
+                                        } else if (previewLanguage != null) {
+                                            onPreview(cleanCode, previewLanguage)
+                                        }
+                                    }
+                                )
                                 Spacer(Modifier.width(6.dp))
                             }
                             CopyChip(text = cleanCode, label = "Копировать код", compact = true)

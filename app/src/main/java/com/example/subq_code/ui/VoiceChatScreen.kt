@@ -90,6 +90,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import com.example.subq_code.data.BargeInMonitor
+import com.example.subq_code.data.PreviewAssembler
+import com.example.subq_code.data.ProjectRepository
 import com.example.subq_code.data.VoiceCatalog
 import com.example.subq_code.data.VoiceEngineKind
 import com.example.subq_code.data.VoiceProfile
@@ -1073,8 +1075,10 @@ fun VoiceChatScreen(
     var showVoicePicker by remember { mutableStateOf(false) }
     var systemVoices by remember { mutableStateOf(emptyList<Pair<String, Boolean>>()) }
     var preview by remember { mutableStateOf<PreviewContent?>(null) }
-    val previewContent = remember(state.messages, ui.reply) {
-        findVoicePreview(state.messages, ui.reply)
+    val previewContent = remember(state.messages, ui.reply, state.projectName) {
+        findVoicePreview(state.messages, ui.reply)?.copy(
+            projectDir = ProjectRepository(context).projectDir(state.projectName).absolutePath
+        )
     }
 
     VoiceChatContent(
@@ -1116,6 +1120,13 @@ fun VoiceChatScreen(
             onClose = {
                 preview = null
                 controller.startListening()
+            },
+            onFixError = { errorText ->
+                preview = null
+                controller.pause()
+                onUserUtterance(
+                    "Исправь ошибку в предпросмотре проекта (открой нужные файлы и почини):\n$errorText"
+                )
             }
         )
     }
@@ -1811,13 +1822,10 @@ private fun findVoicePreview(messages: List<UiMessage>, reply: String): PreviewC
     return previewFromText(reply)
 }
 
-/** Первый визуальный блок ```html / ```svg в тексте ответа. */
+/** Визуальный документ из текста ответа: склеивает HTML + CSS + JS и продолжения файла. */
 private fun previewFromText(text: String): PreviewContent? {
     if (text.isBlank()) return null
-    Regex("```([\\w+-]*)\\n([\\s\\S]*?)```").findAll(text).forEach { match ->
-        val code = match.groupValues[2].trimEnd()
-        previewLanguageFor(code, match.groupValues[1])?.let { return PreviewContent(code, it) }
-    }
+    PreviewAssembler.assemble(text)?.let { return PreviewContent(it.code, it.language) }
     previewLanguageFor(text, "")?.let { return PreviewContent(text.trim(), it) }
     return null
 }

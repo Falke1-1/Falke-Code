@@ -12,7 +12,7 @@
 <h1 align="center">Falke Code</h1>
 
 <p align="center">
-  <b>Автономный мобильный AI-агент для разработки на Android — Falke Code v4.3.</b><br/>
+  <b>Автономный мобильный AI-агент для разработки на Android — Falke Code v4.4.</b><br/>
   Читает, понимает, редактирует, собирает, тестирует, коммитит и пушит — прямо с телефона.
 </p>
 
@@ -20,8 +20,8 @@
   <img alt="Platform" src="https://img.shields.io/badge/platform-Android-3DDC84?logo=android&logoColor=white"/>
   <img alt="Kotlin" src="https://img.shields.io/badge/Kotlin-2.2-7F52FF?logo=kotlin&logoColor=white"/>
   <img alt="Compose" src="https://img.shields.io/badge/UI-Jetpack%20Compose%20%C2%B7%20Material%203-4285F4"/>
-  <img alt="Version" src="https://img.shields.io/badge/version-v4.3-2BE6B0"/>
-  <img alt="Unit tests" src="https://img.shields.io/badge/tests-236%20passing-2BE6B0"/>
+  <img alt="Version" src="https://img.shields.io/badge/version-v4.4-2BE6B0"/>
+  <img alt="Unit tests" src="https://img.shields.io/badge/tests-270%20passing-2BE6B0"/>
   <img alt="minSdk" src="https://img.shields.io/badge/minSdk-24-3DDC84"/>
 </p>
 
@@ -52,39 +52,37 @@
 
 ## Быстрый старт за 1 минуту (на примере RouterAI)
 
-1. Скачайте `Falke-Code-v4.3-release.apk` из раздела [GitHub Releases v4.3](https://github.com/Falke1-1/Falke-Code/releases/tag/v4.3) и установите APK на Android 7.0+ (`minSdk 24`).
+1. Скачайте `Falke-Code-v4.4-release.apk` из раздела [GitHub Releases v4.4](https://github.com/Falke1-1/Falke-Code/releases/tag/v4.4) и установите APK на Android 7.0+ (`minSdk 24`).
 2. Откройте Falke Code → **Настройки** → раздел **«Провайдер и модель AI»** → **«Выбрать провайдера»** → выберите **RouterAI** (Base URL `https://routerai.ru` уже подставлен; `/api/v1` добавляется автоматически).
 3. Вставьте API-ключ из личного кабинета `routerai.ru` в поле **«API-ключ RouterAI»**.
 4. Нажмите строку модели → в окне **«Выбор модели»** выберите модель (например, `deepseek/deepseek-v4.1-flash-1214`) или обновите список с `GET /models` → нажмите **«Сохранить»**.
 5. Вернитесь в чат, напишите первую задачу и отправьте сообщение. При желании отдельную модель для субагентов можно выбрать в **Настройки → Субагенты → «Модель субагентов» → «Выбрать модель субагентов»**.
 
-## Что нового в Falke Code v4.3
+## Что нового в Falke Code v4.4
 
-**Falke Code v4.3** (`versionCode 62`, `versionName "4.3"`) — финальный релиз с нативной системой субагентов, отдельной моделью для них, живой карточкой прогресса с таймером и кэшированием контекста, прямым запуском скриптов в Termux, MCP-серверами, голосовым вводом и обновлённым минималистичным интерфейсом.
+**Falke Code v4.4** (`versionCode 63`, `versionName "4.4"`) — релиз с обязательной сверкой актуальной даты и года перед веб-поиском, прокачанным живым предпросмотром (склейка HTML + CSS + JS, локальный HTTP-сервер 127.0.0.1, mock/proxy `/api/...`, перехват JS-ошибок с кнопкой «Исправить ошибку»), минималистичным экраном настроек по макету Primer и обновлённым экраном автообновления в стиле Falke Code.
 
-| Возможность v4.3 | Что именно реализовано в коде |
+| Возможность v4.4 | Что именно реализовано в коде |
 | --- | --- |
-| **Нативные субагенты Explore / Coder / Reviewer** | Инструмент `spawn_subagent` (`data/Subagents.kt`) вызывает до трёх субагентов за ход (`BatteryPolicy.MAX = 3`, при заряде ниже 15% или включённой экономии — 1). Роли: **EXPLORE** (разведка проекта и поиск по файлам, только чтение/поиск/веб, до 4 раундов `EXPLORE_MAX_ROUNDS`), **CODER** (планирование и правка файлов проекта, до 8 раундов `CODER_MAX_ROUNDS`), **REVIEWER** (локальная проверка изменённых файлов через `LocalSyntaxValidator`, при ошибке — проход `Fixing` с `FIX_MAX_TOKENS = 900` и `FIX_TIMEOUT_MS = 25_000L`, затем повторная проверка). Субагенты работают только при полном доступе и вне голосового чата; деструктивные команды в субагентах отклоняются. Алиас `general` ведёт на роль `CODER`. |
-| **Отдельная модель для субагентов в настройках** | В **Настройки → Субагенты → «Модель субагентов»** доступен выбор отдельного провайдера и модели через `ModelPickerSheet(forSubagents = true)`. Настройки хранятся в `SettingsStore` (`subagent_provider_id`, `subagent_model_id`), кнопка сброса возвращает модель главного агента. Если модель, Base URL или API-ключ не заданы, показывается понятная причина вместо запуска субагентов (`resolveSubagentModelConfig`). |
-| **Живая карточка прогресса с таймером** | `SubagentsPanel` (`ui/SubagentsUi.kt`) в чате показывает статус `RUNNING` / `DONE` / `STOPPED`, живой таймер выполнения в секундах, строку `CACHE · N%`, выбранную модель `MODEL · ...`, лимит `PARALLEL · N / 3`, плитки ролей **EXPLORE / CODER / REVIEWER** с их статусами, предупреждение о батарее и список изменённых файлов (тап по файлу открывает его в `FilesSheet`). Отдельная `AgentTelemetryCard` (`ui/ChatScreen.kt`) показывает живой таймер задачи (`formatElapsed`, обновление раз в секунду во время стриминга) и сводку выполненных действий агента. |
-| **Кэширование контекста** | `PromptCachePolicy` (`data/PromptCachePolicy.kt`) формирует стабильный `prompt_cache_key` для чата (`falke-chat-{chatId}`) и ephemeral-точки `cache_control` на системном блоке, последнем инструменте и последних сообщениях истории; нормализует поля usage (`cached_tokens`, `cache_read_input_tokens`, `cache_creation_input_tokens` и др.) и считает процент попаданий. В `SubagentsPanel` процент `CACHE · N%` считается по суммарным `promptTokens` / `cachedTokens` субагентов (`SubagentRuntime`). В чате показывается индикатор `Cache N% · Saved $X`, скрытый при нулевом кэше. |
-| **Прямой запуск скриптов в Termux** | Инструмент `run_termux` в `ToolExecutor` и кнопка **«Запустить в Termux»** (в настройках и в просмотре файла) используют `TermuxRunner` (`tools/TermuxRunner.kt`) с официальным `com.termux.RUN_COMMAND` и получением результата через `PendingIntent` (`com.example.subq_code.TERMUX_COMMAND_RESULT`). Пресеты: `./gradlew test`, `javac -version`, `python --version`, `node --version`. Для файла команда подбирается через `termuxCommandFor(path)`. Если Termux не установлен или не включён `allow-external-apps=true`, бот терминала не падает, а показывает подсказку по установке и настройке. |
-| **Поддержка MCP-серверов** | `McpClient` (`mcp/McpClient.kt`) подключает удалённые MCP-серверы по Streamable HTTP и legacy SSE. В **Настройки → Инструменты и система → «MCP-серверы»** задаются имя (namespace `mcp__<имя>__`), URL, токен, заголовок авторизации (по умолчанию `Authorization`) и транспорт `http` / `sse`. Токены MCP хранятся в Android Keystore (AES256-GCM, ключ `subq_mcp_token_key`). MCP-инструменты подключаются только в режиме полного доступа (`ToolScope.FULL`); изменение сервера и опасные MCP-вызовы требуют подтверждения через карточку одобрения. |
-| **SKILL.md и файлы инструкций** | Файлы `SKILL.md` в проекте доступны агенту как обычные файлы: он читает их через `read_file`, находит через `list_files` / `search_text` и может следовать инструкциям из контекста. Отдельного автоматического загрузчика или реестра скиллов в коде v4.3 нет — это не выдуманная функция. Официальный `SKILL.md` Android ADB Env Doctor ниже предназначен для внешних CLI (Claude Code, Cursor, OpenCode, Codex CLI). |
-| **Голосовой ввод** | В поле ввода композера работает `VoiceInputButton` (`ui/VoiceInput.kt`): Android `SpeechRecognizer` (`ACTION_RECOGNIZE_SPEECH`, partial results, язык устройства) вставляет распознанный текст прямо в поле ввода. Полноценный голосовой чат (`VoiceChatScreen`, `data/VoiceAudio.kt`, `data/VoiceEngine.kt`) ведёт разговор без рук: распознавание речи, fallback через `AudioRecord` + VAD → WAV → Whisper/STT endpoint при недоступности `SpeechRecognizer`, озвучка ElevenLabs (`eleven_flash_v2_5`), системным Google TTS или Edge Neural TTS, а также barge-in по голосу. |
-| **Адаптивный роутер рассуждений и защита** | `AdaptiveReasoningRouter` классифицирует сложность запроса и выбирает глубину/усилия рассуждений; `DestructiveCommandGuard` блокирует опасные shell-команды (`rm`, разрушительные `git`); `LocalSyntaxValidator` проверяет синтаксис изменённых файлов локально. |
-| **Минималистичный интерфейс Pro Terminal** | Симметричное затухание краёв (`VerticalEdgeFade`, `HorizontalEdgeFade` для широких Markdown-таблиц), компактный нижний док `GlassDock` высотой 62 dp, автоскрытие баннера через 8 секунд, плавная работа списков настроек и чата. |
+| **Актуальная дата и год перед поиском** | `data/CurrentDateContext.kt`: база — системная дата Android, при первом сетевом ответе дата уточняется по HTTP-заголовку `Date` (`parseHttpDate` / `observeHttpDate`, допуск расхождения `CLOCK_SKEW_TOLERANCE_MS = 10 минут`; если часы устройства сбиты сильнее — используется дата сервера). Блок «АКТУАЛЬНАЯ ДАТА И ГОД» с жёстким правилом добавлен в системный промпт главного агента (`ChatViewModel.buildMessagesJson`) и всех субагентов Explore / Coder / Reviewer, включая Reviewer Fixing (`SubagentPrompts.withCurrentDateContext`). `ToolExecutor.webSearch()` автоматически подставляет текущий год в запросы о свежих версиях SDK, моделей, новостей и документации, заменяет устаревший год, повторяет поиск, если первый HTTP-ответ уточнил дату, и печатает в результате актуальную дату/год/источник. `ToolExecutor.httpGet` и `LlmClient` фиксируют `Date` первого ответа. |
+| **Живой предпросмотр: склейка блоков кода** | `data/PreviewAssembler.kt`: отдельные блоки `html` + `css` + `js` склеиваются в единый HTML-документ (`<style>` в `<head>`, `<script>` перед `</body>`); большой файл, разорванный на несколько последовательных блоков, собирается без дублей на стыке и без обрыва посреди тега/строки; точные повторные блоки и уже встроенные CSS/JS не дублируются; оборванный HTML автоматически достраивается (`repairTruncatedDocument` — закрывает незакрытые `<style>`, `<script>`, `<head>`, `<body>`, `<html>`). Предпросмотр собирается по полному тексту сообщения, а не по обрезанному фрагменту `splitMarkdownChunks` (`MarkdownLite(previewSource = …)`, `AssistantBubble`, `StreamingTextChunk`), поэтому длинные ответы больше не дают белый экран. |
+| **Живой предпросмотр: локальный HTTP-сервер 127.0.0.1** | `data/PreviewLocalServer.kt`: лёгкий HTTP-сервер на `java.net.ServerSocket` только на `127.0.0.1` отдаёт все файлы рабочей папки проекта (`.html`, `.css`, `.js`, `.json`, изображения, аудио, видео, шрифты) с корректными MIME-типами; `/__preview.html` — склеенный документ из чата; `/__falke/status` — диагностика; `/api/...` проксируется на локальный бэкенд, а если его нет или он не ответил — отвечает mock-роутер `{ok:true, mock:true, method, path, body}`. `tools/PreviewBackendLauncher.kt` находит `server.py` / `app.py` / `server.js` в корне проекта и при наличии Termux запускает его на свободном порту с переменной `PORT=<port>`. `res/xml/network_security_config.xml` разрешает cleartext только для `127.0.0.1` и `localhost`. WebView в `ui/ArtifactPreview.kt` загружает страницу с этого сервера вместо статичного `loadDataWithBaseURL`. |
+| **Живой предпросмотр: перехват ошибок и кнопка «Исправить ошибку»** | `data/PreviewErrorBridge.kt` внедряет в каждый HTML-ответ перехват `window.onerror`, `unhandledrejection` и ошибок загрузки ресурсов; `ArtifactPreview.kt` принимает их через JS-мост `window.FalkePreview.reportError(message)` и `WebViewClient` (`onReceivedError` / `onReceivedHttpError`), показывает компактную панель «Ошибка в предпросмотре» с кнопкой **«Исправить ошибку»**, которая сразу отправляет текст ошибки агенту в чат (`viewModel.send(...)`, работает и в голосовом предпросмотре). Дополнительно shim `__falke_root_background` дублирует градиентный фон `html`/`body` фиксированным слоем с пиксельными размерами — обходит особенность WebView, который не рисовал градиент на корне страницы. В системный промпт агента и субагентов добавлено правило `WEB_APP_STRUCTURE_RULE`: писать веб-проекты структурированно (`index.html`, при необходимости `style.css`, `app.js`, `server.py` с чтением `PORT`). |
+| **Минималистичный экран настроек по макету Primer** | `ui/SettingsSheet.kt` и `ui/GitHubAuthScreen.kt`: лаконичная шапка `F_` + «Настройки» + круглая кнопка закрытия; крупные карточки-секции радиуса 26 dp с вложенными карточками-строками радиуса 18 dp, увеличенными отступами и промежутками 22 dp; «Выберите провайдера» — мягкая пилюля; фирменные иконки провайдеров `ProviderBrandIcon` (OpenRouter, SubQ, Polza.ai, RouterAI, Kosareva Cloud, Custom) сохранены; кнопки «Выйти» и «Обновить» — аккуратные пилюли, «Выйти» выровнена по правому краю с «Обновить» и по центру строки профиля. Сохранены все разделы и логика: провайдеры, модели, API-ключи, Base URL, субагенты и модель субагентов, контекст, доступ агента, Termux, голоса, MCP, тема, язык, сброс модели субагентов. |
+| **Экран обновления в стиле Falke Code** | `ui/UpdateDialog.kt`: шапка с логотипом `F_`, названием «Falke Code» и пилюлей текущей версии; все три состояния («Вышло обновление», «Установлена последняя версия», «Не удалось проверить обновления») в палитре Falke Code (`#4C8DFF`, тёмное стекло, PT Serif); список изменений в отдельной карточке; кнопки «Скачать обновление» и «Позже». `UpdateChecker.RELEASES_API` переведён на официальный репозиторий `Falke1-1/Falke-Code`. |
+| **Версия 4.4 и тесты** | `versionCode 63`, `versionName "4.4"`, `APP_VERSION = "4.4"`, `APP_VERSION_LABEL = "v4.4"`. Юнит-тесты: **270**, `0` падений, `0` ошибок — включая `CurrentDateContextTest` (9), `PreviewAssemblerTest` (13), `PreviewErrorBridgeTest` (3), `PreviewLocalServerTest` (6), `UpdateCheckerTest` (3). |
 
-### Русская сводка релиза v4.3
+Все возможности v4.3 сохранены: нативные субагенты Explore / Coder / Reviewer, отдельная модель субагентов, живая карточка прогресса, кэширование контекста, Termux, MCP-серверы, голосовой ввод и голосовой чат, SKILL.md как обычный файл проекта, провайдеры OpenRouter / SubQ / Polza.ai / RouterAI / Kosareva Cloud / Custom.
 
-- **Нативные субагенты**: главный агент вызывает субагентов через `spawn_subagent` — **Explore** ищет по проекту, **Coder** правит файлы, **Reviewer** проверяет изменённые файлы и при ошибке запускает исправление с повторной валидацией. Максимум 3 параллельно (`BatteryPolicy.MAX = 3`), при низком заряде — 1.
-- **Своя модель для субагентов**: в настройках можно выбрать отдельного провайдера и модель для субагентов; по умолчанию используется модель главного агента, в любой момент можно сбросить.
-- **Живая карточка прогресса**: панель субагентов показывает статус, таймер, кэш контекста `CACHE · N%`, модель, лимит параллельности, роли и изменённые файлы; карточка телеметрии агента показывает живой таймер и сводку действий.
-- **Termux**: `run_termux` и кнопка «Запустить в Termux» позволяют выполнять `./gradlew test`, `javac`, `python`, `node` прямо на телефоне с возвратом результата в чат.
-- **MCP**: удалённые MCP-серверы (Streamable HTTP / SSE) с хранением токенов в Android Keystore и подтверждением опасных вызовов.
-- **Голосовой ввод и голосовой чат**: кнопка микрофона в поле ввода и полноценный голосовой цикл с озвучкой и определением речи пользователя.
-- **SKILL.md**: агент читает `SKILL.md` как обычный файл проекта; отдельного реестра скиллов в коде нет, официальный `SKILL.md` для внешних CLI опубликован отдельно.
-- **Провайдеры**: OpenRouter, SubQ, Polza.ai, RouterAI, Kosareva Cloud и Custom.
+### Русская сводка релиза v4.4
+
+- **Сверка даты и года перед поиском**: главный агент и все субагенты получают актуальную дату и год в системном промпте; при первом сетевом запросе дата уточняется по HTTP-заголовку `Date`, если время на устройстве сбито. В поисковые запросы о свежих версиях SDK, моделей, новостей и документации автоматически подставляется текущий год, устаревший год заменяется.
+- **Склейка кода для предпросмотра**: отдельные блоки HTML, CSS и JavaScript, а также разорванный на несколько блоков большой файл автоматически собираются в единый целый документ без дублей и обрывов; длинные ответы больше не обрезаются фрагментом ленты.
+- **Живой предпросмотр с локальным сервером**: вместо статичного `loadData` поднимается HTTP-сервер на `127.0.0.1`, отдающий все файлы проекта; `/api/...` уходит на локальный бэкенд (`server.py` / `app.py` / `server.js` в Termux) или в mock-роутер.
+- **Перехват ошибок предпросмотра**: `window.onerror` и `unhandledrejection` показываются в окне предпросмотра, кнопка «Исправить ошибку» сразу отправляет текст ошибки агенту в чат. Градиентный фон на `html`/`body` корректно отображается в WebView.
+- **Минималистичные настройки**: экран настроек приведён к архитектуре макета Primer — крупные секции, вложенные скруглённые карточки, «воздух», лаконичная типографика; фирменные иконки провайдеров и все существующие пункты сохранены.
+- **Экран обновлений Falke Code**: обновлённый диалог с логотипом `F_`, PT Serif, синим `#4C8DFF` и карточкой списка изменений; проверка идёт по официальному репозиторию `Falke1-1/Falke-Code`.
+- **Версия и тесты**: Falke Code v4.4 (`versionCode 63`, `versionName "4.4"`), **270 юнит-тестов**, 0 падений.
 
 ## First screen: what Falke Code does
 
@@ -125,7 +123,7 @@
 
 - [Поддерживаемые провайдеры из коробки](#поддерживаемые-провайдеры-из-коробки)
 - [Быстрый старт за 1 минуту (на примере RouterAI)](#быстрый-старт-за-1-минуту-на-примере-routerai)
-- [Что нового в Falke Code v4.3](#что-нового-в-falke-code-v43)
+- [Что нового в Falke Code v4.4](#что-нового-в-falke-code-v44)
 - [First screen: what Falke Code does](#first-screen-what-falke-code-does)
 - [Official Agent Skill — Android ADB Env Doctor (Free)](#official-agent-skill--android-adb-env-doctor-free)
 - [Product tour](#product-tour)
@@ -151,11 +149,12 @@
 1. **Первый запуск (два шага).** Шаг 1 подключает GitHub через Device Flow: приложение показывает 8-символьный код, копирует его в буфер и опрашивает токен. Шаг 2 подключает AI: можно сразу вставить ключ OpenRouter и начать на `openrouter/free`, либо выбрать SubQ, Polza.ai, RouterAI, Kosareva Cloud или Custom в настройках.
 2. **Чат и агентский цикл.** Композер поддерживает режимы Auto / Fast / Deep, вложения, фото и живой учёт контекста. Агент работает в песочнице проекта с файловыми инструментами, веб-поиском, загрузкой URL, Git, shell, Termux и MCP-инструментами, а при полном доступе — ещё и с субагентами.
 3. **Выбор модели («Выбор модели»).** Верхний ряд переключает провайдеров, а не отдельные модели. Каждая вкладка фильтрует список, счётчик моделей, кнопку обновления и поле ручного ввода модели. При переключении вкладки загружается живой каталог `/models` этого провайдера.
-4. **Настройки («Настройки»).** Четыре раздела: «Аккаунт и GitHub», «Провайдер и модель AI», «Режим и внешний вид», «Инструменты и система». Список настроек построен на `LazyColumn`, карточки лёгкие, тяжёлые блоки сворачиваются, векторные логотипы и поля кэшируются.
+4. **Настройки («Настройки»).** Пять разделов в минималистичной сетке Primer: «Аккаунт и GitHub», «Провайдер и модели AI», «Режим и внешний вид», «Субагенты», «Инструменты и система». Список настроек построен на `LazyColumn`, секции — крупные карточки с вложенными лёгкими карточками-строками, тяжёлые блоки сворачиваются, фирменные иконки провайдеров и поля кэшируются.
 5. **История чатов.** Закреплённые чаты сверху, открытый чат сразу на последнем сообщении, плавающая кнопка ↓ для возврата вниз, редактирование своего сообщения и регенерация ответа.
 6. **Субагенты.** В полном доступе главный агент может вызвать Explore / Coder / Reviewer через `spawn_subagent`; в чате появляется живая карточка субагентов с таймером, кэшем контекста и списком изменённых файлов.
 7. **GitHub Issues.** Из меню или Настройки → «GitHub Issues · исправить и создать PR» можно посмотреть открытые Issues и запустить сценарий Issue → Fix → PR.
 8. **Голосовой чат.** Hands-free цикл с распознаванием речи, ответами агента и озвучкой ElevenLabs HD / Google TTS.
+9. **Живой предпросмотр («Смотреть ▶»).** Код из ответа (в том числе несколько блоков HTML + CSS + JS) склеивается в единый документ и открывается на локальном HTTP-сервере `127.0.0.1`: сервер отдаёт файлы текущего проекта, проксирует `/api/...` на локальный бэкенд или mock-роутер, а ошибки JS и сети показываются с кнопкой «Исправить ошибку» для отправки агенту.
 
 ## Model providers and live catalog
 
@@ -229,12 +228,12 @@ Most mobile coding assistants retrieve a few snippets with RAG and hope the answ
 
 ## Architecture
 
-Falke Code is a single-module, fully native Android app. There is no WebView-based UI layer and no cross-platform runtime.
+Falke Code is a single-module, fully native Android app. There is no WebView-based UI layer and no cross-platform runtime; the system WebView is used only for the live HTML/SVG artifact preview powered by the local `127.0.0.1` server.
 
 | Layer | Technology |
 | --- | --- |
 | Language | Kotlin 2.2.10 |
-| UI | Jetpack Compose, Material 3 |
+| UI | Jetpack Compose, Material 3; system WebView only for the live artifact preview |
 | Typography | PT Serif as the single Material 3 family; monospace only for code, diffs, IDs, branches and terminal commands |
 | State | MVVM + `StateFlow` (`AndroidViewModel`) |
 | Persistence | Room (chats, messages, per-provider model cache, MCP servers, telemetry), `EncryptedSharedPreferences` |
@@ -245,21 +244,24 @@ Falke Code is a single-module, fully native Android app. There is no WebView-bas
 | On-device runner | Termux `RUN_COMMAND` (`com.termux.RUN_COMMAND` + `PendingIntent` result) |
 | Vision / OCR | Native direct multimodal image pipeline (EXIF/1568 px JPEG) + offline fallback ML Kit 16.0.1 & Tesseract4Android 4.8 (rus+eng) |
 | Subagents | Native `spawn_subagent` runtime: Explore / Coder / Reviewer, up to 3 parallel, battery-aware (`BatteryPolicy`), optional separate provider/model |
+| Artifact preview | System WebView fed by a local `127.0.0.1` HTTP server (`PreviewLocalServer`): merged multi-block HTML/CSS/JS, project files, mock/proxy `/api/...`, JS error bridge |
+| Current date context | `CurrentDateContext`: Android system date + first-response HTTP `Date` verification, current-year injection into web-search queries and agent/subagent prompts |
 | MCP | Remote MCP over Streamable HTTP / SSE, tokens in Android Keystore |
 | Voice | `SpeechRecognizer` voice input, hands-free voice chat, `AudioRecord` + VAD + Whisper/STT fallback, ElevenLabs / Google / Edge TTS |
 | Thinking modes | On-device classifier: Auto / Fast / Deep, per-turn tool filtering and `reasoning_effort` with a 400-driven per-model fallback |
-| Tests | JUnit: **236 unit tests, 0 failures** (`./gradlew :app:testDebugUnitTest`) |
-| Build | Gradle Kotlin DSL, Android Gradle Plugin 9.5.3, Kotlin 2.2.10, compileSdk 37, minSdk 24, targetSdk 35, versionCode 62, versionName 4.3 |
+| Tests | JUnit: **270 unit tests, 0 failures** (`./gradlew :app:testDebugUnitTest`) |
+| Build | Gradle Kotlin DSL, Android Gradle Plugin 9.5.3, Kotlin 2.2.10, compileSdk 37, minSdk 24, targetSdk 35, versionCode 63, versionName 4.4 |
 
 All image work is native and on-device: photos are decoded, EXIF-rotated, scaled to 1568 px and JPEG-compressed locally before sending, and the OCR fallback (ML Kit for Latin, Tesseract for Cyrillic) runs entirely offline on the phone. No third-party vision service is called and the selected model is never substituted.
 
 ```text
 app/src/main/java/com/example/subq_code/
-├── data/      # Room, settings, Git, GitHub API, voice, vision/OCR, model catalog, Subagents, PromptCachePolicy
+├── data/      # Room, settings, Git, GitHub API, voice, vision/OCR, model catalog, Subagents, PromptCachePolicy,
+│              # CurrentDateContext, PreviewAssembler, PreviewLocalServer, PreviewErrorBridge
 ├── network/   # LLM client (SSE + /models), request gate, SubagentLlmGateway
 ├── mcp/       # remote MCP client (Streamable HTTP / SSE)
-├── tools/     # ToolExecutor, TermuxRunner, SandboxGuard, DestructiveCommandGuard
-└── ui/        # Compose screens, chat view model, SubagentsPanel, Falke Bug mascot, theme
+├── tools/     # ToolExecutor, TermuxRunner, PreviewBackendLauncher, SandboxGuard, DestructiveCommandGuard
+└── ui/        # Compose screens, chat view model, SubagentsPanel, UpdateDialog, ArtifactPreview, Falke Bug mascot, theme
 ```
 
 The UI is drawn around the **Falke Bug** mascot, a voxel pixel-art character rendered entirely on a Compose `Canvas` with animations read in the draw phase, so frames update without recomposition.
@@ -289,7 +291,7 @@ cd Falke-Code
 # point Gradle at your SDK (this file is intentionally not committed)
 echo "sdk.dir=/path/to/Android/Sdk" > local.properties
 
-./gradlew :app:testDebugUnitTest  # 236 unit tests
+./gradlew :app:testDebugUnitTest  # 270 unit tests
 ./gradlew :app:assembleDebug      # installable debug APK
 ./gradlew :app:assembleRelease    # minified R8 release APK (signed with CN=Falke1-1)
 ```
@@ -304,7 +306,7 @@ All brand marks in the provider picker are embedded as Compose vector paths; no 
 
 ## Download
 
-The latest APK is published in [GitHub Releases](https://github.com/Falke1-1/Falke-Code/releases/latest) (**v4.3**, asset `Falke-Code-v4.3-release.apk`). Release APKs are signed with the developer's official release key (`CN=Falke1-1`); the key itself is not distributed with the source. Because earlier versions used a development key, upgrading from them requires uninstalling the old version once.
+The latest APK is published in [GitHub Releases](https://github.com/Falke1-1/Falke-Code/releases/latest) (**v4.4**, asset `Falke-Code-v4.4-release.apk`). Release APKs are signed with the developer's official release key (`CN=Falke1-1`); the key itself is not distributed with the source. Because earlier versions used a development key, upgrading from them requires uninstalling the old version once.
 
 ## Documentation and brand assets
 
